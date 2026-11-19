@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from app.api.v1.local_research import LOOPBACK, reply
-from app.core.local_interpretation import MODEL_ALIAS, NoRedirect, InterpretationError, generate_interpretation
+from app.core.local_interpretation import MODEL_ALIAS, NoRedirect, InterpretationError, generate_interpretation, has_matching_evidence
 from app.core.imported_evidence import CsvSummary, HistoricalInput, PolisCaseInput, csv_evidence, historical_evidence, polis_case_evidence
 
 router = APIRouter()
@@ -107,6 +107,8 @@ async def interpret(request: Request):
     package = retained
     if submission.package_id != package.package_id:
         return reply(409, {"code": "evidence_expired"})
+    if not has_matching_evidence(package):
+        return reply(422, {"code": "no_matching_evidence"})
     if getattr(request.app.state, "text_analysis_busy", False):
         return reply(429, {"code": "busy"})
     request.app.state.text_analysis_busy = True

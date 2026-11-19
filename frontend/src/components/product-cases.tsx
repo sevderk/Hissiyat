@@ -1,7 +1,8 @@
-import {useFormatter, useTranslations} from 'next-intl';
+import {useTranslations} from 'next-intl';
 import {Link} from '@/i18n/navigation';
 import {ResearchInterpretationAI} from './research-interpretation';
 import {VoteChart} from './vote-chart';
+import {ResultLead} from './result-lead';
 import {polisCaseStudy, polisLicense} from '@/lib/polis-research';
 import {polisSource} from '@/lib/research-interpretation';
 import comparison from '@/lib/civil-comparison-data.json';
@@ -37,45 +38,45 @@ export function SimulationLink() {
 
 export function PolisCase({interactive}: {interactive: boolean}) {
   const t = useTranslations('Product');
+  const r = useTranslations('ResultPresentation');
   return <>
-    <section className="product-result-card" aria-labelledby="polis-observation">
-      <h2 id="polis-observation">{t('what')}</h2>
-      <p>{t('polisStatement')}</p>
+    <ResultLead id="polis-question" question={r('polisQuestion')} answer={r('polisAnswer')} scope={r('archiveDate')} badge={t('verified')} />
+    {interactive && <div className="product-ai"><ResearchInterpretationAI input={{source: 'polis_case'}} /></div>}
+    <section className="product-result-card" aria-label={t('voteLabel')}>
       <VoteChart />
-      <p>{t('selection')}</p>
-      <details className="product-disclosure"><summary>{t('details')}</summary>
+      <p>{r('polisPass')}</p>
+      <details className="product-disclosure"><summary>{r('details')}</summary>
+        <p>{t('selection')}</p>
         <p>{t('polisGap')}</p><p>{t('attribution')}</p>
+        <p>{t('polisLimits')}</p>
         <p className="product-source-links"><a href={polisSource}>{t('archiveSource')}</a> <a href={polisCaseStudy}>{t('study')}</a> <a href={polisLicense}>CC BY 4.0</a></p>
       </details>
-      <p className="product-note"><strong>{t('limit')}</strong> {t('polisLimits')}</p>
-      {interactive && <a className="product-text-link" href="#ai-research-interpretation">{t('interpretResult')} ↓</a>}
     </section>
-    {interactive && <div className="product-ai"><ResearchInterpretationAI input={{source: 'polis_case'}} /></div>}
   </>;
 }
 
 export function CommentsCase({interactive}: {interactive: boolean}) {
   const t = useTranslations('Product');
+  const r = useTranslations('ResultPresentation');
   const labels = useTranslations('TopicResearch.policyComparison');
-  const format = useFormatter();
   return <>
-    <p className="product-lede">{t('commentsObservation')}</p>
+    <ResultLead id="historic-comments-question" question={r('commentsQuestion')} answer={r('commentsAnswer')} badge={t('historical')} />
     <div className="product-comments-grid">{(['wages', 'job_opportunities'] as const).map(question => {
       const sample = comparison.questions[question].updated;
       const count = sample.documents_with_expressions;
       const total = sample.analyzed;
       return <section className="product-result-card" key={question} aria-label={labels(question)}>
-        <h2>{labels(question)}</h2>
-        <p>{t('documentCount', {count: total})}</p>
+        <h3>{labels(question)}</h3>
         <figure className="product-expression">
           <figcaption>{t('matched')} <strong>{t('expressionCount', {matched: count, total})}</strong></figcaption>
           <div className="vote-track" aria-hidden="true"><span className="vote-agree" style={{flex: count}} /><span className="vote-pass" style={{flex: total - count}} /></div>
         </figure>
-        <p>{t('ari')} <strong>{format.number(sample.topics.agreement.ari, {maximumFractionDigits: 4})}</strong></p>
         {interactive && <div className="product-ai"><ResearchInterpretationAI input={{source: 'historical', question}} id={`case-ai-${question}`} /></div>}
       </section>;
     })}</div>
-    <p className="product-note"><strong>{t('limit')}</strong> {t('commentsLimit')}</p>
-    <p className="product-source-links"><a href={comparison.dataset.source}>Civil Comments / Jigsaw</a> <a href={comparison.dataset.license_url}>CC0 1.0</a> <Link href="/methods#historical-methods">{t('details')}</Link></p>
+    <details className="product-disclosure"><summary>{r('details')}</summary>
+      <p>{t('commentsLimit')}</p>
+      <p className="product-source-links"><a href={comparison.dataset.source}>Civil Comments / Jigsaw</a> <a href={comparison.dataset.license_url}>CC0 1.0</a> <Link href="/methods#historical-methods">{t('details')}</Link></p>
+    </details>
   </>;
 }

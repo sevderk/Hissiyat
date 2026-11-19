@@ -52,7 +52,7 @@ export async function POST(request: Request) {
       return error(422, 'invalid_model_output');
     }
     const codes: Record<number, string[]> = {400: ['invalid_input'], 404: ['not_found'], 409: ['evidence_expired'],
-      413: ['too_large'], 422: ['unsupported_claim', 'invalid_model_output'], 429: ['busy'],
+      413: ['too_large'], 422: ['unsupported_claim', 'invalid_model_output', 'no_matching_evidence'], 429: ['busy'],
       503: ['model_unavailable'], 504: ['model_timeout']};
     if (raw && typeof raw === 'object' && 'code' in raw && typeof raw.code === 'string' && codes[response.status]?.includes(raw.code)) {
       return error(response.status, raw.code);

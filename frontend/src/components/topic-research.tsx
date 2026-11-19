@@ -1,12 +1,13 @@
 'use client';
 
 import {useLocale, useTranslations} from 'next-intl';
-import {type FormEvent, useEffect, useRef, useState} from 'react';
+import {type FormEvent, type ReactNode, useEffect, useRef, useState} from 'react';
 import {TrendsCsvResults} from '@/components/trends-csv-results';
 import {TrendsOfficialResult} from '@/components/trends-official-result';
 import {DiscussionEvidence} from '@/components/discussion-evidence';
 import {ResearchInterpretationAI} from '@/components/research-interpretation';
 import {PolisResults} from '@/components/polis-results';
+import {ResultLead} from '@/components/result-lead';
 import {isPolisSource, polisDates, projectPolisResult, type PolisResult} from '@/lib/polis-research';
 import {expressionCategories} from '@/lib/local-analysis-contract';
 import {Link} from '@/i18n/navigation';
@@ -36,7 +37,11 @@ function previousMonth(monthsAgo: number) {
 }
 
 const exampleExploreLink = 'https://trends.google.com/trends/explore?date=2026-09-01%202026-10-31&geo=TR&q=yapay%20zeka&hl=en-US';
-const readySources: ResearchSource[] = ['google_trends_csv', 'lemmy_fixture', 'fictional', 'polis_fixture'];
+const localSources = {
+  importSources: ['google_trends_csv'], archiveSources: ['polis', 'civil_comments'],
+  demoSources: ['lemmy_fixture', 'fictional', 'polis_fixture'],
+} satisfies Record<string, ResearchSource[]>;
+const localSourceIds: ResearchSource[] = Object.values(localSources).flat();
 
 function initialScope(preset?: 'trends' | 'simulation'): ResearchScope {
   if (preset === 'trends') return {...recentScope(), source: 'google_trends_csv', query: 'yapay zeka',
@@ -49,6 +54,7 @@ function initialScope(preset?: 'trends' | 'simulation'): ResearchScope {
 export function TopicResearch({enabled, preset}: {enabled: boolean; preset?: 'trends' | 'simulation'}) {
   const t = useTranslations('TopicResearch');
   const product = useTranslations('Product');
+  const presentation = useTranslations('ResultPresentation');
   const locale = useLocale();
   const [scope, setScope] = useState(() => initialScope(preset));
   const [result, setResult] = useState<ResearchResult | null>(null);
@@ -67,6 +73,7 @@ export function TopicResearch({enabled, preset}: {enabled: boolean; preset?: 'tr
   const isPolis = isPolisSource(scope.source);
   const resultAnchor = useRef<HTMLElement>(null);
   const evidence = (queryingTrends ? officialResult : isPolis ? polisResult : result)?.evidence_package;
+  const ai = enabled && evidence && <ResearchInterpretationAI key={`${locale}-${evidence.package_id}`} evidence={evidence} />;
   const hasResult = Boolean(result || polisResult || officialResult || trendsResult);
   useEffect(() => {
     if (result || polisResult || officialResult || trendsResult) resultAnchor.current?.focus();
@@ -260,8 +267,10 @@ export function TopicResearch({enabled, preset}: {enabled: boolean; preset?: 'tr
             <div className={styles.pair}>
               <label className={styles.field}>{t('sourceLabel')}
                 <select value={scope.source} onChange={event => chooseSource(event.target.value as ResearchSource)}>
-                  <optgroup label={product('readySources')}>{readySources.map(source => <option key={source} value={source}>{t(source)}</option>)}</optgroup>
-                  <optgroup label={product('otherSources')}>{researchSources.filter(source => !readySources.includes(source))
+                  {Object.entries(localSources).map(([group, sources]) => <optgroup key={group} label={presentation(group as keyof typeof localSources)}>
+                    {sources.map(source => <option key={source} value={source}>{t(source)}</option>)}
+                  </optgroup>)}
+                  <optgroup label={presentation('liveSources')}>{researchSources.filter(source => !localSourceIds.includes(source))
                     .map(source => <option key={source} value={source}>{t(source)}</option>)}</optgroup>
                 </select>
               </label>
@@ -281,6 +290,7 @@ export function TopicResearch({enabled, preset}: {enabled: boolean; preset?: 'tr
                 </select>
               </label>}
             </div>
+            {scope.source === 'lemmy_fixture' && <p className={styles.hint}>{presentation('fixtureScope')}</p>}
             {importingTrends && <>
               <label className={styles.field}>{t('importedTrends.link')}
                 <input type="url" required value={exploreLink} maxLength={2048}
@@ -346,20 +356,34 @@ export function TopicResearch({enabled, preset}: {enabled: boolean; preset?: 'tr
         {result && <p className={styles.visuallyHidden}>{t('resultAnnouncement', {count: result.records.length})}</p>}
       </div>
       {hasResult && <section id="workspace-results" ref={resultAnchor} tabIndex={-1} className="product-section" aria-label={product('results')}>
-        {enabled && evidence && <a className="product-text-link" href="#ai-research-interpretation">{product('interpretResult')} ↓</a>}
-        {officialResult && <TrendsOfficialResult data={officialResult} />}
+        <a className="product-text-link" href="#topic-research-heading">↑ {presentation('back')}</a>
+        {officialResult && <><TrendsOfficialResult data={officialResult} />{evidence?.status === 'exploratory' && ai}</>}
         {trendsResult && <TrendsCsvResults key={trendsResult.sha256} {...trendsResult} />}
-        {result && <ResearchResults result={result} />}
-        {isPolis && polisResult && <PolisResults result={polisResult} />}
-        {enabled && evidence && <ResearchInterpretationAI key={`${locale}-${evidence.package_id}`} evidence={evidence} />}
+        {result && (result.records.length ? <ResearchResults result={result} interpretation={ai} /> :
+          <section className={styles.panel} data-testid="research-no-matches">
+            <ResultLead id="topic-results-heading" question={presentation('discussionQuestion', {query: result.scope.query})}
+              answer={presentation('noMatchesQuery', {query: result.scope.query})}
+              badge={result.evidence_package?.fictional ? product('simulation') : undefined} />
+            {result.evidence_package?.fictional && <p>{presentation('emptyFixture')}</p>}
+            <div className={styles.examples}>
+              <button type="button" onClick={() => {
+                chooseSource('lemmy_fixture');
+                document.querySelector<HTMLInputElement>('#topic-research input[type=text]')?.focus();
+              }}>{presentation('loadSimulation')}</button>
+            </div>
+            <p className="product-source-links"><Link href="/?source=trends#topic-research">{product('importCsv')}</Link>
+              <Link href="/cases/polis">{product('openCases')}</Link></p>
+          </section>)}
+        {isPolis && polisResult && <PolisResults result={polisResult} interpretation={ai} />}
       </section>}
     </section>
   );
 }
 
-function ResearchResults({result}: {result: ResearchResult}) {
+function ResearchResults({result, interpretation}: {result: ResearchResult; interpretation?: ReactNode}) {
   const t = useTranslations('TopicResearch');
   const product = useTranslations('Product');
+  const presentation = useTranslations('ResultPresentation');
   const locale = useLocale();
   const [selectedPeriod, setSelectedPeriod] = useState<string>();
   const {scope, records, discussion_analysis: analysis, dataset_document: dataset} = result;
@@ -374,61 +398,105 @@ function ResearchResults({result}: {result: ResearchResult}) {
     counts[record.kind] += 1;
     timeline.set(key, counts);
   }
+  if (scope.source === 'lemmy_fixture') {
+    for (let millis = Date.parse(scope.start_date); millis <= Date.parse(scope.end_date); millis += 86400000) {
+      const key = new Date(millis).toISOString().slice(0, 10);
+      if (!timeline.has(key)) timeline.set(key, {post: 0, comment: 0});
+    }
+  }
   const largestPeriod = Math.max(1, ...[...timeline.values()].map(count => count.post + count.comment));
-  const activePeriod = selectedPeriod && timeline.has(selectedPeriod) ? selectedPeriod : timeline.keys().next().value;
+  const periods = [...timeline].sort(([left], [right]) => left.localeCompare(right));
+  const activePeriod = selectedPeriod && timeline.has(selectedPeriod) ? selectedPeriod : periods[0][0];
   const commentCount = records.filter(record => record.kind === 'comment').length;
   const analyzedCount = analysis?.evidence_rows.length ?? 0;
   const analysisComments = analysis?.evidence_rows.filter(index => records[index].kind === 'comment').length ?? 0;
   const signals = analysis?.expression_signals;
   const signalCounts = signals ? {...signals.emotions, ...signals.needs, ...signals.experiences} : null;
+  const simulated = scope.source === 'lemmy_fixture' || scope.source === 'fictional';
+  const community = scope.source === 'lemmy_fixture' && scope.query === 'community services';
+  const matches = signalCounts ? Object.values(expressionCategories).flat()
+    .filter(signal => signalCounts[signal] > 0)
+    .sort((left, right) => signalCounts[right] - signalCounts[left]) : [];
+  const publicDays = records.map(record => record.published_at).sort();
   const formatDay = (value: string) => day.format(new Date(value));
   const phrases = scope.query.split('|').map(part => part.trim());
   const archiveRecords = records.filter(record => record.source === 'civil_comments');
   const distinct = (field: 'article_id' | 'publication_id') =>
     new Set(archiveRecords.map(record => record[field]).filter(value => value !== null)).size;
   return (
-    <section className={styles.results} aria-labelledby="topic-results-heading">
-      <header className={styles.resultHeader}>
-        <div>
-          <p className={styles.eyebrow}>{t('overview')} · {t(scope.mode)}</p>
-          <h2 id="topic-results-heading">{scope.query}</h2>
-          <p>{t(scope.source)} · {formatDay(scope.start_date)} – {formatDay(scope.end_date)} UTC · {t(scope.language === 'en' ? 'english' : scope.language === 'tr' ? 'turkish' : 'allLanguages')}</p>
-        </div>
-        <span>{scope.source === 'lemmy_fixture' || scope.source === 'fictional' ? product('simulation') : t(dataset ? 'civilSample' : 'publicSample')}</span>
-      </header>
-      <dl className={styles.metrics} data-testid="research-counts">
-        {dataset && <div><dt>{t('civilExamined')}</dt><dd>{number.format(dataset.examined)}</dd></div>}
-        <div><dt>{t(dataset ? 'civilMatched' : scope.source === 'wikimedia' ? 'screened' : 'retrieved')}</dt><dd>{number.format(result.retrieved)}</dd></div>
-        <div><dt>{t('accepted')}</dt><dd>{number.format(dataset?.eligible ?? records.length)}</dd></div>
-        {result.discussion_document && <div><dt>{t('analyzedDocuments')}</dt><dd>{number.format(analyzedCount)}</dd></div>}
-        {dataset ? <div><dt>{t('civilSelected')}</dt><dd>{number.format(commentCount)}</dd></div> : <>
-          <div><dt>{t('posts')}</dt><dd>{number.format(records.length - commentCount)}</dd></div>
-          <div><dt>{t('comments')}</dt><dd>{number.format(commentCount)}</dd></div>
-        </>}
-        <div><dt>{t('unknownGeography')}</dt><dd>{number.format(records.length)}</dd></div>
-      </dl>
-      <details className={`product-disclosure ${styles.coverage}`}>
-        <summary>{t('coverage')}</summary>
-        {result.discussion_document && <>
-          <p>{t('discussionRetrieved', {time: dateTime.format(new Date(result.discussion_document.retrieved_at))})}</p>
-          <p>{t('discussionCountBasis')}</p>
-        </>}
-        <p>{t(dataset ? 'civilCoverage' : scope.source === 'wikimedia' ? 'wikiCoverage' : scope.source === 'fictional' ? 'fictionalCoverage' : scope.source === 'lemmy_fixture' ? 'lemmyFixtureHelp' : scope.source === 'lemmy'
-          ? scope.content === 'comments' ? 'lemmyCommentsCoverage' : 'lemmyCoverage' : 'blueskyCoverage')}</p>
-        {dataset && <>
-          <p>{t(phrases.length === 1 ? 'civilLiteral' : 'civilAnyPhrase', {phrases: phrases.join(' · ')})}</p>
-          <p>{t('civilDistinct', {articles: distinct('article_id'), publications: distinct('publication_id'), count: records.length})}</p>
-        </>}
-        {scope.source !== 'fictional' && <p>{t(dataset ? 'civilSafety' : scope.source === 'wikimedia' ? 'wikiSafety' : scope.source === 'lemmy' || scope.source === 'lemmy_fixture' ? 'lemmySafety' : 'blueskySafety')}</p>}
-        {result.retrieved !== (dataset?.eligible ?? records.length) && <p>{t(dataset ? 'civilExcluded' : 'excluded',
-          {dates: result.outside_dates, invalid: result.invalid_records, duplicates: result.duplicates, restricted: result.excluded_records})}</p>}
-        {dataset && result.excluded_records > 0 && <p>{t('civilScreening', Object.fromEntries(
-          civilScreeningReasons.map(reason => [reason, number.format(dataset.screening[reason])])
-        ))}</p>}
-        {records.length > 0 && <p>{t('observedDates', {first: formatDay(records[0].published_at), last: formatDay(records[records.length - 1].published_at)})}</p>}
-        <p>{t(dataset ? records.length === 0 ? 'civilEmpty' : 'civilLimitations' : records.length === 0 ? 'empty' : 'limitations')}</p>
-      </details>
+    <section className={`${styles.results} result-research-flow`} aria-labelledby="topic-results-heading">
+      <ResultLead id="topic-results-heading"
+        question={community ? presentation('simulationQuestion') : presentation('discussionQuestion', {query: scope.query})}
+        scope={`${t(scope.source)} · ${formatDay(publicDays[0])} – ${formatDay(publicDays[publicDays.length - 1])} UTC`}
+        badge={simulated ? product('simulation') : undefined}
+        answer={presentation('discussionAnswer', {total: records.length, posts: records.length - commentCount,
+          comments: commentCount, first: formatDay(publicDays[0]), last: formatDay(publicDays[publicDays.length - 1])})} />
+      {interpretation}
       <div className={styles.grid}>
+        <section className={styles.panel} aria-labelledby="topic-timeline-heading">
+          <h3 id="topic-timeline-heading">{t('timeline')}</h3>
+          <p className={styles.hint}>{scope.source === 'lemmy_fixture' ? presentation('activityScope') : t(dataset ? 'civilTimeline' : 'timelineHelp')}</p>
+          <div className="activity-chart" aria-label={product('timelineLabel')}>
+            {periods.map(([date, count]) => <button key={date} type="button" aria-pressed={date === activePeriod}
+              aria-label={product('timelineValue', {date: dataset ? month.format(new Date(`${date}-01`)) : formatDay(date), posts: count.post, comments: count.comment})}
+              onClick={() => setSelectedPeriod(date)}>
+              {count.comment > 0 && <span aria-hidden="true" className="activity-comments" style={{height: `${100 * count.comment / largestPeriod}%`}} />}
+              {count.post > 0 && <span aria-hidden="true" className="activity-posts" style={{height: `${100 * count.post / largestPeriod}%`}} />}
+            </button>)}
+          </div>
+          <ul className="result-legend" aria-label={presentation('activityLegend')}>
+            <li><i className="activity-posts" aria-hidden="true" />{t('posts')}</li>
+            <li><i className="activity-comments" aria-hidden="true" />{t('comments')}</li>
+          </ul>
+          {activePeriod && <p className="activity-chart-note" aria-live="polite">{product('timelineValue', {
+            date: dataset ? month.format(new Date(`${activePeriod}-01`)) : formatDay(activePeriod),
+            posts: timeline.get(activePeriod)!.post, comments: timeline.get(activePeriod)!.comment})}</p>}
+        </section>
+        {analyzedCount > 0 && signalCounts && <section className={styles.panel} aria-labelledby="discussion-signals-heading">
+          <h3 id="discussion-signals-heading">{presentation('visiblePatterns')}</h3>
+          {matches.length > 0 ? <>
+            <p>{presentation('leadSignal', {denominator: analyzedCount, count: signalCounts[matches[0]], label: t(`signals.${matches[0]}`)})}</p>
+            <dl className={styles.signalCounts}>{matches.slice(0, 5).map(signal => <div key={signal}>
+              <dt>{t(`signals.${signal}`)}<div className="signal-meter" aria-hidden="true"><span style={{width: `${100 * signalCounts[signal] / analyzedCount}%`}} /></div></dt>
+              <dd>{number.format(signalCounts[signal])}/{number.format(analyzedCount)}</dd>
+            </div>)}</dl>
+          </> : <p>{presentation('emptySignals')}</p>}
+          <p className={styles.hint}>{t('expressionMethod')}</p>
+        </section>}
+      </div>
+      <details className="product-disclosure"><summary>{presentation('details')}</summary>
+        <dl className={styles.metrics} data-testid="research-counts">
+          {dataset && <div><dt>{t('civilExamined')}</dt><dd>{number.format(dataset.examined)}</dd></div>}
+          <div><dt>{t(dataset ? 'civilMatched' : scope.source === 'wikimedia' ? 'screened' : 'retrieved')}</dt><dd>{number.format(result.retrieved)}</dd></div>
+          <div><dt>{t('accepted')}</dt><dd>{number.format(dataset?.eligible ?? records.length)}</dd></div>
+          {result.discussion_document && <div><dt>{t('analyzedDocuments')}</dt><dd>{number.format(analyzedCount)}</dd></div>}
+          {dataset ? <div><dt>{t('civilSelected')}</dt><dd>{number.format(commentCount)}</dd></div> : <>
+            <div><dt>{t('posts')}</dt><dd>{number.format(records.length - commentCount)}</dd></div>
+            <div><dt>{t('comments')}</dt><dd>{number.format(commentCount)}</dd></div>
+          </>}
+          <div><dt>{t('unknownGeography')}</dt><dd>{number.format(records.length)}</dd></div>
+        </dl>
+        <details className={`product-disclosure ${styles.coverage}`}>
+          <summary>{t('coverage')}</summary>
+          {result.discussion_document && <>
+            <p>{t('discussionRetrieved', {time: dateTime.format(new Date(result.discussion_document.retrieved_at))})}</p>
+            <p>{t('discussionCountBasis')}</p>
+          </>}
+          <p>{t(dataset ? 'civilCoverage' : scope.source === 'wikimedia' ? 'wikiCoverage' : scope.source === 'fictional' ? 'fictionalCoverage' : scope.source === 'lemmy_fixture' ? 'lemmyFixtureHelp' : scope.source === 'lemmy'
+            ? scope.content === 'comments' ? 'lemmyCommentsCoverage' : 'lemmyCoverage' : 'blueskyCoverage')}</p>
+          {dataset && <>
+            <p>{t(phrases.length === 1 ? 'civilLiteral' : 'civilAnyPhrase', {phrases: phrases.join(' · ')})}</p>
+            <p>{t('civilDistinct', {articles: distinct('article_id'), publications: distinct('publication_id'), count: records.length})}</p>
+          </>}
+          {scope.source !== 'fictional' && <p>{t(dataset ? 'civilSafety' : scope.source === 'wikimedia' ? 'wikiSafety' : scope.source === 'lemmy' || scope.source === 'lemmy_fixture' ? 'lemmySafety' : 'blueskySafety')}</p>}
+          {result.retrieved !== (dataset?.eligible ?? records.length) && <p>{t(dataset ? 'civilExcluded' : 'excluded',
+            {dates: result.outside_dates, invalid: result.invalid_records, duplicates: result.duplicates, restricted: result.excluded_records})}</p>}
+          {dataset && result.excluded_records > 0 && <p>{t('civilScreening', Object.fromEntries(
+            civilScreeningReasons.map(reason => [reason, number.format(dataset.screening[reason])])
+          ))}</p>}
+          {records.length > 0 && <p>{t('observedDates', {first: formatDay(records[0].published_at), last: formatDay(records[records.length - 1].published_at)})}</p>}
+          <p>{t(dataset ? records.length === 0 ? 'civilEmpty' : 'civilLimitations' : records.length === 0 ? 'empty' : 'limitations')}</p>
+        </details>
         <section className={styles.panel} aria-labelledby="discussion-topics-heading">
           <h3 id="discussion-topics-heading">{t('topicExploration')}</h3>
           {!analysis ? <p className={styles.hint}>{t(scope.source === 'fictional' ? 'analysisOptional' : 'analysisWithheld')}</p> : <>
@@ -450,35 +518,11 @@ function ResearchResults({result}: {result: ResearchResult}) {
             </div>}
           </>}
         </section>
-        <section className={styles.panel} aria-labelledby="discussion-signals-heading">
-          <h3 id="discussion-signals-heading">{t('expressionHeading')}</h3>
-          {!analysis ? <p className={styles.hint}>{t(scope.source === 'fictional' ? 'analysisOptional' : 'analysisWithheld')}</p> : <>
-            <p className={styles.hint}>{t('expressionMethod')}</p>
-            {analyzedCount > 0 && signalCounts ? <dl className={styles.signalCounts}>
-              {Object.values(expressionCategories).flat().map(signal => <div key={signal}>
-                  <dt>{t(`signals.${signal}`)}<div className="signal-meter" aria-hidden="true"><span style={{width: `${100 * signalCounts[signal] / analyzedCount}%`}} /></div></dt>
-                  <dd>{number.format(signalCounts[signal])}/{number.format(analyzedCount)}</dd>
-                </div>)}
-            </dl> : <p className={styles.hint}>{t('noAnalysisText')}</p>}
-          </>}
-        </section>
-      </div>
-      {records.length > 0 && <div className={styles.grid}>
-        <section className={styles.panel} aria-labelledby="topic-timeline-heading">
-          <h3 id="topic-timeline-heading">{t('timeline')}</h3>
-          <p className={styles.hint}>{t(dataset ? 'civilTimeline' : 'timelineHelp')}</p>
-          <div className="activity-chart" aria-label={product('timelineLabel')}>
-            {[...timeline].map(([date, count]) => <button key={date} type="button" aria-pressed={date === activePeriod}
-              aria-label={product('timelineValue', {date: dataset ? month.format(new Date(`${date}-01`)) : formatDay(date), posts: count.post, comments: count.comment})}
-              onClick={() => setSelectedPeriod(date)}>
-              {count.comment > 0 && <span aria-hidden="true" className="activity-comments" style={{height: `${100 * count.comment / largestPeriod}%`}} />}
-              {count.post > 0 && <span aria-hidden="true" className="activity-posts" style={{height: `${100 * count.post / largestPeriod}%`}} />}
-            </button>)}
-          </div>
-          {activePeriod && <p className="activity-chart-note" aria-live="polite">{product('timelineValue', {
-            date: dataset ? month.format(new Date(`${activePeriod}-01`)) : formatDay(activePeriod),
-            posts: timeline.get(activePeriod)!.post, comments: timeline.get(activePeriod)!.comment})}</p>}
-        </section>
+        {analyzedCount > 0 && signalCounts && <section className={styles.panel}>
+          <h3>{presentation('allPatterns')}</h3>
+          <dl className={styles.signalCounts}>{Object.values(expressionCategories).flat().map(signal =>
+            <div key={signal}><dt>{t(`signals.${signal}`)}</dt><dd>{number.format(signalCounts[signal])}/{number.format(analyzedCount)}</dd></div>)}</dl>
+        </section>}
         <details className={`${styles.panel} product-disclosure`} aria-labelledby="topic-explorer-heading">
           <summary id="topic-explorer-heading">{t('explorer')}</summary>
           {scope.source !== 'fictional' && <p className={styles.hint}>{t(dataset ? 'civilContext' : 'linkOnly')}</p>}
@@ -505,15 +549,13 @@ function ResearchResults({result}: {result: ResearchResult}) {
             </li>)}
           </ol>
         </details>
-      </div>}
-      <details className="product-disclosure"><summary>{product('details')}</summary>
         <ResearchInterpretation result={result} />
         {analysis && <DiscussionEvidence analysis={analysis} />}
+        <section className={styles.future} aria-labelledby="topic-future-heading">
+          <h3 id="topic-future-heading">{t('methodology')}</h3>
+          <p>{t(dataset ? 'civilMethodology' : scope.source === 'wikimedia' ? 'wikiMethodology' : scope.source === 'lemmy_fixture' ? 'ai.contemporaryLimits' : analysis ? 'methodologyFictional' : 'futureHelp')}</p>
+        </section>
       </details>
-      <section className={styles.future} aria-labelledby="topic-future-heading">
-        <h3 id="topic-future-heading">{t('methodology')}</h3>
-        <p>{t(dataset ? 'civilMethodology' : scope.source === 'wikimedia' ? 'wikiMethodology' : scope.source === 'lemmy_fixture' ? 'ai.contemporaryLimits' : analysis ? 'methodologyFictional' : 'futureHelp')}</p>
-      </section>
     </section>
   );
 }

@@ -61,3 +61,24 @@ test('model headers, raw responses and arbitrary fields never enter the projecte
   changed.result.findings[0].raw = marker;
   assert.ok(!JSON.stringify(projectAIInterpretation(changed, projectEvidencePackage(input), 'en')).includes(marker));
 });
+
+test('a research paragraph keeps its scope and the same evidence-linked sentences', () => {
+  const paragraph = structuredClone(output);
+  paragraph.prompt_version = 'research_interpretation_v2';
+  paragraph.verification = 'evidence_bound_clause_allowlist';
+  paragraph.result.questions = [];
+  paragraph.result.answer = [paragraph.result.overview, {evidence_id: 'E01', text: paragraph.result.findings[0].interpretation},
+    paragraph.result.uncertainties[0]];
+  const evidence = projectEvidencePackage(input);
+  assert.deepEqual(projectAIInterpretation(paragraph, evidence, 'en'), paragraph);
+  for (const mutate of [
+    answer => {answer[1].evidence_id = 'E99';},
+    answer => {answer[1].text = 'The figure showed an unrelated measurement.';},
+    answer => {answer[1].text = 'Sentence on\nanother line.';},
+    answer => {answer.reverse();},
+  ]) {
+    const changed = structuredClone(paragraph);
+    mutate(changed.result.answer);
+    assert.equal(projectAIInterpretation(changed, evidence, 'en'), null);
+  }
+});

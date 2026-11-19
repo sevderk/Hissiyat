@@ -218,6 +218,46 @@ def test_endpoint_uses_only_latest_server_evidence_and_preserves_gates(monkeypat
         assert client.post(PATH, json=submission).status_code == 404
 
 
+def test_empty_discussion_never_calls_model(monkeypatch):
+    settings = Settings(_env_file=None, environment="development", local_research="1", local_interpretation="1",
+                        database_name=None, database_user=None, database_password=None)
+    generator = MagicMock()
+    monkeypatch.setattr("app.api.v1.local_interpretation.generate_interpretation", generator)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1:8064", client=("127.0.0.1", 50000)) as client:
+        result = client.post("/api/v1/local/research", json={**SCOPE, "query": "synthetic unmatched term"}, headers=HEADERS)
+        assert result.status_code == 200 and result.json()["records"] == []
+        package = result.json()["evidence_package"]
+        response = client.post(PATH, json={"package_id": package["package_id"], "language": "en"}, headers=HEADERS)
+        assert response.status_code == 422 and response.json() == {"code": "no_matching_evidence"}
+    generator.assert_not_called()
+
+
+def test_paragraph_admits_only_model_selected_grounded_sentences(monkeypatch):
+    from app.core.imported_evidence import polis_case_evidence
+
+    package = polis_case_evidence()
+    package = package.model_copy(update={"scope": package.scope.model_copy(update={"query": "SYNTHETIC_UNTRUSTED_INSTRUCTION"})})
+    def response_from_schema(messages, schema, port):
+        assert port == 8091 and "SYNTHETIC_UNTRUSTED_INSTRUCTION" not in json.dumps(messages)
+        return {key: field["enum"][-1] for key, field in schema["properties"].items()}
+
+    monkeypatch.setattr(ai, "request_model", response_from_schema)
+    result = ai.generate_interpretation(package, "tr", 8091)
+    assert result["prompt_version"] == "research_interpretation_v2"
+    assert [clause["evidence_id"] for clause in result["result"]["answer"]] == ["E02", "E02", "E02", "E03"]
+    text = " ".join(clause["text"] for clause in result["result"]["answer"])
+    assert all(count in text for count in ("315", "224", "54", "37"))
+
+    def invented_vote(messages, schema, port):
+        answer = response_from_schema(messages, schema, port)
+        answer["evidence"] = answer["evidence"].replace("315", "999")
+        return answer
+
+    monkeypatch.setattr(ai, "request_model", invented_vote)
+    with pytest.raises(ai.InterpretationError, match="unsupported_claim"):
+        ai.generate_interpretation(package, "tr", 8091)
+
+
 @pytest.mark.parametrize("problem", ["json", "oversize", "truncated", "alias", "tool", "scope", "number", "quote"])
 def test_model_protocol_failures_are_sanitized_without_retry(package, monkeypatch, problem):
     class TransportReply(BytesIO):

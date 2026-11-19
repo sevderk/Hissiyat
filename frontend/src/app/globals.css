@@ -54,8 +54,8 @@
 .product-disclosure > p { margin-top: .55rem; color: #40594d; line-height: 1.55; }
 .product-method[open] > summary { margin-bottom: 1rem; }
 .product-result-card { min-width: 0; background: #fff; border: 1px solid #d6e1d8; border-radius: .9rem; padding: clamp(1rem, 3vw, 1.6rem); }
-.product-case-page > .product-result-card, .product-case-page > .product-ai { max-width: 860px; }
-.product-result-card > h2 { font-size: 1.25rem; color: #1b4735; font-weight: 750; }
+.product-case-page > .product-result-card, .product-case-page > .product-ai, .product-case-page > .result-lead { max-width: 860px; }
+.product-result-card > :is(h2, h3) { font-size: 1.25rem; color: #1b4735; font-weight: 750; }
 .product-result-card > p:not(.product-note) { margin-top: .45rem; }
 .product-comments-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; margin-top: 1rem; }
 .product-lede { color: #40594d; line-height: 1.5; }
@@ -458,6 +458,28 @@ a:focus-visible {
 .trend-values { padding-top: .75rem; border-top: 1px solid #e8eae5; }
 .trend-values ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .4rem 1rem; margin-top: .6rem; }
 .trend-values li { display: flex; justify-content: space-between; gap: .5rem; }
+
+.result-lead {
+  border-inline-start: 3px solid #2e7560;
+  padding: clamp(.95rem, 2.5vw, 1.7rem);
+  background: #f1f6f0;
+  border-radius: .3rem .85rem .85rem .3rem;
+  overflow-wrap: anywhere;
+}
+.result-lead .result-question-label { color: #376050; font-size: .82rem; font-weight: 750; margin: .45rem 0 .25rem; }
+.result-lead h2 { color: #17372d; max-width: 38ch; font-size: clamp(1.4rem, 3vw, 2.15rem); }
+.result-lead .result-scope { color: #4b6158; font-size: .9rem; margin-top: .45rem; }
+.result-prose { max-width: 74ch; color: #233e34; font-size: clamp(1rem, 1.08vw, 1.12rem); line-height: 1.65; }
+.result-lead .result-prose { margin-top: .75rem; }
+.result-research-flow:has(> #ai-research-interpretation .result-ai-paragraph) > .result-lead > .result-prose,
+.product-case-page:has(> .result-lead #polis-question):has(> .product-ai .result-ai-paragraph) > .result-lead > .result-prose { display: none; }
+.result-ai-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .85rem; }
+.result-ai-heading h3 { margin: 0; }
+.result-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin-top: .55rem; color: #42574d; font-size: .82rem; }
+.result-legend li { display: flex; align-items: center; gap: .35rem; }
+.result-legend i { width: .75rem; height: .75rem; border-radius: .15rem; }
+.result-legend .activity-posts { background: #355e80; }
+.result-legend .activity-comments { background: #409174; }
 
 .dashboard-state {
   display: flex;

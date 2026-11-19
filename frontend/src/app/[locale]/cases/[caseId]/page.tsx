@@ -12,13 +12,17 @@ export default async function CasePage({params}: {params: Promise<{locale: strin
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
   const t = await getTranslations('Product');
-  const {TopicResearch, Product} = await getMessages();
+  const r = await getTranslations('ResultPresentation');
+  const {TopicResearch, Product, ResultPresentation} = await getMessages();
   const interactive = isResearchEnabled(process.env.NODE_ENV, process.env.HISSIYAT_LOCAL_RESEARCH);
   return <main id="main-content" tabIndex={-1} className="product-shell product-case-page">
-    <Link href="/cases" className="product-text-link">← {t('cases')}</Link>
+    <nav className="product-source-links" aria-label={t('cases')}>
+      <Link href="/cases" className="product-text-link">← {t('cases')}</Link>
+      <Link href="/#topic-research" className="product-text-link">{r('back')}</Link>
+    </nav>
     <header className="product-page-title"><span className="product-tag">{t('historical')}</span>
       <h1>{t(`${caseId}Title`)}</h1><p>{t(`${caseId}Subtitle`)}</p></header>
-    <NextIntlClientProvider messages={{TopicResearch, Product}}>
+    <NextIntlClientProvider messages={{TopicResearch, Product, ResultPresentation}}>
       {caseId === 'polis' ? <PolisCase interactive={interactive} /> : <CommentsCase interactive={interactive} />}
     </NextIntlClientProvider>
     {!interactive && <p className="product-note">{t('localDisabled')}</p>}

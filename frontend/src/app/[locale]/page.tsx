@@ -17,7 +17,7 @@ export default async function HomePage({params, searchParams}: {
   const {source} = await searchParams;
   const preset = source === 'trends' || source === 'simulation' ? source : undefined;
   const t = await getTranslations('Product');
-  const {TopicResearch: topic, Product} = await getMessages();
+  const {TopicResearch: topic, Product, ResultPresentation} = await getMessages();
   const enabled = isResearchEnabled(process.env.NODE_ENV, process.env.HISSIYAT_LOCAL_RESEARCH);
   return <main id="main-content" tabIndex={-1} className="product-shell">
     {!preset && <>
@@ -35,7 +35,7 @@ export default async function HomePage({params, searchParams}: {
         <div><h2 id="featured-heading">{t('featured')}</h2><p>{t('featuredIntro')}</p></div>
         <Link className="product-text-link" href="/cases">{t('openCases')} →</Link></div><CaseCards /></section>
     </>}
-    <NextIntlClientProvider messages={{TopicResearch: topic, Product}}>
+    <NextIntlClientProvider messages={{TopicResearch: topic, Product, ResultPresentation}}>
       <TopicResearch key={preset ?? 'default'} enabled={enabled} preset={preset} />
     </NextIntlClientProvider>
     {!preset && <SimulationLink />}

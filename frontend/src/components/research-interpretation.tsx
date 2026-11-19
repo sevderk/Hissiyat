@@ -7,7 +7,7 @@ import type {ImportedEvidenceInput} from '@/lib/imported-evidence';
 import {evidenceLabels} from '@/lib/expression-evidence';
 import styles from './topic-research.module.css';
 
-const errorCodes = ['model_unavailable', 'model_mismatch', 'backend_unavailable', 'setup_required', 'model_timeout', 'unsupported_claim', 'invalid_model_output', 'evidence_expired', 'busy', 'invalid_input', 'invalid_evidence', 'local_address_required'] as const;
+const errorCodes = ['model_unavailable', 'model_mismatch', 'backend_unavailable', 'setup_required', 'model_timeout', 'unsupported_claim', 'invalid_model_output', 'evidence_expired', 'busy', 'invalid_input', 'invalid_evidence', 'local_address_required', 'no_matching_evidence'] as const;
 type ErrorCode = typeof errorCodes[number];
 
 async function failureCode(response: Response, fallback: ErrorCode): Promise<ErrorCode> {
@@ -81,16 +81,13 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
   {evidence?: EvidencePackage; input?: ImportedEvidenceInput; id?: string}) {
   const t = useTranslations('TopicResearch.ai');
   const locale = useLocale() as 'tr' | 'en';
-  const historicalLabels = useTranslations('TopicResearch.policyComparison');
+  const resultText = useTranslations('ResultPresentation');
   const [report, setReport] = useState<AIInterpretation | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ErrorCode | null>(null);
   const [prepared, setPrepared] = useState<EvidencePackage | null>(null);
   const [connection, setConnection] = useState<'checking' | 'ready' | ErrorCode>('checking');
   const evidence = supplied ?? prepared;
-  const queryLabel = evidence?.facts.some(fact => fact.metric === 'historical_origin') &&
-    ['wages', 'job_opportunities'].includes(evidence.scope.query)
-    ? historicalLabels(evidence.scope.query as 'wages' | 'job_opportunities') : evidence?.scope.query ?? '';
   const abort = useRef<AbortController | null>(null);
   const catalogue = useRef<HTMLDetailsElement | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
@@ -142,44 +139,39 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
     }
     finally { setPending(false); }
   }
-  return <section id={id} className={`${styles.panel} ${styles.aiPanel}`} aria-labelledby={`${id}-heading`}>
-    <h2 id={`${id}-heading`}>{t('title')}</h2>
-    <p>{t('intro')}</p>
-    {input?.source === 'csv' && <p>{input.region === 'worldwide' ? t('worldwide') : new Intl.DisplayNames(locale, {type: 'region'}).of(input.region)}</p>}
-    <p className={styles.hint} data-testid="local-ai-status">{report ? t('available') : connection === 'ready' ? t('readyModel') :
-      connection === 'checking' ? t('checking') : t(`errors.${connection}`)}</p>
-    {input && !evidence && <>
-      <p>{t(input.source === 'historical' ? 'historicalInput' : input.source === 'polis_case' ? 'polisInput' : 'csvInput')}</p>
-      <button type="button" className={styles.aiGenerate} onClick={generate} disabled={pending}>{pending ? t('loading') : t('generate')}</button>
-      {error && <p role="alert">{t(`errors.${error}`)}</p>}
-    </>}
-    {evidence ? <>
-      <p className={styles.hint}>{evidence.fictional ? t('fictional') : t('sourceGrounded')}</p>
-      {evidence.scope.source === 'google_trends_csv' && <p>{t('csvInput')}</p>}
-      {evidence.scope.source === 'lemmy_fixture' && <p>{t('contemporaryLimits')}</p>}
-      {evidence.facts.some(fact => fact.metric === 'historical_origin') && <p>{t('historicalInput')}</p>}
-      <p>{t('scope', {query: queryLabel, first: evidence.scope.start_date, last: evidence.scope.end_date,
-        geography: evidence.scope.geography === 'UNKNOWN' ? t('unknown') : evidence.scope.geography})}</p>
-      <button type="button" className={styles.aiGenerate} onClick={generate} disabled={pending}>{pending ? t('loading') : t('generate')}</button>
-      {pending && <p role="status">{t('waiting')}</p>}
-      {error && <p role="alert">{t(`errors.${error}`)}</p>}
-      {report && <div data-testid="ai-generated-result">
-        <p className={styles.hint}>{t('generatedBy')} · {report.model}</p>
-        <p>{t(report.result.status === 'insufficient' ? evidence.scope.family === 'opinion_votes' ? 'polisInsufficient' : 'insufficient' : 'exploratory')}</p>
-        <h3>{t('overview')}</h3><p lang={locale}>{report.result.overview.text} {cite(report.result.overview.evidence_id)}</p>
-        <h3>{t('findings')}</h3>
-        <ul>{report.result.findings.map(item => <li key={item.evidence_id}>
-          <p lang={locale}>{item.interpretation} {cite(item.evidence_id)}</p>
-          <span className={styles.hint}>{t(`kinds.${item.kind}`)}</span>
-        </li>)}</ul>
-        <h3>{t('uncertainties')}</h3>
-        {report.result.uncertainties.map(item => <p key={item.evidence_id} lang={locale}>{item.text} {cite(item.evidence_id)}</p>)}
-        <h3>{t('questions')}</h3>
-        {report.result.questions.map(item => <p key={item.evidence_id} lang={locale}>{item.text} {cite(item.evidence_id)}</p>)}
-      </div>}
-      <details ref={catalogue} open={Boolean(report)} className={styles.evidenceDetails}>
+  const displayedError = error ?? (connection !== 'ready' && connection !== 'checking' ? connection : null);
+  const interpretation = report?.result;
+  const clauses = interpretation?.answer ?? (interpretation ? [
+    interpretation.overview, ...interpretation.findings.map(finding => ({evidence_id: finding.evidence_id,
+      text: finding.interpretation.replace(/^(Keşifsel|Exploratory): /u, '')})),
+    ...interpretation.uncertainties,
+  ] : []);
+  const diagnostics = evidence?.facts.find(fact => fact.metric === 'historical_clusters')?.id;
+  const paragraph = [...new Set(clauses.filter(clause => clause.evidence_id !== diagnostics).map(clause => clause.text))].join(' ');
+  return <section id={id} className={`${styles.panel} ${styles.aiPanel}`} aria-labelledby={`${id}-heading`} aria-busy={pending}>
+    <div className="result-ai-heading">
+      <h3 id={`${id}-heading`}>{t('title')}{input?.source === 'csv' && (
+        ' · ' + (input.region === 'worldwide' ? t('worldwide') : new Intl.DisplayNames(locale, {type: 'region'}).of(input.region))
+      )}</h3>
+      {(input || evidence) && <button type="button" className={styles.aiGenerate} onClick={generate} disabled={pending}>
+        {t(pending ? 'loading' : 'generate')}
+      </button>}
+    </div>
+    {pending && <p role="status">{t('waiting')}</p>}
+    {displayedError && !pending && <p role="alert">{displayedError === 'no_matching_evidence' ? resultText('noMatches') : t(`errors.${displayedError}`)}</p>}
+    {report && <div data-testid="ai-generated-result" aria-live="polite">
+      {report.result.status === 'insufficient' && <p className={styles.hint}>{t(evidence?.scope.family === 'opinion_votes' ? 'polisInsufficient' : 'insufficient')}</p>}
+      <p className="result-prose result-ai-paragraph" data-testid="ai-research-paragraph" lang={locale}>{paragraph}</p>
+      <p className={styles.hint}>{resultText(report.prompt_version === 'research_interpretation_v2' ? 'boundedAi' : 'localAi')}</p>
+    </div>}
+    {evidence && (
+      <details ref={catalogue} className={styles.evidenceDetails}>
         <summary>{t('evidence')}</summary>
         <p className={styles.hint}>{t('observations')}</p>
+        {report && <ul className={styles.aiReferences}>{clauses.map((clause, index) =>
+          <li key={index} lang={locale}>{clause.text} {cite(clause.evidence_id)}</li>)}</ul>}
+        {!!report?.result.questions.length && <div><h4>{t('questions')}</h4>{report.result.questions.map(note =>
+          <p key={note.evidence_id} lang={locale}>{note.text} {cite(note.evidence_id)}</p>)}</div>}
         <ol className={styles.explorer}>{evidence.facts.map(fact => <li key={fact.id} id={anchor(fact.id)}>
           <strong>{fact.id} · {t(`kinds.${fact.kind}`)}</strong>
           <FactObservation fact={fact} />
@@ -187,7 +179,6 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
         </li>)}</ol>
         {evidence.source_reference && <a href={evidence.source_reference} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{t('source')}</a>}
       </details>
-    </> : !input && <p className={styles.hint}>{t('needsEvidence')}</p>}
-    <p className={styles.hint}>{t('verification')}</p>
+    )}
   </section>;
 }

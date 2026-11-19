@@ -82,6 +82,21 @@ Production disables the local interpretation route and controls.
 
 ## Generation and checks
 
+The reconciled Pol.is case, eligible Explore CSV imports, and supported fictional
+discussion use `research_interpretation_v2`. Qwen composes a single paragraph
+by selecting sentences from a bilingual, evidence-specific allowlist. Every
+selection is rechecked on the server against the exact alternatives for its
+evidence fact. The model cannot substitute votes, units, periods, expression
+counts, or references. It receives no user query text or raw source records.
+The UI discloses this constrained composition and places citations and scientific
+details behind a disclosure. Other evidence pathways retain their existing prose
+validator and use the same paragraph-first display.
+
+A discussion result without matching records has no interpretation action.
+Direct requests for the corresponding evidence package are rejected before model
+execution. One or zero numeric Explore observations cannot support a change
+interpretation. Provider permission and production route gates are unchanged.
+
 `local_interpretation.GENERATION_PROMPTS` contains the auditable bilingual prompts. The adapter calls
 only `/v1/chat/completions` on the configured loopback port, with proxies and
 redirects disabled. Input contains selected computed aggregates. Raw posts,

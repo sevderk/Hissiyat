@@ -10,11 +10,12 @@ export type EvidencePackage = {
   status: 'exploratory' | 'insufficient'; source_reference: string | null; facts: EvidenceFact[];
 };
 export type AIInterpretation = {
-  package_id: string; model: 'hissiyat-qwen3-1.7b'; prompt_version: 'research_interpretation_v1';
-  verification: 'scope_ids_framing_and_numeric_text_checks';
+  package_id: string; model: 'hissiyat-qwen3-1.7b'; prompt_version: 'research_interpretation_v1' | 'research_interpretation_v2';
+  verification: 'scope_ids_framing_and_numeric_text_checks' | 'evidence_bound_clause_allowlist';
   result: {language: 'tr' | 'en'; scope: EvidenceScope; status: 'exploratory' | 'insufficient'; overview: {evidence_id: string; text: string};
     findings: {evidence_id: string; kind: FactKind; interpretation: string}[];
-    uncertainties: {evidence_id: string; text: string}[]; questions: {evidence_id: string; text: string}[]};
+    uncertainties: {evidence_id: string; text: string}[]; questions: {evidence_id: string; text: string}[];
+    answer?: {evidence_id: string; text: string}[]};
 };
 
 const fields: Record<string, string[]> = {
@@ -137,9 +138,10 @@ export function projectEvidencePackage(value: unknown): EvidencePackage | null {
 }
 
 export function projectAIInterpretation(value: unknown, evidence: EvidencePackage, language: 'tr' | 'en'): AIInterpretation | null {
-  if (!object(value) || value.package_id !== evidence.package_id || value.model !== 'hissiyat-qwen3-1.7b' ||
-      value.prompt_version !== 'research_interpretation_v1' || value.verification !== 'scope_ids_framing_and_numeric_text_checks' ||
-      !object(value.result)) return null;
+  if (!object(value) || value.package_id !== evidence.package_id || value.model !== 'hissiyat-qwen3-1.7b' || !object(value.result)) return null;
+  const paragraph = value.prompt_version === 'research_interpretation_v2' && value.verification === 'evidence_bound_clause_allowlist';
+  const legacy = value.prompt_version === 'research_interpretation_v1' && value.verification === 'scope_ids_framing_and_numeric_text_checks';
+  if (!paragraph && !legacy) return null;
   const result = value.result;
   if (result.language !== language || result.status !== evidence.status || !object(result.scope) ||
       Object.entries(evidence.scope).some(([key, entry]) => (result.scope as Record<string, unknown>)[key] !== entry) ||
@@ -159,9 +161,25 @@ export function projectAIInterpretation(value: unknown, evidence: EvidencePackag
     return object(item) && text(item.text, 200) && item.text.length >= 10 && typeof item.evidence_id === 'string' &&
       evidence.facts.some(fact => fact.id === item.evidence_id && fact.kind === 'insufficient') ? [{evidence_id: item.evidence_id, text: item.text}] : null;
   }
-  const uncertainties = notes(result.uncertainties), questions = notes(result.questions);
-  if (!uncertainties || !questions || !questions[0].text.endsWith('?')) return null;
-  return {package_id: evidence.package_id, model: value.model, prompt_version: value.prompt_version, verification: value.verification,
+  const uncertainties = notes(result.uncertainties);
+  const questions = paragraph && Array.isArray(result.questions) && result.questions.length === 0 ? [] : notes(result.questions);
+  if (!uncertainties || !questions || (paragraph ? questions.length !== 0 : !questions[0]?.text.endsWith('?'))) return null;
+  const overview = {evidence_id: result.overview.evidence_id, text: result.overview.text};
+  const answer: NonNullable<AIInterpretation['result']['answer']> = [];
+  if (paragraph) {
+    if (evidence.status !== 'exploratory' || !Array.isArray(result.answer) || result.answer.length < 3 || result.answer.length > 5) return null;
+    for (const clause of result.answer) {
+      if (!object(clause) || !text(clause.text, 200) || !text(clause.evidence_id, 3) ||
+          !evidence.facts.some(fact => fact.id === clause.evidence_id) || /[\r\n]/.test(clause.text)) return null;
+      answer.push({evidence_id: clause.evidence_id, text: clause.text});
+    }
+    const same = (a: typeof overview, b: typeof overview) => a.evidence_id === b.evidence_id && a.text === b.text;
+    if (!same(answer[0], overview) || !same(answer[answer.length - 1], uncertainties[0]) ||
+        findings.some(finding => !answer.slice(1, -1).some(clause => same(clause, {...finding, text: finding.interpretation})))) return null;
+  }
+  return {package_id: evidence.package_id, model: value.model,
+    prompt_version: paragraph ? 'research_interpretation_v2' : 'research_interpretation_v1',
+    verification: paragraph ? 'evidence_bound_clause_allowlist' : 'scope_ids_framing_and_numeric_text_checks',
     result: {language, scope: evidence.scope, status: evidence.status,
-      overview: {evidence_id: result.overview.evidence_id, text: result.overview.text}, findings, uncertainties, questions}};
+      overview, findings, uncertainties, questions, ...(paragraph ? {answer} : {})}};
 }

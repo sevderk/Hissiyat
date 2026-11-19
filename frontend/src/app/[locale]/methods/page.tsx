@@ -18,14 +18,14 @@ export default async function MethodsPage({params}: {params: Promise<{locale: st
   setRequestLocale(locale);
   const t = await getTranslations('Product');
   const dashboard = await getTranslations('Dashboard');
-  const {TopicResearch, LocalAnalysis: analysis, TrendsResearch, Product} = await getMessages();
+  const {TopicResearch, LocalAnalysis: analysis, TrendsResearch, Product, ResultPresentation} = await getMessages();
   const local = isResearchEnabled(process.env.NODE_ENV, process.env.HISSIYAT_LOCAL_RESEARCH);
   const showResearch = isResearchPreviewEnabled(process.env.NODE_ENV, process.env.HISSIYAT_RESEARCH_PREVIEW);
   const showAnalysis = isLocalAnalysisEnabled(process.env.NODE_ENV, process.env.HISSIYAT_LOCAL_TEXT_ANALYSIS);
   const showTrends = isTrendsPreviewEnabled(process.env.NODE_ENV, process.env.HISSIYAT_TRENDS_PREVIEW);
   return <main id="main-content" tabIndex={-1} className="product-shell">
     <header className="product-page-title"><h1>{t('methods')}</h1><p>{t('methodsIntro')}</p></header>
-    <NextIntlClientProvider messages={{TopicResearch, LocalAnalysis: analysis, TrendsResearch, Product}}>
+    <NextIntlClientProvider messages={{TopicResearch, LocalAnalysis: analysis, TrendsResearch, Product, ResultPresentation}}>
       <details id="historical-methods" className="product-method"><summary>{t('methodsCase')}</summary><CivilComparison interactive={local} /></details>
       {showResearch && <details className="product-method"><summary>{t('methodsModels')}</summary><ResearchFindings /></details>}
       {showAnalysis && <details className="product-method"><summary>{t('methodsLab')}</summary><LocalAnalysis /></details>}

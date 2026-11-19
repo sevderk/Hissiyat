@@ -7,9 +7,11 @@ import {compareInterest, summarizeInterest, type TrendsExport} from '@/lib/trend
 import type {TrendPoint} from '@/lib/trends-research';
 import styles from './topic-research.module.css';
 import {ResearchInterpretationAI} from './research-interpretation';
+import {ResultLead} from './result-lead';
 
 export function TrendsCsvResults({data, sha256, file, mode}: {data: TrendsExport; sha256: string; file: File; mode: 'topic' | 'event'}) {
   const t = useTranslations('TopicResearch.importedTrends');
+  const r = useTranslations('ResultPresentation');
   const format = useFormatter();
   const locale = useLocale();
   const [active, setActive] = useState(0);
@@ -22,23 +24,20 @@ export function TrendsCsvResults({data, sha256, file, mode}: {data: TrendsExport
   const displayValue = ({value, status}: TrendPoint) => value === null
     ? t(status === 'suppressed' ? 'suppressed' : 'missing') : number(value);
   const comparison = compareInterest(data);
+  const summaries = data.series.map(line => ({...line, summary: summarizeInterest(line.points)}));
+  const primary = summaries.find(line => line.summary.observed >= 2) ?? summaries[0];
+  const {first, last, peak, trough, observed} = primary.summary;
+  const regionLabels = data.series.map(line => region(line.region)).join(' / ');
   const tableStart = Math.max(0, Math.min(active - 3, points.length - 7));
 
   return (
     <section className={styles.results} aria-labelledby="trends-import-result">
-      <header className={styles.resultHeader}>
-        <div>
-          <p className={styles.eyebrow}>{t('measurement')}</p>
-          <h2 id="trends-import-result">{data.term}</h2>
-          <p>{t('source')}</p>
-        </div>
-        <span>{t(data.interval)}</span>
-      </header>
-      <div className={styles.coverage}>
-        <p>{t('requestedRange', {start: date(data.start), end: date(data.end)})}</p>
-        <p>{t('actualRange', {start: date(points[0].date), end: date(points.at(-1)!.date), count: points.length})}</p>
-        <p>{t(comparison ? 'sharedScale' : 'singleScale')}</p>
-      </div>
+      <ResultLead id="trends-import-result" question={r('trendQuestion', {term: data.term})}
+        scope={r('trendScope', {regions: regionLabels, first: date(points[0].date), last: date(points.at(-1)!.date)})}
+        badge={t('source')} answer={observed >= 2 && first && last && peak && trough ? r('trendAnswer', {
+          region: region(primary.region), first: number(first.value), last: number(last.value), peak: number(peak.value), trough: number(trough.value),
+          peakDate: date(peak.date), troughDate: date(trough.date),
+        }) : r(observed ? 'onePoint' : 'allZero')} />
       <section className={styles.panel} aria-labelledby="trends-import-chart">
         <h3 id="trends-import-chart">{t('chart')}</h3>
         <figure className="trend-figure">
@@ -61,7 +60,7 @@ export function TrendsCsvResults({data, sha256, file, mode}: {data: TrendsExport
         </label>}
         <p role="status">{date(points[active].date)} · {data.series.map(line =>
           `${region(line.region)} ${displayValue(line.points[active])}`).join(' · ')}</p>
-        <table className={styles.trendsTable}>
+        <details className="product-disclosure"><summary>{r('readValues')}</summary><table className={styles.trendsTable}>
           <caption>{t('table')}</caption>
           <thead><tr><th scope="col">{t('period')}</th>{data.series.map(line =>
             <th key={line.region} scope="col">{region(line.region)}</th>)}</tr></thead>
@@ -71,17 +70,23 @@ export function TrendsCsvResults({data, sha256, file, mode}: {data: TrendsExport
               {data.series.map(line => <td key={line.region}>{displayValue(line.points[tableStart + offset])}</td>)}
             </tr>
           ))}</tbody>
-        </table>
+        </table></details>
       </section>
-      <section className={`${styles.panel} ${styles.interpretation}`} aria-labelledby="trends-interpretation">
-        <h3 id="trends-interpretation">{t('interpretation')}</h3>
-        {data.series.map(line => {
-          const summary = summarizeInterest(line.points);
-          return (
-            <div key={line.region}>
-              <h4>{region(line.region)}</h4>
-              <p>{t('coverage', {observed: summary.observed, total: points.length,
-                missing: summary.missing, suppressed: summary.suppressed})}</p>
+      {summaries.filter(line => line.summary.observed >= 2).map(line => <ResearchInterpretationAI key={`${sha256}-${line.region}-${locale}`} id={`csv-ai-${line.region}`}
+        input={{source: 'csv', file, url: data.url, region: line.region, mode}} />)}
+      <section className={styles.panel} aria-labelledby="trends-interpretation">
+        <h3 id="trends-interpretation">{r('trendCompleteness')}</h3>
+        {summaries.map(({region: code, summary}) => <p key={code}>
+          {summaries.length > 1 && <strong>{region(code)} · </strong>}
+          {r('trendCoverage', {observed: summary.observed, total: points.length, missing: summary.missing, suppressed: summary.suppressed})}
+        </p>)}
+        {comparison && <p>{comparison.aligned ? t('compare', {...comparison, first: region(data.series[0].region),
+          second: region(data.series[1].region), total: points.length}) : t('noComparison')}</p>}
+        <details className="product-disclosure">
+          <summary>{r('details')}</summary>
+          {summaries.map(({region: code, summary}) => (
+            <div key={code}>
+              {summaries.length > 1 && <h4>{region(code)}</h4>}
               {summary.peak && summary.trough ? <>
                 <p>{t('extremes', {peak: number(summary.peak.value), peakDate: date(summary.peak.date), peaks: summary.peak.periods,
                   trough: number(summary.trough.value), troughDate: date(summary.trough.date), troughs: summary.trough.periods})}</p>
@@ -92,21 +97,16 @@ export function TrendsCsvResults({data, sha256, file, mode}: {data: TrendsExport
                 )}</p>}
               </> : <p>{t('noObserved')}</p>}
             </div>
-          );
-        })}
-        {comparison && <p>{comparison.aligned ? t('compare', {...comparison, first: region(data.series[0].region),
-          second: region(data.series[1].region), total: points.length}) : t('noComparison')}</p>}
-        <p>{t('limits')}</p>
-        <p>{t('separate')}</p>
-        <details>
-          <summary>{t('provenance')}</summary>
+          ))}
+          <p>{t('requestedRange', {start: date(data.start), end: date(data.end)})}</p>
+          <p>{t('actualRange', {start: date(points[0].date), end: date(points.at(-1)!.date), count: points.length})}</p>
+          <p>{t(comparison ? 'sharedScale' : 'singleScale')}</p>
+          <p>{t('limits')}</p><p>{t('separate')}</p>
           <p>{t('provenanceNote')}</p>
           <p className={styles.trendsHash}>SHA-256 <code>{sha256}</code></p>
           <p><a href={data.url} target="_blank" rel="noopener noreferrer">{t('original')}</a></p>
         </details>
       </section>
-      {data.series.map(line => <ResearchInterpretationAI key={`${sha256}-${line.region}-${locale}`} id={`csv-ai-${line.region}`}
-        input={{source: 'csv', file, url: data.url, region: line.region, mode}} />)}
     </section>
   );
 }
