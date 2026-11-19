@@ -12,7 +12,32 @@
     "skipToContent": "Ana içeriğe geç"
   },
   "TopicResearch": {
+    "polis_fixture": "Pol.is (kurgusal ifadeler ve oylar)",
+    "polis": "Pol.is tarihsel arşivi (yerel onay gerekli)",
+    "opinion": {
+      "heading": "İfadeler ve kayıtlı oylar",
+      "fictional": "Kurgusal arşiv",
+      "historical": "Tarihsel görüş kanıtı",
+      "examined": "İncelenen ifadeler",
+      "eligible": "Uygun ifadeler",
+      "selected": "Seçilen ifadeler",
+      "respondents": "Farklı katılımcılar",
+      "denominators": "Her ifade için katılma, katılmama ve pas yanıtları sayılır. Boş hücre yanıt verilmediğini gösterir. Oy toplamı doğrulanan ifadelere yanıt veren her katılımcı bir kez sayılır.",
+      "limits": "Kaynak geçmişteki gönüllü bir katılımdan oluşur. Katılımcıların coğrafi konumu bilinmiyor. Oylar, yanıt verenlerin her ifadeye verdiği karşılığı gösterir.",
+      "attribution": "Scoop ve PEP, Biodiversity HiveMind. Veriler Polis ile toplandı ve Computational Democracy Project tarafından alt lisanslandı. İfadeler filtrelendi ve oylar yeniden sayıldı.",
+      "source": "Sabit sürümlü kaynak arşivi",
+      "caseStudy": "Veri toplama vaka çalışması",
+      "empty": "Kapsama ve tarama ölçütlerine uyan ifade bulunmadı.",
+      "statements": "Seçilen ifadeler",
+      "statement": "{id, number} numaralı ifade",
+      "counts": "Katılma {agree, number} · Katılmama {disagree, number} · Pas {pass, number} · Kayıtlı yanıt {responses, number}",
+      "smallSample": "Kayıtlı yanıt sayısı beşten az. Sayılar gösterilmiyor.",
+      "unverified": "Bu ifadenin oy toplamı doğrulanamadı.",
+      "scope": "Sınırlı bir arşivde ifade eşleştirin. Olay kipinde seçilen aralıktaki ifade tarihleri kullanılır.",
+      "dateHelp": "4 Ağustos ile 22 Eylül 2019 (UTC) arasını seçin. Bu araştırma tarihsel ifadeleri betimler."
+    },
     "ai": {
+      "polisInsufficient": "Oy kanıtı yorum yapmak için yetersiz.",
       "worldwide": "Dünya geneli",
       "title": "AI Araştırma Yorumu",
       "intro": "Bu araştırmanın doğrulanmış toplu kanıtlarından yerel modelle yorum oluşturun.",
@@ -49,6 +74,9 @@
         "insufficient": "kanıt yetersiz"
       },
       "facts": {
+        "polis_coverage": "İncelenen ifade {examined}, uygun ifade {eligible}, seçilen ifade {selected}. Oy sayıları doğrulanan ifadelere yanıt veren farklı katılımcı {respondents}.",
+        "polis_votes": "{statement, number} numaralı ifadeye verilen {responses} kayıtlı yanıtın {agree} tanesi katılma, {disagree} tanesi katılmama, {pass} tanesi pas.",
+        "polis_limits": "Katılım gönüllüydü. Arşivden nüfusun görüşü, güncel görüşler, yazarın tutumu veya nedenler çıkarılamaz.",
         "discussion_coverage": "Seçilen {posts} gönderi ve {comments} yorum. Analiz edilen {analyzedPosts} gönderi ve {analyzedComments} yorum.",
         "sample": "Sorguyla eşleşen veya dönen kayıt {retrieved}. Seçilen belge {selected}. Analiz edilen belge {analyzed}.",
         "source_scope": "Seçim üst sınırı {limit}. Taranan kaynak satırı {examined}. Örnekleme öncesi uygun kayıt {eligible}.",

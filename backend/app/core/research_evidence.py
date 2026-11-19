@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.research import ResearchRequest
+from app.core.research import POLIS_SOURCES, ResearchRequest
 
 
 class EvidenceFact(BaseModel):
@@ -14,7 +14,7 @@ class EvidenceFact(BaseModel):
 
     id: str = Field(pattern=r"E[0-9]{2}")
     metric: str
-    unit: Literal["documents", "days", "score", "periods", "metadata", "interest_index"]
+    unit: Literal["documents", "days", "score", "periods", "metadata", "interest_index", "responses"]
     kind: Literal["observed", "exploratory", "insufficient"]
     values: dict[str, str | int | float | None]
     denominator: int | None
@@ -24,8 +24,8 @@ class EvidenceFact(BaseModel):
 class EvidenceScope(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    source: Literal["fictional", "bluesky", "lemmy", "lemmy_fixture", "wikimedia", "civil_comments", "google_trends", "google_trends_csv"]
-    family: Literal["discussion", "search_interest"]
+    source: Literal["fictional", "bluesky", "lemmy", "lemmy_fixture", "wikimedia", "civil_comments", "google_trends", "google_trends_csv", "polis", "polis_fixture"]
+    family: Literal["discussion", "search_interest", "opinion_votes"]
     mode: Literal["topic", "event"]
     query: str
     start_date: str
@@ -56,17 +56,31 @@ def build_evidence(scope: ResearchRequest, result: dict) -> EvidencePackage:
 
     def add(metric, kind, values, denominator=None, method="source_metadata"):
         units = {"sample": "documents", "expression": "documents", "no_expression_matches": "documents",
-                 "topic_partition": "documents", "coverage": "days", "agreement": "score", "search_summary": "periods"}
+                 "topic_partition": "documents", "coverage": "days", "agreement": "score", "search_summary": "periods",
+                 "polis_votes": "responses"}
         facts.append(EvidenceFact(id=f"E{len(facts) + 1:02}", metric=metric, unit=units.get(metric, "metadata"), kind=kind,
                                   values=values, denominator=denominator, method=method))
 
     analysis = result.get("discussion_analysis")
     count = len(analysis["evidence_rows"]) if analysis else 0
-    family = "search_interest" if scope.source == "google_trends" else "discussion"
+    family = "opinion_votes" if scope.source in POLIS_SOURCES else "search_interest" if scope.source == "google_trends" else "discussion"
     geography = "UNKNOWN"
     status = "insufficient"
     reference = None
-    if family == "discussion":
+    if family == "opinion_votes":
+        dataset = result["polis_document"]
+        reference = dataset["source"]
+        add("polis_coverage", "observed", {"examined": dataset["examined"], "eligible": dataset["eligible"],
+            "selected": len(dataset["selected"]), "respondents": dataset["respondents"]}, method="bounded_polis_statements")
+        # All rows remain in the results table. The AI focuses on at most the
+        # first two verified statements in stable ID order.
+        supported = [row for row in dataset["selected"] if row["counts"] is not None][:2]
+        for row in supported:
+            votes = row["counts"]
+            add("polis_votes", "observed", {"statement": row["id"], **votes}, votes["responses"], "reconciled_export_votes")
+        status = "exploratory" if supported else "insufficient"
+        add("polis_limits", "insufficient", {}, method="self_selected_historical_respondents")
+    elif family == "discussion":
         records = result["records"]
         add("sample", "observed", {"retrieved": result["retrieved"], "selected": len(records), "analyzed": count}, len(records))
         document = result.get("dataset_document") or result.get("source_document") or result.get("discussion_document") or {}
@@ -144,6 +158,6 @@ def build_evidence(scope: ResearchRequest, result: dict) -> EvidencePackage:
                             date_unit="month" if family == "search_interest" else "day",
                             geography=geography, requested_geography=scope.geography, language_filter=scope.language,
                             content=scope.content, analyzed_documents=count),
-        fictional=scope.source in ("fictional", "lemmy_fixture") or result.get("source") == "fictional_trends_research",
+        fictional=scope.source in ("fictional", "lemmy_fixture", "polis_fixture") or result.get("source") == "fictional_trends_research",
         status=status, source_reference=reference, facts=facts,
     )

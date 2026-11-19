@@ -9,7 +9,7 @@ from pydantic import SecretStr, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from app.core.research import ANALYSIS_SOURCES, APPROVAL_SOURCES, MAX_BODY_BYTES, ResearchError, ResearchRequest, run_research
+from app.core.research import ANALYSIS_SOURCES, APPROVAL_SOURCES, MAX_BODY_BYTES, POLIS_SOURCES, ResearchError, ResearchRequest, run_research
 from app.core.trends_research import SummaryContract
 from app.trends_preview import run_workspace_trends, valid_key
 
@@ -81,6 +81,8 @@ async def local_research(request: Request):
     try:
         if scope.source == "google_trends":
             result = await run_in_threadpool(run_workspace_trends, scope, settings.google_trends_api_key, contract)
+        elif scope.source in POLIS_SOURCES:
+            result = await run_in_threadpool(run_research, scope, polis_directory=settings.local_polis_directory)
         else:
             result = await run_in_threadpool(run_research, scope, model_directory=settings.local_analysis_model_dir)
         if settings.local_interpretation == "1":

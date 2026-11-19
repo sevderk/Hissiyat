@@ -17,6 +17,11 @@ function FactObservation({fact}: {fact: EvidenceFact}) {
   const display = (key: string) => fact.values[key] == null ? t('unknown') : typeof fact.values[key] === 'number'
     ? format.format(fact.values[key]) : String(fact.values[key]);
   switch (fact.metric) {
+    case 'polis_coverage': return <p>{t('facts.polis_coverage', {examined: display('examined'), eligible: display('eligible'),
+      selected: display('selected'), respondents: display('respondents')})}</p>;
+    case 'polis_votes': return <p>{t('facts.polis_votes', {statement: fact.values.statement as number, agree: display('agree'),
+      disagree: display('disagree'), pass: display('pass'), responses: display('responses')})}</p>;
+    case 'polis_limits': return <p>{t('facts.polis_limits')}</p>;
     case 'sample': return <p>{t('facts.sample', {retrieved: display('retrieved'), selected: display('selected'), analyzed: display('analyzed')})}</p>;
     case 'discussion_coverage': return <p>{t('facts.discussion_coverage', {posts: display('posts'), comments: display('comments'),
       analyzedPosts: display('analyzed_posts'), analyzedComments: display('analyzed_comments')})}</p>;
@@ -138,7 +143,7 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
       {error && <p role="alert">{t(`errors.${error}`)}</p>}
       {report && <div data-testid="ai-generated-result">
         <p className={styles.hint}>{t('generatedBy')} · {report.model}</p>
-        <p>{t(report.result.status === 'insufficient' ? 'insufficient' : 'exploratory')}</p>
+        <p>{t(report.result.status === 'insufficient' ? evidence.scope.family === 'opinion_votes' ? 'polisInsufficient' : 'insufficient' : 'exploratory')}</p>
         <h3>{t('overview')}</h3><p lang={locale}>{report.result.overview.text} {cite(report.result.overview.evidence_id)}</p>
         <h3>{t('findings')}</h3>
         <ul>{report.result.findings.map(item => <li key={item.evidence_id}>

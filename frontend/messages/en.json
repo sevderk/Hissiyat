@@ -12,7 +12,32 @@
     "skipToContent": "Skip to main content"
   },
   "TopicResearch": {
+    "polis_fixture": "Pol.is (fictional statements and votes)",
+    "polis": "Pol.is historical archive (local approval required)",
+    "opinion": {
+      "heading": "Statements and recorded votes",
+      "fictional": "Fictional export",
+      "historical": "Historical opinion evidence",
+      "examined": "Statements examined",
+      "eligible": "Eligible statements",
+      "selected": "Selected statements",
+      "respondents": "Distinct respondents",
+      "denominators": "Each statement counts agree, disagree and pass among recorded responses. Blank cells are no response. Distinct respondents are counted once across statements with verified vote totals.",
+      "limits": "The source is a historical, self-selected conversation. Participant geography is unknown. These votes say how participating voters responded to each statement.",
+      "attribution": "Biodiversity HiveMind by Scoop and PEP. Data gathered using Polis, sublicensed by the Computational Democracy Project. Filtered statements and recalculated vote counts.",
+      "source": "Pinned source export",
+      "caseStudy": "Data collection case study",
+      "empty": "No statements passed the selected scope and screening.",
+      "statements": "Selected statements",
+      "statement": "Statement {id, number}",
+      "counts": "Agree {agree, number} · Disagree {disagree, number} · Pass {pass, number} · Recorded responses {responses, number}",
+      "smallSample": "Fewer than five recorded responses. Counts are withheld.",
+      "unverified": "Vote totals could not be verified for this statement.",
+      "scope": "Match wording in one bounded export. Event mode uses statement dates within the selected window.",
+      "dateHelp": "Use 4 August to 22 September 2019 (UTC). This research describes historical statements."
+    },
     "ai": {
+      "polisInsufficient": "The vote evidence is insufficient for interpretation.",
       "worldwide": "Worldwide",
       "title": "AI Research Interpretation",
       "intro": "Generate a local interpretation from the verified aggregate evidence for this research.",
@@ -49,6 +74,9 @@
         "insufficient": "insufficient evidence"
       },
       "facts": {
+        "polis_coverage": "Examined {examined}; eligible {eligible}; selected {selected}; distinct respondents to statements with verified counts {respondents}.",
+        "polis_votes": "Statement {statement, number}: {agree} agree, {disagree} disagree and {pass} pass, out of {responses} recorded responses.",
+        "polis_limits": "Participants selected themselves. The export cannot establish population opinions, current views, author stance or causes.",
         "discussion_coverage": "Selected: {posts} posts and {comments} comments. Analyzed: {analyzedPosts} posts and {analyzedComments} comments.",
         "sample": "Upstream matches or returned records {retrieved}. Selected documents {selected}. Analyzed documents {analyzed}.",
         "source_scope": "Selection cap {limit}. Examined source rows {examined}. Eligible before sampling {eligible}.",

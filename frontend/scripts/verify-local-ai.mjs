@@ -61,7 +61,65 @@ try {
     return result.result.value;
   };
   await call('Network.enable'); await call('Page.enable'); await call('Runtime.enable');
-  if (process.env.HISSIYAT_ACCEPTANCE_DISCUSSION === '1') {
+  if (process.env.HISSIYAT_ACCEPTANCE_POLIS === '1') {
+    // Real acceptance uses an already authorized, hash-verified local directory.
+    const real = process.env.HISSIYAT_ACCEPTANCE_POLIS_REAL === '1';
+    const scenarios = real ? [['tr', 'topic', false]] : [['tr', 'topic', false], ['en', 'event', false], ['en', 'event', true]];
+    for (const [language, mode, insufficient] of scenarios) {
+      await call('Emulation.setDeviceMetricsOverride', {width: language === 'tr' ? 430 : 1365, height: 900, deviceScaleFactor: 1, mobile: false});
+      await call('Page.navigate', {url: baseUrl + '/' + language});
+      await waitFor(() => evaluate('(()=>{const el=document.querySelector("#topic-research select");return el && Object.keys(el).some(key=>key.startsWith("__reactProps$") && typeof el[key].onChange==="function");})()'), 'hydrated source');
+      await evaluate(`(()=>{const el=document.querySelector("#topic-research select");Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(el,${JSON.stringify(real ? 'polis' : 'polis_fixture')});el.dispatchEvent(new Event("change",{bubbles:true}));})()`);
+      await waitFor(() => evaluate(`document.querySelector("#topic-research input[type=text]").value===${JSON.stringify(real ? 'pest control' : 'public gardens')}`), 'Polis scope');
+      if (mode === 'event') await evaluate('document.querySelector("input[name=research-mode][value=event]").click()');
+      if (insufficient) await evaluate('(()=>{const el=document.querySelector("#topic-research input[type=text]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,"unmatched statements");el.dispatchEvent(new Event("input",{bubbles:true}));})()');
+      await evaluate('document.querySelector("#topic-research button[type=submit]").click()');
+      await waitFor(() => evaluate('!!document.querySelector("#polis-results-heading, #topic-research [role=status] .feedback") && !!document.querySelector("#ai-research-interpretation button")'), 'Polis results');
+      const labels = JSON.parse(readFileSync(new URL(`../messages/${language}.json`, import.meta.url), 'utf8')).TopicResearch;
+      assert.equal(await evaluate('document.querySelector("#polis-results-heading").textContent'), labels.opinion.heading);
+      assert.ok(await evaluate(`document.querySelector("#polis-results-heading").closest("section").textContent.includes(${JSON.stringify(labels.opinion.denominators)})`));
+      const research = responses.filter(r => new URL(r.response.url).pathname === '/api/topic-research').at(-1);
+      assert.equal(research.response.status, 200);
+      const result = JSON.parse((await call('Network.getResponseBody', {requestId: research.requestId})).body);
+      assert.equal(result.scope.mode, mode);
+      if (!real) assert.equal(result.polis_document.respondents, insufficient ? 0 : 7);
+      assert.equal(result.polis_document.fictional, !real);
+      assert.equal(result.evidence_package.scope.geography, 'UNKNOWN');
+      assert.ok(result.polis_document.selected.every(row => !JSON.stringify(result.evidence_package).includes(row.text)));
+      if (real) {
+        assert.deepEqual(result.polis_document.selected.map(row => row.id), [91, 92]);
+        assert.equal(await evaluate('document.querySelector("#polis-results-heading").closest("section").querySelectorAll("blockquote").length'), result.polis_document.selected.length);
+        const attribution = await evaluate('Array.from(document.querySelector("#polis-results-heading").closest("section").querySelectorAll("a"), link => link.getAttribute("href"))');
+        assert.ok(attribution.includes('https://creativecommons.org/licenses/by/4.0/'));
+        assert.ok(attribution.includes('https://compdemocracy.org/case-studies/2019-scoop-hivemind-biodiversity'));
+      }
+      const started = Date.now();
+      await evaluate('document.querySelector("#ai-research-interpretation button").click()');
+      await waitFor(() => evaluate('!!document.querySelector("#ai-research-interpretation [data-testid=ai-generated-result], #ai-research-interpretation [role=alert]")'), 'local Polis interpretation', 180000);
+      const alert = await evaluate('document.querySelector("#ai-research-interpretation [role=alert]")?.textContent');
+      assert.ok(!alert, alert);
+      const inference = responses.filter(r => new URL(r.response.url).pathname === '/api/research-interpretation').at(-1);
+      assert.equal(inference.response.status, 200);
+      const report = JSON.parse((await call('Network.getResponseBody', {requestId: inference.requestId})).body);
+      assert.equal(report.model, 'hissiyat-qwen3-1.7b');
+      assert.equal(report.result.language, language);
+      assert.equal(report.package_id, result.evidence_package.package_id);
+      assert.equal(report.result.status, insufficient ? 'insufficient' : 'exploratory');
+      assert.ok(report.result.findings.every(finding => result.evidence_package.facts.some(fact =>
+        fact.id === finding.evidence_id && fact.metric === (insufficient ? 'polis_limits' : 'polis_votes'))));
+      if (real) {
+        const cited = report.result.findings.map(finding => result.evidence_package.facts.find(fact => fact.id === finding.evidence_id));
+        assert.equal(cited.length, result.polis_document.selected.filter(row => row.counts).length);
+        console.log('PASS ' + JSON.stringify({examined: result.polis_document.examined, eligible: result.polis_document.eligible,
+          respondents: result.polis_document.respondents, votes: cited.map(fact => fact.values),
+          withheld: result.polis_document.selected.filter(row => !row.counts).map(row => row.id)}));
+      }
+      assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'));
+      assert.ok(!await evaluate('document.body.textContent.includes("MISSING_MESSAGE")'));
+      console.log('PASS ' + JSON.stringify({language, mode, fictional: !real, model: report.model,
+        status: report.result.status, seconds: Math.round((Date.now() - started) / 1000)}));
+    }
+  } else if (process.env.HISSIYAT_ACCEPTANCE_DISCUSSION === '1') {
     for (const [language, mode] of [['tr', 'topic'], ['en', 'event']]) {
       if (process.env.HISSIYAT_ACCEPTANCE_LANGUAGE && process.env.HISSIYAT_ACCEPTANCE_LANGUAGE !== language) continue;
       const width = language === 'tr' ? 430 : 1365;

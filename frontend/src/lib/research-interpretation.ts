@@ -1,7 +1,7 @@
 export type FactKind = 'observed' | 'exploratory' | 'insufficient';
-export type EvidenceFact = {id: string; metric: string; unit: 'documents' | 'days' | 'score' | 'periods' | 'metadata' | 'interest_index'; kind: FactKind; values: Record<string, string | number | null>; denominator: number | null; method: string};
+export type EvidenceFact = {id: string; metric: string; unit: 'documents' | 'days' | 'score' | 'periods' | 'metadata' | 'interest_index' | 'responses'; kind: FactKind; values: Record<string, string | number | null>; denominator: number | null; method: string};
 export type EvidenceScope = {
-  source: string; family: 'discussion' | 'search_interest'; mode: 'topic' | 'event'; query: string;
+  source: string; family: 'discussion' | 'search_interest' | 'opinion_votes'; mode: 'topic' | 'event'; query: string;
   start_date: string; end_date: string; date_unit: 'day' | 'month'; geography: string;
   requested_geography: string | null; language_filter: string | null; content: string | null; analyzed_documents: number;
 };
@@ -18,6 +18,8 @@ export type AIInterpretation = {
 };
 
 const fields: Record<string, string[]> = {
+  polis_coverage: ['examined', 'eligible', 'selected', 'respondents'],
+  polis_votes: ['statement', 'agree', 'disagree', 'pass', 'responses'], polis_limits: [],
   sample: ['retrieved', 'selected', 'analyzed'], source_scope: ['max_items', 'retrieved_at', 'revision', 'examined', 'eligible'],
   coverage: ['first', 'last', 'active_days'], temporal_comparison: [], expression: ['label', 'matched', 'rules'],
   discussion_coverage: ['posts', 'comments', 'analyzed_posts', 'analyzed_comments'],
@@ -35,6 +37,8 @@ const fields: Record<string, string[]> = {
   historical_clusters: ['legacy_ari', 'updated_ari', 'updated_nmf_silhouette', 'updated_minilm_silhouette'],
   historical_origin: ['examined', 'report_sha256', 'retrieved_at', 'query', 'license'], historical_limits: [],
 };
+export const polisRevision = '3be5785c3f5975d31f4578ee8bbf4426d45b7bf2';
+export const polisSource = `https://github.com/compdemocracy/openData/tree/${polisRevision}/scoop-hivemind.biodiversity`;
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -61,15 +65,16 @@ export function projectEvidencePackage(value: unknown): EvidencePackage | null {
       !object(value.scope) || !Array.isArray(value.facts) || value.facts.length < 1 || value.facts.length > 24) return null;
   const s = value.scope;
   const csv = s.source === 'google_trends_csv';
-  if (!['fictional', 'bluesky', 'lemmy', 'lemmy_fixture', 'wikimedia', 'civil_comments', 'google_trends', 'google_trends_csv'].includes(String(s.source)) ||
-      s.family !== (s.source === 'google_trends' || csv ? 'search_interest' : 'discussion') ||
+  const polis = s.source === 'polis' || s.source === 'polis_fixture';
+  if (!['fictional', 'bluesky', 'lemmy', 'lemmy_fixture', 'wikimedia', 'civil_comments', 'google_trends', 'google_trends_csv', 'polis', 'polis_fixture'].includes(String(s.source)) ||
+      s.family !== (polis ? 'opinion_votes' : s.source === 'google_trends' || csv ? 'search_interest' : 'discussion') ||
       s.mode !== 'topic' && s.mode !== 'event' || !text(s.query, 120) || s.query.length < 2 ||
       s.date_unit !== (s.source === 'google_trends' ? 'month' : 'day') || !period(s.start_date, s.date_unit) ||
       !period(s.end_date, s.date_unit) || s.start_date > s.end_date || !['UNKNOWN', 'TR', 'US', 'GB', ...(csv ? ['worldwide'] : [])].includes(String(s.geography)) ||
       s.requested_geography !== null && !['TR', 'US', 'GB', ...(csv ? ['worldwide'] : [])].includes(String(s.requested_geography)) ||
       s.language_filter !== null && s.language_filter !== 'en' && s.language_filter !== 'tr' ||
       s.content !== null && !['posts', 'comments', 'mixed'].includes(String(s.content)) || !count(s.analyzed_documents, 100) ||
-      s.family === 'discussion' && s.geography !== 'UNKNOWN' || (s.source === 'fictional' || s.source === 'lemmy_fixture') && !value.fictional) return null;
+      s.family !== 'search_interest' && s.geography !== 'UNKNOWN' || (s.source === 'fictional' || s.source === 'lemmy_fixture') && !value.fictional) return null;
   const sources = ['https://trends.googleapis.com', 'https://en.wikipedia.org/wiki/Talk:USB_flash_drive',
     'https://huggingface.co/datasets/google/jigsaw_unintended_bias'];
   if (csv) {
@@ -84,14 +89,17 @@ export function projectEvidencePackage(value: unknown): EvidencePackage | null {
           !(params.get('geo') ?? '').split(',').map(code => code || 'worldwide').includes(String(s.geography)) ||
           s.requested_geography !== s.geography || value.fictional) return null;
     } catch {return null;}
+  } else if (polis) {
+    if (value.fictional !== (s.source === 'polis_fixture') || value.source_reference !== (value.fictional ? null : polisSource) ||
+        s.analyzed_documents !== 0 || s.content !== null || s.requested_geography !== null || s.language_filter !== null) return null;
   } else if (value.source_reference !== null && !sources.includes(String(value.source_reference))) return null;
   const facts: EvidenceFact[] = [];
   for (const item of value.facts) {
     if (!object(item) || !text(item.id, 3) || !/^E[0-9]{2}$/.test(item.id) || facts.some(fact => fact.id === item.id) ||
         !text(item.metric, 40) || !Object.hasOwn(fields, item.metric) || !kind(item.kind) ||
-        !['documents', 'days', 'score', 'periods', 'metadata', 'interest_index'].includes(String(item.unit)) ||
+        !['documents', 'days', 'score', 'periods', 'metadata', 'interest_index', 'responses'].includes(String(item.unit)) ||
         !text(item.method, 100) || !/^[a-z0-9_]+$/.test(item.method) || !object(item.values) ||
-        item.denominator !== null && !count(item.denominator, item.unit === 'periods' ? 2000 : 100)) return null;
+        item.denominator !== null && !count(item.denominator, item.unit === 'periods' ? 2000 : item.unit === 'responses' ? 1500 : 100)) return null;
     const values: EvidenceFact['values'] = {};
     for (const [key, entry] of Object.entries(item.values)) {
       if (!fields[item.metric].includes(key) || entry !== null &&
@@ -109,6 +117,21 @@ export function projectEvidencePackage(value: unknown): EvidencePackage | null {
   const sample = facts.find(fact => fact.metric === 'sample');
   if (scope.family === 'discussion' && (!sample || sample.values.analyzed !== scope.analyzed_documents ||
       !count(sample.values.selected, 100) || sample.denominator !== sample.values.selected)) return null;
+  if (polis) {
+    const coverage = facts[0];
+    const votes = facts.filter(fact => fact.metric === 'polis_votes');
+    if (coverage.metric !== 'polis_coverage' || coverage.kind !== 'observed' ||
+        !count(coverage.values.examined, 500) || !count(coverage.values.eligible, coverage.values.examined) ||
+        !count(coverage.values.selected, Math.min(25, coverage.values.eligible)) || !count(coverage.values.respondents, 1500) ||
+        facts.filter(fact => fact.metric === 'polis_limits' && fact.kind === 'insufficient').length !== 1 ||
+        votes.length > 2 || value.status !== (votes.length ? 'exploratory' : 'insufficient') ||
+        new Set(votes.map(fact => fact.values.statement)).size !== votes.length || votes.some(fact => {
+          const {statement, agree, disagree, pass, responses} = fact.values;
+          return fact.kind !== 'observed' || fact.unit !== 'responses' || !count(statement, 999999999) ||
+            !count(responses, Number(coverage.values.respondents)) || responses < 5 || fact.denominator !== responses ||
+            !count(agree, responses) || !count(disagree, responses) || !count(pass, responses) || agree + disagree + pass !== responses;
+        })) return null;
+  }
   return {package_id: value.package_id, version: value.version, created_at: value.created_at, scope,
     fictional: value.fictional, status: value.status, source_reference: value.source_reference as string | null, facts};
 }

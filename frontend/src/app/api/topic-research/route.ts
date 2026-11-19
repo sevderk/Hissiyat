@@ -1,5 +1,6 @@
 import {isResearchEnabled, projectResearchResult, researchErrorFor, researchUpstreamStatus} from '@/lib/topic-research';
 import {projectOfficialTrends} from '@/lib/trends-research';
+import {isPolisSource, projectPolisResult} from '@/lib/polis-research';
 
 const noStore = {'Cache-Control': 'no-store'};
 const replyError = (status: number, code: string) => Response.json({code}, {status, headers: noStore});
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
     return replyError(400, 'invalid_input');
   }
   const isTrends = typeof input === 'object' && input !== null && 'source' in input && input.source === 'google_trends';
+  const isPolis = typeof input === 'object' && input !== null && 'source' in input && isPolisSource(input.source);
   try {
     const port = process.env.HISSIYAT_LOCAL_RESEARCH_PORT ?? process.env.HISSIYAT_LOCAL_ANALYSIS_PORT ?? '8000';
     if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return replyError(503, 'unavailable');
@@ -67,7 +69,7 @@ export async function POST(request: Request) {
     });
     const data: unknown = await upstream.json();
     if (upstream.ok) {
-      const result = isTrends ? projectOfficialTrends(data) : projectResearchResult(data);
+      const result = isTrends ? projectOfficialTrends(data) : isPolis ? projectPolisResult(data) : projectResearchResult(data);
       if (result) return Response.json(result, {headers: noStore});
     } else {
       const code = researchErrorFor(upstream.status, data);

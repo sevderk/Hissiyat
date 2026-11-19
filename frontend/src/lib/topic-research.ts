@@ -4,7 +4,7 @@ import type {TrendsCountry} from './trends-research.ts';
 import {projectExpressionEvidence, projectProcessing, type ExpressionEvidence, type Processing} from './expression-evidence.ts';
 import {projectEvidencePackage, type EvidencePackage} from './research-interpretation.ts';
 
-export const researchSources = ['google_trends', 'google_trends_csv', 'fictional', 'civil_comments', 'wikimedia', 'lemmy', 'lemmy_fixture', 'bluesky'] as const;
+export const researchSources = ['google_trends', 'google_trends_csv', 'fictional', 'civil_comments', 'wikimedia', 'lemmy', 'lemmy_fixture', 'bluesky', 'polis_fixture', 'polis'] as const;
 export const wikimediaTitle = 'Talk:USB flash drive';
 export const civilDates = {first: '2015-01-01', last: '2017-12-31'};
 const civilRows = 97320;

@@ -7,6 +7,8 @@ import {TrendsOfficialResult} from '@/components/trends-official-result';
 import {DiscussionEvidence} from '@/components/discussion-evidence';
 import {CivilComparison} from '@/components/civil-comparison';
 import {ResearchInterpretationAI} from '@/components/research-interpretation';
+import {PolisResults} from '@/components/polis-results';
+import {isPolisSource, polisDates, projectPolisResult, type PolisResult} from '@/lib/polis-research';
 import {expressionCategories} from '@/lib/local-analysis-contract';
 import {decodeTrendsCsv, importTrendsCsv, maxTrendsCsvBytes, readExploreLink, TrendsCsvError, type TrendsExport} from '@/lib/trends-csv';
 import {projectOfficialTrends, trendsCountries, type OfficialTrendsResult, type TrendsCountry} from '@/lib/trends-research';
@@ -38,6 +40,7 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
   const locale = useLocale();
   const [scope, setScope] = useState(recentScope);
   const [result, setResult] = useState<ResearchResult | null>(null);
+  const [polisResult, setPolisResult] = useState<PolisResult | null>(null);
   const [error, setError] = useState<{code: ResearchError; upstream?: number | null} | null>(null);
   const [pending, setPending] = useState(false);
   const [exploreLink, setExploreLink] = useState('');
@@ -49,6 +52,7 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
   const importingTrends = scope.source === 'google_trends_csv';
   const queryingTrends = scope.source === 'google_trends';
   const isTrends = importingTrends || queryingTrends;
+  const isPolis = isPolisSource(scope.source);
 
   function chooseExample(mode: ResearchScope['mode']) {
     setScope({mode, source: 'fictional', query: t(mode === 'topic' ? 'exampleTopicQuery' : 'exampleEventQuery'),
@@ -72,7 +76,11 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
   }
 
   function chooseSource(source: ResearchSource) {
-    if (source === 'lemmy_fixture') {
+    setPolisResult(null);
+    if (isPolisSource(source)) {
+      setScope({mode: scope.mode, source, query: source === 'polis' ? 'pest control' : 'public gardens',
+        start_date: polisDates.first, end_date: polisDates.last, geography: null, language: null});
+    } else if (source === 'lemmy_fixture') {
       setScope({...scope, source, query: 'community services', start_date: '2026-11-05', end_date: '2026-11-16',
         language: null, geography: null, content: 'mixed', analyze_discussion: true});
     } else if (source === 'wikimedia') {
@@ -88,7 +96,7 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
     } else if (source === 'google_trends_csv') {
       setScope({...scope, source, geography: null, language: null, content: undefined, analyze_discussion: undefined});
     } else {
-      setScope({...scope, ...(['wikimedia', 'civil_comments'].includes(scope.source) || isTrends ? recentScope() : {}), source,
+      setScope({...scope, ...(['wikimedia', 'civil_comments'].includes(scope.source) || isTrends || isPolis ? recentScope() : {}), source,
         geography: null, language: source === 'lemmy' ? null : scope.language, content: undefined, analyze_discussion: undefined});
     }
     setError(null);
@@ -141,6 +149,7 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
       }
       if (queryingTrends) setOfficialResult(null);
       else setResult(null);
+      setPolisResult(null);
       const response = await fetch('/api/topic-research', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(scope),
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(scope.source === 'civil_comments' || queryingTrends ? 95000 : 20000),
@@ -155,6 +164,12 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
         if (checked && checked.mode === scope.mode && checked.term === scope.query.normalize('NFC').trim().replace(/\s+/g, ' ') &&
             checked.requested_geography === scope.geography && checked.start_month === scope.start_date.slice(0, 7) &&
             checked.end_month === scope.end_date.slice(0, 7)) setOfficialResult(checked);
+        else setError({code: 'unavailable'});
+      } else if (isPolis) {
+        const checked = projectPolisResult(data);
+        if (checked && checked.scope.source === scope.source && checked.scope.mode === scope.mode &&
+            checked.scope.query === scope.query.normalize('NFC').trim().replace(/\s+/g, ' ') &&
+            checked.scope.start_date === scope.start_date && checked.scope.end_date === scope.end_date) setPolisResult(checked);
         else setError({code: 'unavailable'});
       } else {
         const checked = projectResearchResult(data);
@@ -191,12 +206,12 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
               ))}
             </div>
             <label className={styles.field}>{t('query')}
-              <input required type="text" minLength={2} maxLength={120} value={scope.query} autoComplete="off" readOnly={scope.source === 'wikimedia'}
+              <input required type="text" minLength={2} maxLength={120} value={scope.query} autoComplete="off" readOnly={scope.source === 'wikimedia' || scope.source === 'polis'}
                 placeholder={t(scope.mode === 'topic' ? 'topicPlaceholder' : 'eventPlaceholder')}
                 onChange={event => setScope({...scope, query: event.target.value})} />
             </label>
             <p className={styles.hint}>{t(queryingTrends ? 'officialTrends.termHelp' : importingTrends ? 'importedTrends.linkScopeHelp' : scope.source === 'wikimedia' ? 'wikiScopeHelp' : scope.source === 'lemmy'
-              ? 'lemmyQueryHelp' : scope.source === 'lemmy_fixture' ? 'lemmyFixtureHelp' : historical ? 'civilScopeHelp' : scope.mode === 'topic' ? 'topicHelp' : 'eventHelp')}</p>
+              ? 'lemmyQueryHelp' : scope.source === 'lemmy_fixture' ? 'lemmyFixtureHelp' : isPolis ? 'opinion.scope' : historical ? 'civilScopeHelp' : scope.mode === 'topic' ? 'topicHelp' : 'eventHelp')}</p>
             <div className={styles.pair}>
               <label className={styles.field}>{t(queryingTrends ? 'officialTrends.start' : 'start')}
                 <input key={queryingTrends ? 'start-month' : 'start-date'} type={queryingTrends ? 'month' : 'date'} required
@@ -214,7 +229,7 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
               </label>
             </div>
             <p className={styles.hint}>{t(queryingTrends ? 'officialTrends.dateHelp' : importingTrends ? 'importedTrends.dateHelp' :
-              scope.source === 'wikimedia' ? 'wikiDates' : historical ? 'civilDates' : 'dateHelp')}</p>
+              scope.source === 'wikimedia' ? 'wikiDates' : isPolis ? 'opinion.dateHelp' : historical ? 'civilDates' : 'dateHelp')}</p>
             <div className={styles.pair}>
               <label className={styles.field}>{t('sourceLabel')}
                 <select value={scope.source} onChange={event => chooseSource(event.target.value as ResearchSource)}>
@@ -229,7 +244,7 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
                 </select>
               </label>}
               {!isTrends && <label className={styles.field}>{t('language')}
-                <select value={scope.language ?? ''} disabled={scope.source === 'lemmy' || scope.source === 'lemmy_fixture' || scope.source === 'wikimedia' || historical}
+                <select value={scope.language ?? ''} disabled={scope.source === 'lemmy' || scope.source === 'lemmy_fixture' || scope.source === 'wikimedia' || historical || isPolis}
                   onChange={event => setScope({...scope, language: (event.target.value || null) as ResearchScope['language']})}>
                   <option value="">{t('allLanguages')}</option>
                   <option value="en">{t('english')}</option>
@@ -319,8 +334,9 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
       {officialResult && <TrendsOfficialResult data={officialResult} />}
       {trendsResult && <TrendsCsvResults key={trendsResult.sha256} {...trendsResult} />}
       {result && <ResearchResults result={result} />}
-      {enabled && !importingTrends && <ResearchInterpretationAI key={`${locale}-${(isTrends ? officialResult : result)?.evidence_package?.package_id ?? 'empty'}`}
-        evidence={importingTrends ? undefined : (queryingTrends ? officialResult : result)?.evidence_package} />}
+      {isPolis && polisResult && <PolisResults result={polisResult} />}
+      {enabled && !importingTrends && <ResearchInterpretationAI key={`${locale}-${(queryingTrends ? officialResult : isPolis ? polisResult : result)?.evidence_package?.package_id ?? 'empty'}`}
+        evidence={(queryingTrends ? officialResult : isPolis ? polisResult : result)?.evidence_package} />}
       {enabled && <CivilComparison />}
     </section>
   );

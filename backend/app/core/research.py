@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 import json
+from pathlib import Path
 import re
 from time import monotonic
 from typing import Literal
@@ -23,6 +24,9 @@ LIVE_SOURCES = ("bluesky", "lemmy", "wikimedia")
 APPROVAL_SOURCES = (*LIVE_SOURCES, "civil_comments", "google_trends")
 TRENDS_COUNTRIES = ("TR", "US", "GB")
 ANALYSIS_SOURCES = ("fictional", "lemmy_fixture", "wikimedia", "civil_comments")
+POLIS_SOURCES = ("polis_fixture", "polis")
+POLIS_FIRST = date(2019, 8, 4)
+POLIS_LAST = date(2019, 9, 22)
 CIVIL_FIRST = date(2015, 1, 1)
 CIVIL_LAST = date(2017, 12, 31)
 CIVIL_SAMPLE_SIZE = 100
@@ -44,6 +48,8 @@ CAPABILITIES = {
     "wikimedia": {"status": "public_api", "languages": [], "geography": False, "max_items": MAX_POSTS},
     "civil_comments": {"status": "historical", "languages": ["en"], "geography": False, "max_items": CIVIL_SAMPLE_SIZE},
     "google_trends": {"status": "unavailable", "languages": [], "geography": False, "max_items": None},
+    "polis_fixture": {"status": "synthetic", "languages": [], "geography": False, "max_items": MAX_POSTS},
+    "polis": {"status": "historical", "languages": [], "geography": False, "max_items": MAX_POSTS},
 }
 
 
@@ -67,7 +73,7 @@ class ResearchRequest(BaseModel):
     query: str
     start_date: date
     end_date: date
-    source: Literal["fictional", "bluesky", "lemmy", "lemmy_fixture", "wikimedia", "civil_comments", "google_trends"]
+    source: Literal["fictional", "bluesky", "lemmy", "lemmy_fixture", "wikimedia", "civil_comments", "google_trends", "polis_fixture", "polis"]
     language: Literal["en", "tr"] | None = None
     geography: str | None = None
     content: Literal["posts", "comments", "mixed"] | None = None
@@ -105,6 +111,12 @@ class ResearchRequest(BaseModel):
                     or not all(character.isalnum() or category(character).startswith("M") or character in " -'’"
                                for character in self.query)):
                 raise ValueError("Invalid Google Trends term, country or month range.")
+            return self
+        if self.source in POLIS_SOURCES:
+            if (not POLIS_FIRST <= self.start_date <= self.end_date <= POLIS_LAST or self.language is not None or
+                    self.geography is not None or self.content is not None or self.analyze_discussion or
+                    (self.source == "polis" and self.query.casefold() != "pest control")):
+                raise ValueError("Unsupported Polis pilot scope.")
             return self
         if self.source not in ("wikimedia", "civil_comments") and (self.end_date - self.start_date).days >= 31:
             raise ValueError("Date range exceeds 31 days.")
@@ -147,7 +159,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 @dataclass(frozen=True)
 class Record:
-    source: Literal["fictional", "bluesky", "lemmy", "lemmy_fixture", "wikimedia", "civil_comments"]
+    source: Literal["fictional", "bluesky", "lemmy", "lemmy_fixture", "wikimedia", "civil_comments", "youtube_fixture"]
     reference: str | None
     published_at: datetime
     body: str = field(repr=False)
@@ -427,7 +439,11 @@ FICTIONAL_POSTS = (
 )
 
 
-def run_research(scope: ResearchRequest, *, model_directory=None) -> dict:
+def run_research(scope: ResearchRequest, *, model_directory=None, polis_directory: Path | None = None) -> dict:
+    if scope.source in POLIS_SOURCES:
+        from app.core.polis import run_polis
+
+        return run_polis(scope, polis_directory)
     if scope.analyze_discussion and scope.source not in ANALYSIS_SOURCES:
         raise ResearchError("analysis_permission_unverified", 403)
     start, end = bounds(scope)

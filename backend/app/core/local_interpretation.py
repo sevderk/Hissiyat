@@ -158,6 +158,49 @@ def check_numbers(text, fact):
         raise InterpretationError("unsupported_claim")
 
 
+def polis_wording(fact, language):
+    if fact.metric == "polis_votes":
+        agrees, disagrees = fact.values["agree"], fact.values["disagree"]
+        if agrees == disagrees:
+            return (["Bu ifadede katılma ve katılmama sayıları eşit.", "Katılma ve katılmama bu ifadede aynı sayıda kaydedildi."]
+                    if language == "tr" else ["Agreement and disagreement were recorded equally for this statement.",
+                                              "This statement received equal numbers of agree and disagree responses."])
+        higher, lower = ("Katılma", "katılmama") if agrees > disagrees else ("Katılmama", "katılma")
+        if language == "tr":
+            return [f"{higher}, bu ifadede {lower} yanıtından daha sık kaydedildi.",
+                    f"Bu ifadede {higher.lower()} sayısı {lower} sayısından yüksek."]
+        higher, lower = ("Agreement", "disagreement") if agrees > disagrees else ("Disagreement", "agreement")
+        return [f"{higher} outnumbered {lower} for this statement.",
+                f"This statement drew more {higher.lower()} than {lower} among recorded responses."]
+    examined, selected = fact.values["examined"], fact.values["selected"]
+    return ([f"{examined} ifade incelendi ve {selected} ifade seçildi.", f"İncelenen {examined} ifadenin {selected} tanesi seçildi."]
+            if language == "tr" else [f"The sample selected {selected} statements from {examined} examined.",
+                                      f"Of {examined} examined statements, the pilot selected {selected}."])
+
+
+def polis_report_choices(package, language):
+    overview = package.facts[0]
+    votes = [fact for fact in package.facts if fact.metric == "polis_votes"]
+    gap = next(fact for fact in package.facts if fact.metric == "polis_limits")
+    if language == "tr":
+        uncertainty = ["Katılımcılar kendi seçimleriyle katıldı ve nüfusun görüşü bilinmiyor.",
+                       "Tarihsel yanıtların bugünkü görüşleri yansıtıp yansıtmadığı bilinmiyor."]
+        questions = ["Katılımcı seçiminin kapsamını değerlendirmek için hangi ek veriler gerekir?",
+                     "Güncel görüşleri değerlendirmek için nasıl bir örnekleme gerekir?"]
+        insufficient = ["Yeterli doğrulanmış oy bulunmadığından yorum yapılamıyor.",
+                        "Mevcut kayıtlar oy dağılımını yorumlamak için yetersiz."]
+    else:
+        uncertainty = ["Participation was self-selected, and the population's views are unknown.",
+                       "Whether these historical responses reflect current views remains unknown."]
+        questions = ["What evidence would describe how participants were recruited?",
+                     "What sampling approach would be needed to assess current views?"]
+        insufficient = ["There are too few verified responses to interpret the votes.",
+                        "The available records do not support an interpretation of response patterns."]
+    return overview, votes or [gap], gap, {"overview": polis_wording(overview, language),
+        "findings": [polis_wording(fact, language) for fact in votes] if votes else [insufficient],
+        "uncertainty": uncertainty, "question": questions}
+
+
 def validate_interpretation(payload, package: EvidencePackage, language: str):
     try:
         result = ModelInterpretation.model_validate(payload)
@@ -165,6 +208,16 @@ def validate_interpretation(payload, package: EvidencePackage, language: str):
         raise InterpretationError("invalid_model_output") from None
     if result.language != language or result.scope != package.scope or result.status != package.status:
         raise InterpretationError("unsupported_claim")
+    if package.scope.family == "opinion_votes":
+        overview, findings, gap, choices = polis_report_choices(package, language)
+        if (result.overview.evidence_id != overview.id or result.overview.text not in choices["overview"] or
+                len(result.findings) != len(findings) or any(
+                    item.evidence_id != fact.id or item.kind != fact.kind or item.interpretation not in wording
+                    for item, fact, wording in zip(result.findings, findings, choices["findings"], strict=True)) or
+                result.uncertainties[0].evidence_id != gap.id or result.uncertainties[0].text not in choices["uncertainty"] or
+                result.questions[0].evidence_id != gap.id or result.questions[0].text not in choices["question"]):
+            raise InterpretationError("unsupported_claim")
+        return result
     facts = {fact.id: fact for fact in package.facts}
     if result.overview.evidence_id not in facts:
         raise InterpretationError("unsupported_claim")
@@ -244,7 +297,8 @@ def generate_interpretation(package: EvidencePackage, language: str, port: int):
     elif csv and package.status == "exploratory":
         finding_facts = [fact for fact in package.facts if fact.metric in ("csv_extremes", "csv_change")]
     finding_facts = finding_facts or [overview]
-    gap_metric = ("topic_validity" if historical else "csv_limits" if csv else "context" if package.scope.family == "discussion" else
+    polis = package.scope.family == "opinion_votes"
+    gap_metric = ("polis_limits" if polis else "topic_validity" if historical else "csv_limits" if csv else "context" if package.scope.family == "discussion" else
                   "search_unverified" if any(fact.metric == "search_unverified" for fact in package.facts) else "search_limits")
     gap = next(fact for fact in package.facts if fact.metric == gap_metric)
 
@@ -284,6 +338,19 @@ def generate_interpretation(package: EvidencePackage, language: str, port: int):
                 "findings": [fact_input(fact) for fact in finding_facts],
                 "missing_metadata": ("demografik bilgiler" if language == "tr" else "demographics")
                     if package.scope.family == "discussion" else gap.method}
+    if polis:
+        overview, finding_facts, gap, choices = polis_report_choices(package, language)
+        # Use one JSON object property per cited finding. The model chooses the
+        # wording; neither the model nor the client can change a count or direction.
+        properties = {fact.id: {"type": "string", "enum": wording}
+                      for fact, wording in zip(finding_facts, choices["findings"], strict=True)}
+        schema["properties"]["findings"] = {"type": "object", "additionalProperties": False,
+                                             "required": list(properties), "properties": properties}
+        for key in ("overview", "uncertainty", "question"):
+            schema["properties"][key] = {"type": "string", "enum": choices[key]}
+        evidence = {"status": package.status, "overview": fact_input(overview),
+                    "findings": {fact.id: fact_input(fact) for fact in finding_facts},
+                    "missing_metadata": gap.method}
     if historical:
         evidence["overview"] = {"legacy_documents": overview.values["legacy"], "updated_documents": overview.values["updated"],
                                 "study": "historical_policy_comparison"}
@@ -337,6 +404,9 @@ def generate_interpretation(package: EvidencePackage, language: str, port: int):
                 "question": "Tematik geçerliliği değerlendirmek için hangi bağımsız kanıt gerekir?" if language == "tr" else "What independent evidence could evaluate thematic validity?"}, ensure_ascii=False)},
         ])
     instruction = GENERATION_PROMPTS[language]
+    if polis:
+        instruction = ("Tarihsel Pol.is oy kanıtını açıkla. Her alan için şemadaki bir cümleyi aynen seç. /no_think"
+                       if language == "tr" else "Explain the historical Polis vote evidence. Choose one exact sentence from the schema for each field. /no_think")
     if contemporary:
         instruction += ("\nKapsam sınırlı bir tartışma sayfasıdır. Kural eşleşmelerini açıkla. Tema, tutum veya duygu çıkarımı yapma."
                         if language == "tr" else "\nThis is one bounded discussion page. In overview use only selected/analyzed document counts. "
@@ -406,10 +476,11 @@ def generate_interpretation(package: EvidencePackage, language: str, port: int):
         if not isinstance(content, str) or choice["message"].get("tool_calls"):
             raise InterpretationError("invalid_model_output")
         parsed = json.loads(content)
-        if historical:
-            if not isinstance(parsed, dict) or not isinstance(parsed.get("findings"), dict) or set(parsed["findings"]) != {fact.metric for fact in finding_facts}:
+        if historical or polis:
+            keys = [fact.id if polis else fact.metric for fact in finding_facts]
+            if not isinstance(parsed, dict) or not isinstance(parsed.get("findings"), dict) or set(parsed["findings"]) != set(keys):
                 raise InterpretationError("invalid_model_output")
-            parsed["findings"] = [parsed["findings"][fact.metric] for fact in finding_facts]
+            parsed["findings"] = [parsed["findings"][key] for key in keys]
         draft = InterpretationDraft.model_validate(parsed)
         if len(draft.findings) != len(finding_facts):
             raise InterpretationError("invalid_model_output")
