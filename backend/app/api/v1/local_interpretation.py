@@ -1,7 +1,10 @@
 """Loopback-only model generation for the most recent server-held evidence."""
 
 import asyncio
+import json
 from typing import Annotated, Literal
+from urllib.error import URLError
+from urllib.request import ProxyHandler, build_opener
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -9,11 +12,36 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from app.api.v1.local_research import LOOPBACK, reply
-from app.core.local_interpretation import InterpretationError, generate_interpretation
-from app.core.imported_evidence import CsvSummary, HistoricalInput, csv_evidence, historical_evidence
+from app.core.local_interpretation import MODEL_ALIAS, NoRedirect, InterpretationError, generate_interpretation
+from app.core.imported_evidence import CsvSummary, HistoricalInput, PolisCaseInput, csv_evidence, historical_evidence, polis_case_evidence
 
 router = APIRouter()
-EvidenceInput = TypeAdapter(Annotated[CsvSummary | HistoricalInput, Field(discriminator="source")])
+EvidenceInput = TypeAdapter(Annotated[CsvSummary | HistoricalInput | PolisCaseInput, Field(discriminator="source")])
+
+
+def model_status(port: int) -> str:
+    origin = f"http://127.0.0.1:{port}"
+    transport = build_opener(ProxyHandler({}), NoRedirect())
+    try:
+        with transport.open(f"{origin}/health", timeout=2) as health:
+            if health.status != 200:
+                return "model_unavailable"
+        with transport.open(f"{origin}/v1/models", timeout=2) as response:
+            models = json.loads(response.read(16385))
+        return "ready" if any(item.get("id") == MODEL_ALIAS for item in models["data"]) else "model_mismatch"
+    except (URLError, OSError, ValueError, KeyError, AttributeError, TypeError):
+        return "model_unavailable"
+
+
+@router.get("/local/interpretation/status", include_in_schema=False)
+async def interpretation_status(request: Request):
+    headers = request.headers
+    if (request.client is None or request.client.host != "127.0.0.1" or request.url.query
+            or not LOOPBACK.fullmatch(headers.get("host", "")) or headers.get("x-hissiyat-local-research") != "1"
+            or any(name in headers for name in ("origin", "sec-fetch-site", "forwarded", "x-forwarded-for", "x-real-ip"))):
+        return reply(404, {"code": "not_found"})
+    status = await run_in_threadpool(model_status, request.app.state.settings.local_interpretation_port)
+    return reply(200, {"status": status})
 
 
 @router.post("/local/evidence", include_in_schema=False)
@@ -34,7 +62,12 @@ async def prepare_evidence(request: Request):
                     return reply(413, {"code": "too_large"})
                 body.extend(chunk)
         submission = EvidenceInput.validate_json(body)
-        package = csv_evidence(submission) if isinstance(submission, CsvSummary) else historical_evidence(submission.question)
+        if isinstance(submission, PolisCaseInput):
+            package = polis_case_evidence()
+        elif isinstance(submission, CsvSummary):
+            package = csv_evidence(submission)
+        else:
+            package = historical_evidence(submission.question)
     except (ValueError, OSError, ClientDisconnect, TimeoutError):
         return reply(400, {"code": "invalid_evidence"})
     request.app.state.interpretation_evidence = package

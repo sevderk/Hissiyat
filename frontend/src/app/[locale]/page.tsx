@@ -1,62 +1,43 @@
 import {hasLocale, NextIntlClientProvider} from 'next-intl';
-import {getMessages, getTranslations, setRequestLocale} from 'next-intl/server';
-import {notFound} from 'next/navigation';
-import {AnalysisDashboard} from '@/components/analysis-dashboard';
-import {LocalAnalysis} from '@/components/local-analysis';
-import {ResearchFindings} from '@/components/research-findings';
-import {TrendsResearchPreview} from '@/components/trends-research-preview';
-import {TopicResearch} from '@/components/topic-research';
 import {routing} from '@/i18n/routing';
-import {isLocalAnalysisEnabled} from '@/lib/local-analysis-contract';
-import {isResearchPreviewEnabled} from '@/lib/research-preview';
-import {isTrendsPreviewEnabled} from '@/lib/trends-research';
+import {notFound} from 'next/navigation';
+import {getMessages, getTranslations, setRequestLocale} from 'next-intl/server';
+import {TopicResearch} from '@/components/topic-research';
+import {CaseCards, SimulationLink} from '@/components/product-cases';
+import {VoteChart} from '@/components/vote-chart';
+import {Link} from '@/i18n/navigation';
 import {isResearchEnabled} from '@/lib/topic-research';
 
-export default async function HomePage({params}: {params: Promise<{locale: string}>}) {
+export default async function HomePage({params, searchParams}: {
+  params: Promise<{locale: string}>; searchParams: Promise<{source?: string | string[]}>;
+}) {
   const {locale} = await params;
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
-  const t = await getTranslations('Dashboard');
-  const showResearch = isResearchPreviewEnabled(process.env.NODE_ENV, process.env.HISSIYAT_RESEARCH_PREVIEW);
-  const researchTitle = showResearch ? (await getTranslations('Research'))('title') : null;
-  const showLocalAnalysis = isLocalAnalysisEnabled(process.env.NODE_ENV, process.env.HISSIYAT_LOCAL_TEXT_ANALYSIS);
-  const analysisMessages = showLocalAnalysis ? (await getMessages()).LocalAnalysis : null;
-  const showTrends = isTrendsPreviewEnabled(process.env.NODE_ENV, process.env.HISSIYAT_TRENDS_PREVIEW);
-  const trendsMessages = showTrends ? (await getMessages()).TrendsResearch : null;
-  const topicMessages = (await getMessages()).TopicResearch;
-  const showTopicResearch = isResearchEnabled(process.env.NODE_ENV, process.env.HISSIYAT_LOCAL_RESEARCH);
-
-  return (
-    <main id="main-content" tabIndex={-1} className="dashboard-shell">
-      <NextIntlClientProvider messages={{TopicResearch: topicMessages}}>
-        <TopicResearch enabled={showTopicResearch} />
-      </NextIntlClientProvider>
-      {(showResearch || analysisMessages || trendsMessages) && (
-        <nav className="dashboard-section-nav" aria-label={t('sectionNavigation')}>
-          {analysisMessages && <a href="#local-text-analysis">{analysisMessages.title}</a>}
-          {showResearch && <a href="#research-findings">{researchTitle}</a>}
-          {trendsMessages && <a href="#trends-research">{trendsMessages.title}</a>}
-          <a href="#synthetic-demo">{t('noticeTitle')}</a>
-        </nav>
-      )}
-      {analysisMessages && (
-        <NextIntlClientProvider messages={{LocalAnalysis: analysisMessages}}>
-          <LocalAnalysis />
-        </NextIntlClientProvider>
-      )}
-      {showResearch && <ResearchFindings />}
-      {trendsMessages && (
-        <NextIntlClientProvider messages={{TrendsResearch: trendsMessages}}>
-          <TrendsResearchPreview />
-        </NextIntlClientProvider>
-      )}
-      <section id="synthetic-demo" className="analysis-section synthetic-section" aria-labelledby="synthetic-heading">
-        <div className="analysis-heading">
-          <h2 id="synthetic-heading">{t('noticeTitle')}</h2>
+  const {source} = await searchParams;
+  const preset = source === 'trends' || source === 'simulation' ? source : undefined;
+  const t = await getTranslations('Product');
+  const {TopicResearch: topic, Product} = await getMessages();
+  const enabled = isResearchEnabled(process.env.NODE_ENV, process.env.HISSIYAT_LOCAL_RESEARCH);
+  return <main id="main-content" tabIndex={-1} className="product-shell">
+    {!preset && <>
+      <section className="product-hero" aria-labelledby="product-title">
+        <div className="product-hero-copy"><h1 id="product-title">{t('heroTitle')}</h1><p>{t('heroBody')}</p>
+          <div className="product-actions"><a className="product-primary" href="#topic-research">{t('start')} <span aria-hidden="true">→</span></a>
+            <Link className="product-hero-link" href="/cases">{t('openCases')}</Link></div>
         </div>
-        <p className="demo-notice">{t('notice')}</p>
-        <AnalysisDashboard />
+        <div className="product-hero-card"><span className="product-tag">{t('verified')}</span><h2>{t('polisTitle')}</h2>
+          <p>{t('polisSubtitle')}</p><VoteChart compact />
+          <Link className="product-text-link" href="/cases/polis">{t('openCase')} <span aria-hidden="true">↗</span></Link>
+        </div>
       </section>
-    </main>
-  );
+      <section className="product-section" aria-labelledby="featured-heading"><div className="product-section-head">
+        <div><h2 id="featured-heading">{t('featured')}</h2><p>{t('featuredIntro')}</p></div>
+        <Link className="product-text-link" href="/cases">{t('openCases')} →</Link></div><CaseCards /></section>
+    </>}
+    <NextIntlClientProvider messages={{TopicResearch: topic, Product}}>
+      <TopicResearch key={preset ?? 'default'} enabled={enabled} preset={preset} />
+    </NextIntlClientProvider>
+    {!preset && <SimulationLink />}
+  </main>;
 }

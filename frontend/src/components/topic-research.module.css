@@ -6,6 +6,8 @@
   --pale: #eef4ec;
   color: var(--ink);
   margin-bottom: 2rem;
+  margin-top: clamp(2rem, 5vw, 3.5rem);
+  scroll-margin-top: 1rem;
 }
 
 .hero {
@@ -83,6 +85,8 @@
 .analysisChoice { display: flex; align-items: center; gap: .45rem; font-size: .88rem; }
 .analysisChoice input { accent-color: #12634f; }
 .results > .grid + .grid { margin-top: .8rem; }
+.results .grid details { margin-top: 0; }
+.signalCounts dt { flex: 1; min-width: 0; }
 .methodGroups { display: grid; gap: .8rem; margin-top: .65rem; font-size: .89rem; }
 .methodGroups h4 { font-weight: 700; }
 .methodGroups li, .recordLinks { margin-top: .3rem; }

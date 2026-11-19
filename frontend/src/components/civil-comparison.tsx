@@ -33,7 +33,7 @@ function QualityRows({policies}: {policies: Record<'legacy' | 'updated', PolicyS
   </div>;
 }
 
-export function CivilComparison() {
+export function CivilComparison({interactive = true}: {interactive?: boolean}) {
   const t = useTranslations('TopicResearch.policyComparison');
   const labels = useTranslations('TopicResearch.documentEvidence');
   const locale = useLocale();
@@ -88,7 +88,7 @@ export function CivilComparison() {
           <p className={styles.hint}>{t('qualityCaution')}</p>
           <p>{t('availability', {legacy: t(`statuses.${result.legacy.status}`), updated: t(`statuses.${newer.status}`)})}</p>
         </details>
-        <ResearchInterpretationAI key={`${locale}-${question}`} id={`historical-ai-${question}`} input={{source: 'historical', question}} />
+        {interactive && <ResearchInterpretationAI key={`${locale}-${question}`} id={`historical-ai-${question}`} input={{source: 'historical', question}} />}
       </details>;
     })}
     <p className={styles.hint}>{t('limitations')}</p>

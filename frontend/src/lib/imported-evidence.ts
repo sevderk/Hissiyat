@@ -2,6 +2,7 @@ import {importTrendsCsv, decodeTrendsCsv, readExploreLink, summarizeInterest, ma
 
 export type ImportedEvidenceInput =
   | {source: 'historical'; question: 'wages' | 'job_opportunities'}
+  | {source: 'polis_case'}
   | {source: 'csv'; file: File; url: string; region: string; mode: 'topic' | 'event'};
 
 // This runs in the local Next server. Browser-supplied statistics are never used.

@@ -1,10 +1,41 @@
 # Hissiyat
 
 An AI-supported research platform for exploring human experience and social
-patterns in online data. This repository contains the application foundation and
-local PostgreSQL connectivity, source-independent input validation and a Phase 2A
-minimal research schema with explicit Alembic migrations. It does not collect data
-or produce analytical results from external data.
+patterns in online data. The research workspace supports local Google Trends
+Explore CSV import, verified historical cases and clearly labeled simulations.
+It prepares evidence packages for a local model and checks the generated
+interpretation against those packages. Live providers remain permission-gated.
+
+## Start the research workspace on Windows
+
+After installing the local frontend dependencies and backend virtual environment
+below, run from the repository root:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-workspace.ps1
+```
+
+The launcher opens <http://127.0.0.1:3084/tr>. It verifies and reuses a healthy
+approved Qwen session on port 8091, or starts the existing verified local runtime
+and model if the port is free. It also verifies the backend and browser proxy
+before opening the workspace. Missing dependencies and incompatible listeners
+produce a specific error. Existing default development services can stay running
+on ports 3000 and 8000. Use `-WebPort`, `-ApiPort` or `-ModelPort` to choose other
+free loopback ports and `-NoOpenBrowser` for checks without opening a window.
+
+Choose **Cases** for the preserved Pol.is and Civil Comments findings. Under
+**Research**, select the Explore CSV example, provide your original export and
+confirm that it matches the Explore link. Use the clearly labeled simulation
+for interactive posts and comments. Select **Interpret with AI** on a supported
+result. **Methods** holds the model comparisons and detailed validation.
+
+The launcher grants no live-provider permissions, configures the workspace
+backend independently of the project's `.env`, and works without Docker or PostgreSQL. It starts
+no downloads. Use `-MiniLmDirectory` only with an existing verified local MiniLM
+directory. Scoped provider runs remain separately configured as documented in
+[topic and event research](docs/topic-event-research.md). The launcher prints the
+location of local startup logs. Re-running it checks and reuses its healthy
+services. Browse to the address it prints for the enabled local tools.
 
 Phase 2B adds a [controlled synthetic text-import service](docs/controlled-ingestion.md)
 with atomic test-only persistence, provenance and idempotency. It exposes no
@@ -73,8 +104,8 @@ npm run dev
 Open <http://127.0.0.1:3000>. The root redirects to `/tr`, including when the
 browser language is English. The language switcher navigates between `/tr` and
 `/en`. The URL controls the locale; browser detection and locale cookies are
-disabled. The localized home page shows the synthetic analysis dashboard.
-See the [dashboard guide](docs/analysis-demo.md) for the local API setup.
+disabled. This lower-level launch is useful for frontend development. Use the
+workspace launcher for interpretations and local research tools.
 
 ## Backend setup and launch
 

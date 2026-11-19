@@ -28,19 +28,22 @@ export default async function LocaleLayout({children, params}: Props) {
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
   const t = await getTranslations('Navigation');
-  const {Dashboard, Navigation} = await getMessages();
+  const {Dashboard, Navigation, Product} = await getMessages();
+  const product = await getTranslations('Product');
 
   return (
     <html lang={locale}>
       <body className="min-h-screen antialiased">
-        <NextIntlClientProvider messages={{Dashboard, Navigation}}>
+        <NextIntlClientProvider messages={{Dashboard, Navigation, Product}}>
           <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-10 focus:rounded-lg focus:bg-white focus:p-4">
             {t('skipToContent')}
           </a>
-          <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-5 sm:px-8">
-            <Link href="/" aria-label={t('home')} className="text-xl font-semibold tracking-tight text-teal-950">
-              {t('projectName')}
-            </Link>
+          <header className="product-header">
+            <Link href="/" aria-label={t('home')} className="product-brand"><span aria-hidden="true" className="product-mark">H</span>
+              <span>{t('projectName')}<small>{product('brandDetail')}</small></span></Link>
+            <nav className="product-nav" aria-label={t('home')}>
+              <Link href="/">{product('workspace')}</Link><Link href="/cases">{product('cases')}</Link><Link href="/methods">{product('methods')}</Link>
+            </nav>
             <LanguageSwitcher />
           </header>
           {children}

@@ -1,7 +1,7 @@
-// Opt-in real local-model acceptance. All research inputs are fictional.
+// Opt-in real local-model acceptance with fictional and previously authorized inputs.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -61,7 +61,111 @@ try {
     return result.result.value;
   };
   await call('Network.enable'); await call('Page.enable'); await call('Runtime.enable');
-  if (process.env.HISSIYAT_ACCEPTANCE_POLIS === '1') {
+  if (process.env.HISSIYAT_ACCEPTANCE_WORKSPACE === '1') {
+    const screens = process.env.HISSIYAT_ACCEPTANCE_SCREENSHOT_DIR;
+    async function shot(name) {
+      if (screens) writeFileSync(join(screens, name + '.png'), Buffer.from((await call('Page.captureScreenshot', {format: 'png'})).data, 'base64'));
+    }
+    async function open(path, width, target) {
+      await call('Emulation.setDeviceMetricsOverride', {width, height: 940, deviceScaleFactor: 1, mobile: false});
+      await call('Page.navigate', {url: baseUrl + path});
+      await waitFor(() => evaluate(`location.pathname===${JSON.stringify(path.split('?')[0])} && !!document.querySelector(${JSON.stringify(target)})`), path);
+      assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'));
+    }
+    async function generate(selector, language, source) {
+      await waitFor(() => evaluate(`(()=>{const node=document.querySelector(${JSON.stringify(selector + ' button')});return node&&Object.keys(node).some(key=>key.startsWith('__reactProps$')&&typeof node[key].onClick==='function');})()`), 'hydrated AI action');
+      await evaluate(`document.querySelector(${JSON.stringify(selector + ' button')}).click()`);
+      await waitFor(() => evaluate(`!!document.querySelector(${JSON.stringify(selector + ' [data-testid=ai-generated-result], ' + selector + ' [role=alert]')})`), 'validated Qwen output', 180000);
+      const error = await evaluate(`document.querySelector(${JSON.stringify(selector + ' [role=alert]')})?.textContent`);
+      assert.ok(!error, error);
+      const inference = responses.filter(r => new URL(r.response.url).pathname === '/api/research-interpretation').at(-1);
+      assert.equal(inference.response.status, 200);
+      const data = JSON.parse((await call('Network.getResponseBody', {requestId: inference.requestId})).body);
+      assert.equal(data.model, 'hissiyat-qwen3-1.7b');
+      assert.equal(data.result.language, language);
+      assert.equal(data.result.scope.source, source);
+      assert.ok(data.result.findings.every(item => data.evidence_package.facts.some(fact => fact.id === item.evidence_id && fact.kind === item.kind)));
+      assert.ok(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector + ' [data-testid=ai-generated-result] a')})).every(a=>!!document.getElementById(a.hash.slice(1)))`));
+      await evaluate(`document.querySelector(${JSON.stringify(selector + ' [data-testid=ai-generated-result]')}).scrollIntoView({block:'start'})`);
+      console.log('PASS real Qwen ' + JSON.stringify({source, language, fictional: data.evidence_package.fictional,
+        findings: data.result.findings.map(item => item.evidence_id)}));
+      return data;
+    }
+    if (process.env.HISSIYAT_ACCEPTANCE_WORKSPACE_FALLBACK === '1') {
+      await open('/tr?source=simulation', 430, '#topic-research form');
+      await waitFor(() => evaluate('(()=>{const el=document.querySelector("#topic-research select");return el && el.value==="lemmy_fixture" && Object.keys(el).some(key=>key.startsWith("__reactProps$")&&typeof el[key].onChange==="function");})()'), 'hydrated source picker');
+      await evaluate('(()=>{const el=document.querySelector("#topic-research select");el.value="bluesky";el.dispatchEvent(new Event("change",{bubbles:true}));})()');
+      await evaluate('document.querySelector("#topic-research form").requestSubmit()');
+      await waitFor(() => evaluate('!!document.querySelector("#topic-research [role=alert]")'), 'approval fallback');
+      const alert = await evaluate('document.querySelector("#topic-research [role=alert]").textContent');
+      assert.ok(alert.includes('canlı erişim açılmamış'), alert);
+      assert.equal(await evaluate('document.querySelectorAll("#topic-research [role=alert] a").length'), 3);
+      const research = responses.filter(r => new URL(r.response.url).pathname === '/api/topic-research').at(-1);
+      assert.equal(research.response.status, 403);
+      console.log('PASS unapproved source has three local alternatives and is blocked before contacting the provider');
+    } else if (process.env.HISSIYAT_ACCEPTANCE_WORKSPACE_CSV_ONLY !== '1') {
+      await open('/tr', 1365, '#product-title');
+      assert.equal(await evaluate('document.documentElement.lang'), 'tr');
+      assert.ok(await evaluate('Array.from(document.querySelectorAll(".product-hero a")).some(a=>a.getAttribute("href")==="#topic-research")'));
+      assert.equal(await evaluate('document.querySelector("#civil-policy-comparison")===null'), true);
+      await shot('hissiyat-workspace-tr');
+      await open('/tr/cases/polis', 1365, '.vote-chart');
+      await waitFor(() => evaluate('(()=>{const node=document.querySelector(".vote-track button.vote-disagree");return node&&Object.keys(node).some(key=>key.startsWith("__reactProps$")&&typeof node[key].onClick==="function");})()'), 'vote controls');
+      await evaluate('document.querySelector(".vote-track button.vote-disagree").click()');
+      await waitFor(() => evaluate('document.querySelector(".vote-readout").textContent.includes("54/315")'), 'vote denominator');
+      await shot('hissiyat-polis-tr');
+      const polis = await generate('#ai-research-interpretation', 'tr', 'polis');
+      assert.deepEqual(polis.evidence_package.facts.find(fact => fact.metric === 'polis_votes').values,
+        {statement: 92, agree: 224, disagree: 54, pass: 37, responses: 315});
+      assert.equal(polis.evidence_package.facts.find(fact => fact.metric === 'polis_coverage').values.selected, 1);
+      await shot('hissiyat-polis-ai-tr');
+
+      if (process.env.HISSIYAT_ACCEPTANCE_WORKSPACE_POLIS_ONLY !== '1') {
+        await open('/en/cases/comments', 1365, '.product-comments-grid');
+        assert.ok(await evaluate('document.querySelector(".product-comments-grid").textContent.includes("2 of 100 comments")'));
+        assert.ok(await evaluate('document.querySelector(".product-comments-grid").textContent.includes("1 of 76 comments")'));
+        await open('/en/methods', 430, '#historical-methods');
+        assert.equal(await evaluate('document.querySelector("#historical-methods").open'), false);
+        await open('/en?source=simulation', 430, '#topic-research form');
+        await waitFor(() => evaluate('(()=>{const el=document.querySelector("#topic-research select");return el && el.value==="lemmy_fixture" && Object.keys(el).some(key=>key.startsWith("__reactProps$")&&typeof el[key].onChange==="function");})()'), 'hydrated simulation');
+        await evaluate('document.querySelector("input[name=research-mode][value=event]").click()');
+        await evaluate('document.querySelector("#topic-research button[type=submit]").click()');
+        await waitFor(() => evaluate('!!document.querySelector(".activity-chart button")'), 'simulation timeline');
+        assert.ok(await evaluate('document.querySelector("#workspace-results").textContent.includes("Synthetic demonstration")'));
+        await evaluate('document.querySelectorAll(".activity-chart button")[1].click()');
+        assert.equal(await evaluate('document.querySelectorAll(".activity-chart button")[1].getAttribute("aria-pressed")'), 'true');
+        await shot('hissiyat-simulation-en-mobile');
+        const sim = await generate('#ai-research-interpretation', 'en', 'lemmy_fixture');
+        assert.equal(sim.result.scope.mode, 'event');
+        assert.equal(sim.result.scope.analyzed_documents, 16);
+        assert.equal(sim.evidence_package.fictional, true);
+        assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'));
+      }
+    }
+
+    const csvPath = process.env.HISSIYAT_ACCEPTANCE_CSV_PATH;
+    if (csvPath) {
+      assert.ok(existsSync(csvPath));
+      await open('/tr?source=trends', 1365, '#topic-research input[type=file]');
+      await waitFor(() => evaluate('(()=>{const el=document.querySelector("#topic-research input[type=file]");return !!el&&Object.keys(el).some(key=>key.startsWith("__reactProps$")&&typeof el[key].onChange==="function");})()'), 'CSV file picker');
+      const doc = await call('DOM.getDocument');
+      const file = await call('DOM.querySelector', {nodeId: doc.root.nodeId, selector: '#topic-research input[type=file]'});
+      await call('DOM.setFileInputFiles', {nodeId: file.nodeId, files: [csvPath]});
+      await waitFor(() => evaluate('document.querySelector("#topic-research input[type=file]").files.length===1'), 'selected CSV');
+      await evaluate('requestAnimationFrame(()=>{const check=document.querySelector("#topic-research input[type=checkbox]");if(!check.checked)check.click()})');
+      await waitFor(() => evaluate('document.querySelector("#topic-research form").checkValidity()'), 'valid import form');
+      await evaluate('document.querySelector("#topic-research form").requestSubmit()');
+      await waitFor(() => evaluate('!!document.querySelector(".trend-plot svg") && !!document.querySelector("#trends-import-result")'), 'actual Explore chart');
+      assert.equal(await evaluate('document.querySelector("#trends-import-result").textContent'), 'yapay zeka');
+      await evaluate('document.querySelector("#trends-import-chart").scrollIntoView({block:"start"})');
+      await shot('hissiyat-trends-import-tr');
+      const csv = await generate('#csv-ai-TR', 'tr', 'google_trends_csv');
+      assert.equal(csv.result.scope.geography, 'TR');
+      assert.equal(csv.result.scope.start_date, '2026-09-01');
+      assert.equal(csv.result.scope.end_date, '2026-10-31');
+      assert.equal(csv.evidence_package.facts.find(fact => fact.metric === 'csv_coverage').values.observations, 61);
+    }
+  } else if (process.env.HISSIYAT_ACCEPTANCE_POLIS === '1') {
     // Real acceptance uses an already authorized, hash-verified local directory.
     const real = process.env.HISSIYAT_ACCEPTANCE_POLIS_REAL === '1';
     const scenarios = real ? [['tr', 'topic', false]] : [['tr', 'topic', false], ['en', 'event', false], ['en', 'event', true]];
@@ -225,9 +329,9 @@ try {
     assert.equal(csv.evidence_package.facts.find(f=>f.metric==='csv_coverage').values.observations,61);
     }
     for(const [question,language] of (process.env.HISSIYAT_ACCEPTANCE_HISTORICAL_TR==='1' ? [['wages','tr']] : [['wages','en'],['job_opportunities','en']])){
-      await navigate(language);
-      await evaluate('document.querySelector('+JSON.stringify('[data-comparison-question='+question+']')+').open=true');
-      const data=await generate('#historical-ai-'+question,'historical '+question,language);
+      await call('Page.navigate', {url: baseUrl + '/' + language + '/cases/comments'});
+      await waitFor(() => evaluate('!!document.querySelector('+JSON.stringify('#case-ai-'+question+' button')+')'), 'historical case AI');
+      const data=await generate('#case-ai-'+question,'historical '+question,language);
       assert.equal(data.result.scope.start_date,'2015-01-01');assert.equal(data.result.scope.geography,'UNKNOWN');
       assert.equal(data.evidence_package.fictional,false);assert.equal(data.result.findings.length,3);
     }

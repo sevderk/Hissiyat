@@ -12,9 +12,12 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.research_evidence import EvidenceFact, EvidencePackage, EvidenceScope
+from app.core.polis import SOURCE as POLIS_SOURCE
 
 REPORT = Path(__file__).resolve().parents[3] / "frontend/src/lib/civil-comparison-data.json"
 REPORT_SHA256 = "132ecadd10b5bde4dfd60a44d84bce3d0d03e31e8df0fc2738c96dd5bf33232f"
+POLIS_CASE = REPORT.with_name("polis-case.json")
+POLIS_CASE_SHA256 = "ec209f97b88f8922d2268d7f747686147a4f5b6b9c9b467d10f1a1408dea72cb"
 
 
 class Extreme(BaseModel):
@@ -110,6 +113,11 @@ class HistoricalInput(BaseModel):
     question: Literal["wages", "job_opportunities"]
 
 
+class PolisCaseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    source: Literal["polis_case"]
+
+
 def package_for(source, family, query, start, end, geography, facts, reference, *, count=0, status="exploratory", mode="topic"):
     return EvidencePackage(package_id=uuid4().hex, created_at=datetime.now(UTC).isoformat(),
         scope=EvidenceScope(source=source, family=family, mode=mode, query=query, start_date=start, end_date=end,
@@ -124,6 +132,23 @@ def fact_list():
         facts.append(EvidenceFact(id=f"E{len(facts) + 1:02}", metric=metric, unit=unit, kind=kind,
                                   values=values, denominator=denominator, method=method))
     return facts, add
+
+
+def polis_case_evidence():
+    # Phase 10D reconciled statement 92 across the statement table and matrix.
+    # Statement 91 remains unverified. Neither table is needed at runtime.
+    raw = POLIS_CASE.read_bytes().replace(b"\r\n", b"\n")
+    if sha256(raw).hexdigest() != POLIS_CASE_SHA256:
+        raise ValueError("polis_report_unverified")
+    report = json.loads(raw)
+    facts, add = fact_list()
+    add("polis_coverage", "observed", {"examined": report["examined"], "eligible": report["eligible"],
+        "selected": 1, "respondents": report["responses"]},
+        method="bounded_polis_statements")
+    add("polis_votes", "observed", {key: report[key] for key in ("statement", "agree", "disagree", "pass", "responses")},
+        unit="responses", denominator=report["responses"], method="reconciled_export_votes")
+    add("polis_limits", "insufficient", {}, method="self_selected_historical_respondents")
+    return package_for("polis", "opinion_votes", "pest control", report["date"], report["date"], "UNKNOWN", facts, POLIS_SOURCE)
 
 
 def csv_evidence(summary: CsvSummary):

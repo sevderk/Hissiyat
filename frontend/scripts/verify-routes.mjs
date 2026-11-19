@@ -39,50 +39,50 @@ for (const [index, locale] of locales.entries()) {
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.ok(html.includes(`<html lang="${locale}"`), `${locale}: document language`);
-  const {Dashboard: dashboard, LocalAnalysis: local, Research: research, TopicResearch: topic} = messages[index];
-  assert.ok(html.includes(`<h1 id="topic-research-heading">${topic.title}</h1>`), `${locale}: translated research heading`);
-  assert.ok(html.includes(dashboard.noticeTitle), `${locale}: translated demo notice`);
-  assert.ok(html.includes(topic.intro), `${locale}: translated purpose`);
-  assert.ok(html.includes(topic.importedTrends.localCsv) && html.includes(topic.unsupportedGeography));
-  assert.ok(html.includes(topic.lemmy) && html.includes(topic.lemmyHelp), `${locale}: Lemmy coverage`);
-  assert.ok(html.includes(topic.wikimedia) && html.includes(topic.wikiHelp), `${locale}: Wikimedia pilot coverage`);
+  const {Dashboard: dashboard, LocalAnalysis: local, Research: research, TopicResearch: topic, Product: product} = messages[index];
+  assert.ok(html.includes(`<h1 id="product-title">${product.heroTitle}</h1>`), `${locale}: translated research heading`);
+  assert.ok(html.includes(product.heroBody), `${locale}: translated purpose`);
+  assert.ok(html.includes(topic.importedTrends.localCsv) && html.includes(product.otherHelp));
+  assert.ok(html.includes(topic.lemmy) && html.includes(topic.wikimedia), `${locale}: existing source choices`);
   assert.match(html, /<option value="polis">/, `${locale}: historical Polis source`);
   assert.doesNotMatch(html, /<option value="youtube(?:_fixture)?">/i, `${locale}: YouTube stays outside the research source picker`);
   assert.equal(html.includes(`>${topic.exampleTopic}</button>`), expectTopicResearch, `${locale}: research controls`);
-  assert.ok(html.indexOf('id="topic-research"') < html.indexOf('id="synthetic-demo"'));
-  assert.ok(html.includes(dashboard.human.title) && html.includes(dashboard.search.title), `${locale}: both domains`);
-  assert.ok(html.includes(dashboard.states.loading), `${locale}: loading state before hydration`);
+  assert.doesNotMatch(html, /id="(?:synthetic-demo|civil-policy-comparison|research-findings)"/);
   assert.match(html, /href="\/tr"/);
   assert.match(html, /href="\/en"/);
   assert.ok(html.includes('aria-current="page"'));
   assert.ok(!html.includes('MISSING_MESSAGE'), `${locale}: no missing translations`);
-  const syntheticStart = html.indexOf('id="synthetic-demo"');
-  assert.ok(syntheticStart > -1, `${locale}: labeled synthetic section`);
-  const trendsStart = html.indexOf('id="trends-research"');
+  const [methodResponse, caseResponse] = await Promise.all([fetch(`${baseUrl}/${locale}/methods`), fetch(`${baseUrl}/${locale}/cases/polis`)]);
+  assert.equal(methodResponse.status, 200);
+  assert.equal(caseResponse.status, 200);
+  const methodPage = await methodResponse.text();
+  const casePage = await caseResponse.text();
+  assert.ok(casePage.includes(product.polisTitle) && casePage.includes('CC BY 4.0') && casePage.includes('224') && casePage.includes('315'));
+  assert.ok(methodPage.includes('id="civil-policy-comparison"'));
+  const syntheticStart = methodPage.indexOf('id="synthetic-demo"');
+  assert.equal(syntheticStart > -1, expectTopicResearch, `${locale}: labeled synthetic section`);
+  const trendsStart = methodPage.indexOf('id="trends-research"');
   if (expectTrendsFixture) {
-    assert.ok(trendsStart > -1 && trendsStart < syntheticStart);
-    assert.ok(html.includes('href="#trends-research"'));
-    assert.ok(html.slice(trendsStart, syntheticStart).includes(messages[index].TrendsResearch.title));
+    assert.ok(trendsStart > -1);
+    assert.ok(methodPage.slice(trendsStart).includes(messages[index].TrendsResearch.title));
   } else {
     assert.equal(trendsStart, -1, `${locale}: research Trends preview stays off`);
   }
-  const researchStart = html.indexOf('id="research-findings"');
-  const localStart = html.indexOf('id="local-text-analysis"');
+  const researchStart = methodPage.indexOf('id="research-findings"');
+  const localStart = methodPage.indexOf('id="local-text-analysis"');
   if (expectLocalAnalysis) {
-    assert.ok(localStart > -1 && localStart < (expectResearchPreview ? researchStart : syntheticStart));
-    assert.match(html, /href="#local-text-analysis"/);
-    const localSection = html.slice(localStart, html.indexOf('</section>', localStart));
+    assert.ok(localStart > -1);
+    const localSection = methodPage.slice(localStart, methodPage.indexOf('</section>', localStart));
     for (const label of [local.title, local.analyze, local.career, local.technology, local.method, ...Object.values(local.methods)]) {
       assert.ok(localSection.includes(label), `${locale}: analysis control label`);
     }
   } else {
     assert.equal(localStart, -1, `${locale}: local analysis stays off`);
-    assert.ok(!html.includes(local.title), `${locale}: no analysis labels in the response`);
+    assert.ok(!methodPage.includes(`>${local.title}</h2>`), `${locale}: no rendered analysis title`);
   }
   if (expectResearchPreview) {
-    assert.ok(researchStart > -1 && researchStart < syntheticStart, `${locale}: separate research section`);
-    assert.match(html, /href="#research-findings"/);
-    const findings = html.slice(researchStart, syntheticStart);
+    assert.ok(researchStart > -1, `${locale}: separate research section`);
+    const findings = methodPage.slice(researchStart, methodPage.indexOf('</section>', researchStart));
     for (const message of [research.title, research.comparison, research.ari, research.observed, research.limits]) {
       assert.ok(findings.includes(message), `${locale}: research explanation`);
     }
@@ -96,15 +96,10 @@ for (const [index, locale] of locales.entries()) {
     assert.match(findings, /careernet-data\/releases\/tag\/v1\.1/);
     assert.match(findings, /creativecommons\.org\/licenses\/by\/4\.0\//);
     assert.doesNotMatch(findings, /kurgusal|fictional|review\.json|review\.key|AppData|LOCALAPPDATA/i);
-    const synthetic = html.slice(syntheticStart, html.indexOf('</main>', syntheticStart));
-    assert.ok(synthetic.includes(dashboard.notice));
-    assert.ok(!synthetic.includes(decimal.format(0.3518)));
+    if (syntheticStart > -1) assert.ok(methodPage.slice(syntheticStart).includes(dashboard.notice));
   } else {
     assert.equal(researchStart, -1, `${locale}: research section stays off`);
-    assert.doesNotMatch(html, /0[,.]3518|0[,.]8770|href="#research-findings"/);
-    for (const message of [research.title, research.observed, research.ari]) {
-      assert.ok(!html.includes(message), `${locale}: no research findings or messages in the response`);
-    }
+    assert.doesNotMatch(methodPage, /0[,.]3518|0[,.]8770|href="#research-findings"/);
   }
   const missing = await fetch(`${baseUrl}/${locale}/missing-page`);
   assert.equal(missing.status, 404);
@@ -117,6 +112,18 @@ for (const path of ['/api/research-findings', '/api/demo/research-findings', '/a
 }
 console.log('PASS research preview visibility and separation, with no research or annotation API');
 console.log('PASS translation keys match and all messages are nonempty');
+
+const localOrigin = new URL(baseUrl).origin;
+const aiStatus = await fetch(baseUrl + '/api/research-interpretation/status', {headers: {'Sec-Fetch-Site': 'cross-site'}});
+assert.equal(aiStatus.status, 404);
+if (!expectTopicResearch) {
+  assert.equal((await fetch(baseUrl + '/api/research-interpretation/status')).status, 404);
+  for (const path of ['/api/research-evidence', '/api/research-interpretation']) {
+    assert.equal((await fetch(baseUrl + path, {method: 'POST', headers: {Origin: localOrigin,
+      'Content-Type': 'application/json'}, body: '{}'})).status, 404);
+  }
+  console.log('PASS private evidence, model status and generation endpoints are disabled');
+}
 
 const trendsUrl = baseUrl + '/api/trends-preview';
 assert.equal((await fetch(trendsUrl + '?term=apple')).status, 404);

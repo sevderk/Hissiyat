@@ -38,16 +38,18 @@ export async function POST(request: Request) {
         Object.keys(input).length !== 2 || typeof input.package_id !== 'string' || !/^[0-9a-f]{32}$/.test(input.package_id) ||
         input.language !== 'en' && input.language !== 'tr') return error(400, 'invalid_input');
     const port = process.env.HISSIYAT_LOCAL_RESEARCH_PORT ?? process.env.HISSIYAT_LOCAL_ANALYSIS_PORT ?? '8000';
-    if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return error(503, 'model_unavailable');
+    if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return error(503, 'backend_unavailable');
     const response = await fetch(`http://127.0.0.1:${port}/api/v1/local/interpretation`, {
       method: 'POST', headers: {'Content-Type': 'application/json', 'X-Hissiyat-Local-Research': '1'},
       body: buffer.subarray(0, size), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(160000),
     });
+    if (response.status === 404) return error(503, 'setup_required');
     const raw: unknown = await response.json();
     if (response.ok && raw && typeof raw === 'object' && 'evidence_package' in raw) {
       const evidence = projectEvidencePackage(raw.evidence_package);
       const report = evidence && evidence.package_id === input.package_id && projectAIInterpretation(raw, evidence, input.language);
       if (report) return Response.json({...report, evidence_package: evidence}, {headers: noStore});
+      return error(422, 'invalid_model_output');
     }
     const codes: Record<number, string[]> = {400: ['invalid_input'], 404: ['not_found'], 409: ['evidence_expired'],
       413: ['too_large'], 422: ['unsupported_claim', 'invalid_model_output'], 429: ['busy'],
@@ -56,5 +58,5 @@ export async function POST(request: Request) {
       return error(response.status, raw.code);
     }
   } catch { /* Keep transport failures and model payloads out of logs. */ }
-  return error(503, 'model_unavailable');
+  return error(503, 'backend_unavailable');
 }

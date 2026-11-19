@@ -1,3 +1,5 @@
+'use client';
+
 import {useEffect, useRef, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {projectAIInterpretation, projectEvidencePackage, type AIInterpretation, type EvidenceFact, type EvidencePackage} from '@/lib/research-interpretation';
@@ -5,8 +7,15 @@ import type {ImportedEvidenceInput} from '@/lib/imported-evidence';
 import {evidenceLabels} from '@/lib/expression-evidence';
 import styles from './topic-research.module.css';
 
-const errorCodes = ['model_unavailable', 'model_timeout', 'unsupported_claim', 'invalid_model_output', 'evidence_expired', 'busy', 'invalid_input', 'invalid_evidence'] as const;
+const errorCodes = ['model_unavailable', 'model_mismatch', 'backend_unavailable', 'setup_required', 'model_timeout', 'unsupported_claim', 'invalid_model_output', 'evidence_expired', 'busy', 'invalid_input', 'invalid_evidence', 'local_address_required'] as const;
 type ErrorCode = typeof errorCodes[number];
+
+async function failureCode(response: Response, fallback: ErrorCode): Promise<ErrorCode> {
+  if (response.status === 403) return 'local_address_required';
+  if (response.status === 404) return 'setup_required';
+  const data: unknown = await response.json().catch(() => null);
+  return (typeof data === 'object' && data !== null && 'code' in data && errorCodes.find(code => code === data.code)) || fallback;
+}
 
 function FactObservation({fact}: {fact: EvidenceFact}) {
   const t = useTranslations('TopicResearch.ai');
@@ -77,6 +86,7 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ErrorCode | null>(null);
   const [prepared, setPrepared] = useState<EvidencePackage | null>(null);
+  const [connection, setConnection] = useState<'checking' | 'ready' | ErrorCode>('checking');
   const evidence = supplied ?? prepared;
   const queryLabel = evidence?.facts.some(fact => fact.metric === 'historical_origin') &&
     ['wages', 'job_opportunities'].includes(evidence.scope.query)
@@ -84,6 +94,16 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
   const abort = useRef<AbortController | null>(null);
   const catalogue = useRef<HTMLDetailsElement | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/research-interpretation/status', {cache: 'no-store', signal: controller.signal})
+      .then(async response => {
+        const {status} = await response.json();
+        if (!controller.signal.aborted) setConnection(status === 'ready' ? 'ready' :
+          errorCodes.find(code => code === status) ?? (location.hostname === '127.0.0.1' ? 'setup_required' : 'local_address_required'));
+      }).catch(() => {if (!controller.signal.aborted) setConnection('backend_unavailable');});
+    return () => controller.abort();
+  }, []);
   const anchor = (id: string) => `ai-evidence-${evidence?.package_id}-${id}`;
   const cite = (id: string) => <a href={`#${anchor(id)}`} onClick={() => { if (catalogue.current) catalogue.current.open = true; }}>{id}</a>;
   async function generate() {
@@ -93,14 +113,15 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
     try {
       let active = evidence;
       if (input) {
-        const upload = input.source === 'historical' ? input : {source: 'csv', url: input.url, region: input.region, mode: input.mode,
+        const upload = input.source !== 'csv' ? input : {source: 'csv', url: input.url, region: input.region, mode: input.mode,
           csv_base64: btoa(Array.from(new Uint8Array(await input.file.arrayBuffer()), byte => String.fromCharCode(byte)).join(''))};
         const response = await fetch('/api/research-evidence', {method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(upload), cache: 'no-store', redirect: 'error', signal: abort.current.signal});
-        if (!response.ok) {setError(response.status === 503 || response.status === 404 ? 'model_unavailable' : 'invalid_evidence'); return;}
-        active = response.ok ? projectEvidencePackage(await response.json()) : null;
+        if (!response.ok) {setError(await failureCode(response, 'invalid_evidence')); return;}
+        active = projectEvidencePackage(await response.json());
         if (!active || input.source === 'csv' && (active.scope.source !== 'google_trends_csv' || active.scope.geography !== input.region) ||
-            input.source === 'historical' && (active.scope.source !== 'civil_comments' || active.scope.query !== input.question)) {
+            input.source === 'historical' && (active.scope.source !== 'civil_comments' || active.scope.query !== input.question) ||
+            input.source === 'polis_case' && (active.scope.source !== 'polis' || active.fictional)) {
           setError('invalid_evidence'); return;
         }
         setPrepared(active);
@@ -109,25 +130,26 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
       const response = await fetch('/api/research-interpretation', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({package_id: active.package_id, language: locale}), cache: 'no-store', redirect: 'error',
         signal: AbortSignal.any([abort.current.signal, AbortSignal.timeout(165000)])});
-      const data: unknown = await response.json();
       if (!response.ok) {
-        const code = typeof data === 'object' && data !== null && 'code' in data && errorCodes.find(code => code === data.code);
-        setError(code || 'model_unavailable');
+        setError(await failureCode(response, 'backend_unavailable'));
       } else {
-        const checked = projectAIInterpretation(data, active, locale);
+        const checked = projectAIInterpretation(await response.json(), active, locale);
         if (checked) setReport(checked);
         else setError('invalid_model_output');
       }
-    } catch { if (!abort.current.signal.aborted) setError('model_unavailable'); }
+    } catch (failure) {
+      if (!abort.current.signal.aborted) setError(failure instanceof DOMException && failure.name === 'TimeoutError' ? 'model_timeout' : 'backend_unavailable');
+    }
     finally { setPending(false); }
   }
   return <section id={id} className={`${styles.panel} ${styles.aiPanel}`} aria-labelledby={`${id}-heading`}>
     <h2 id={`${id}-heading`}>{t('title')}</h2>
     <p>{t('intro')}</p>
     {input?.source === 'csv' && <p>{input.region === 'worldwide' ? t('worldwide') : new Intl.DisplayNames(locale, {type: 'region'}).of(input.region)}</p>}
-    <p className={styles.hint}>{t(report ? 'available' : pending ? 'checking' : 'availabilityUnknown')}</p>
+    <p className={styles.hint} data-testid="local-ai-status">{report ? t('available') : connection === 'ready' ? t('readyModel') :
+      connection === 'checking' ? t('checking') : t(`errors.${connection}`)}</p>
     {input && !evidence && <>
-      <p>{t(input.source === 'historical' ? 'historicalInput' : 'csvInput')}</p>
+      <p>{t(input.source === 'historical' ? 'historicalInput' : input.source === 'polis_case' ? 'polisInput' : 'csvInput')}</p>
       <button type="button" className={styles.aiGenerate} onClick={generate} disabled={pending}>{pending ? t('loading') : t('generate')}</button>
       {error && <p role="alert">{t(`errors.${error}`)}</p>}
     </>}

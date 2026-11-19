@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.core.imported_evidence import CsvSummary, csv_evidence, historical_evidence
+from app.core.imported_evidence import CsvSummary, csv_evidence, historical_evidence, polis_case_evidence
 from app.core.local_interpretation import InterpretationError, check_numbers
 from app.core import local_interpretation as ai
 from app.main import create_app
@@ -84,6 +84,35 @@ def test_index_units_cannot_be_reported_as_search_counts():
     check_numbers('The peak index is 10.', fact)
     with pytest.raises(InterpretationError): check_numbers('The peak is 10 searches.', fact)
     with pytest.raises(InterpretationError): check_numbers('The peak is 10%.', fact)
+
+
+def test_published_polis_case_does_not_require_the_private_export():
+    package = polis_case_evidence()
+    coverage = next(fact for fact in package.facts if fact.metric == 'polis_coverage')
+    vote = next(fact for fact in package.facts if fact.metric == 'polis_votes')
+    assert package.scope.start_date == '2019-08-12'
+    assert not package.fictional and package.scope.geography == 'UNKNOWN'
+    assert coverage.values == {'examined': 316, 'eligible': 2, 'selected': 1, 'respondents': 315}
+    assert vote.values == {'statement': 92, 'agree': 224, 'disagree': 54, 'pass': 37, 'responses': 315}
+    assert vote.denominator == 315
+    assert [fact.values['statement'] for fact in package.facts if fact.metric == 'polis_votes'] == [92]
+
+
+def test_model_status_is_development_loopback_only_and_never_generates(monkeypatch):
+    settings = Settings(_env_file=None, environment='development', local_research='1', local_interpretation='1',
+        database_name=None, database_user=None, database_password=None)
+    status = MagicMock(return_value='ready')
+    monkeypatch.setattr('app.api.v1.local_interpretation.model_status', status)
+    path = '/api/v1/local/interpretation/status'
+    headers = {'X-Hissiyat-Local-Research': '1'}
+    with TestClient(create_app(settings), base_url='http://127.0.0.1:8064', client=('127.0.0.1', 50000)) as client:
+        assert client.get(path).status_code == 404
+        assert client.get(path, headers=headers).json() == {'status': 'ready'}
+        assert client.post('/api/v1/local/evidence', json={'source': 'polis_case', 'agree': 999}, headers=headers).status_code == 400
+        assert client.post('/api/v1/local/evidence', json={'source': 'polis_case'}, headers=headers).status_code == 200
+    status.assert_called_once_with(settings.local_interpretation_port)
+    with TestClient(create_app(settings.model_copy(update={'environment': 'production'}))) as client:
+        assert client.get(path, headers=headers).status_code == 404
 
 
 def test_local_evidence_route_reuses_existing_authorization_and_never_accepts_historical_numbers(monkeypatch):
