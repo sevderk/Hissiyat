@@ -11,8 +11,8 @@ unknown. The published report links statements 91 and 92 to discussion of pest
 control. The pilot restricts display and analysis to those two IDs, and checks
 the literal phrase `pest control`, publication dates, moderation and basic text
 safety. The report includes seed and demographic statements. Those statements
-and their votes are outside the pilot. Statement-level eligibility in the CSV
-still needs to be checked locally after authorization. [Facilitators' report](https://img.scoop.co.nz/media/pdfs/1911/Biodiversity_HiveMind_Final_Report_Scoop.pdf)
+and their votes are outside the pilot. The approved Phase 10D run verified both
+selected statements against the CSV eligibility checks. [Facilitators' report](https://img.scoop.co.nz/media/pdfs/1911/Biodiversity_HiveMind_Final_Report_Scoop.pdf)
 
 The Computational Democracy Project publishes the conversation export under
 CC BY 4.0. Attribute Scoop and PEP, the **Biodiversity HiveMind** conversation,
@@ -42,8 +42,8 @@ in development, and remove the files after acceptance. Inputs are read whole
 within fixed byte and row limits. Participant and author identifiers, demographic
 and group columns and individual vote rows are never projected, persisted by
 the app or sent to Qwen. The selected screened statement text may be displayed
-as plain text on the local results page only. Its text and actual file dialect
-need first-run review. The automatic content screen can miss names or risks.
+as plain text on the local results page only. Phase 10D verified the selected
+rows and file dialect. The automatic content screen can miss names or risks.
 
 ### Interpretation contract
 
@@ -72,12 +72,38 @@ no timestamp for each vote.
 
 The one approved retrieval matched both Git blob identities. The real export
 passed schema validation. From 316 statement rows, two met the pilot criteria.
-The comparison withheld statement 91 because the two tables disagreed on its
-agreement count. The Turkish local browser and Qwen checks confirmed that only
-the reconciled statement 92 supported an interpretation. The bilingual fictional
-checks also covered abstention. No raw rows or participant IDs are included here.
+Both statements were published on 12 August 2019 UTC. The Turkish local browser
+and Qwen checks confirmed that only statement 92 supported an interpretation.
+The bilingual fictional checks covered abstention. The temporary CSVs were
+removed at the end of the run. This comparison uses the saved aggregate checks
+from Phase 10D and the facilitator's published report.
+
+| Statement | Statement table | Participant export | Decision |
+| --- | --- | --- | --- |
+| 91 | 67 agree, 94 disagree | 66 agree, 94 disagree, 101 pass. 261 recorded responses. | Withhold its vote distribution. |
+| 92 | 224 agree, 54 disagree | 224 agree, 54 disagree, 37 pass. 315 recorded responses. | Report the reconciled counts as historical vote evidence. |
+
+For 91, the join found the exact statement-ID column with no unknown vote
+codes. Reversing the vote sign would swap the agree and disagree counts and
+cannot explain a one-vote gap with unchanged disagreement. The content, date
+and moderation checks select whole statements and do not filter individual
+recorded votes in the selected matrix column. Blank cells are unrecorded
+responses, so converting them to pass or agree would change the measurement.
+
+The facilitator's report also shows 261 responses for 91 in a displayed
+two-group comparison. Its whole percentages and group-level view cannot
+reconcile the two export tables. Different export snapshots or voter-inclusion
+rules could produce a discrepancy. The retained provenance contains no
+row-level link or generation metadata establishing either explanation.
+Statement 91 remains excluded from vote interpretation. Statement 92 measures
+only the historical participants' recorded responses in this consultation. It
+supports no author stance, demographic, current-opinion or population claim.
+[Facilitators' report](https://img.scoop.co.nz/media/pdfs/1911/Biodiversity_HiveMind_Final_Report_Scoop.pdf), [Export specification](https://github.com/pol-is/polis-documentation/blob/master/data/Export.md#participants-votes)
 
 ## YouTube approval checklist
+
+Use the [Phase 10E application packet](youtube-approval.md) for the current form
+fields, evidence requirements, English answers and remaining owner inputs.
 
 1. In an owner-approved Google Cloud project, enable YouTube Data API v3 and
    create a restricted backend key for API calls limited to public video data.

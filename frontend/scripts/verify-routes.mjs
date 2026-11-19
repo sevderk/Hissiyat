@@ -46,6 +46,8 @@ for (const [index, locale] of locales.entries()) {
   assert.ok(html.includes(topic.importedTrends.localCsv) && html.includes(topic.unsupportedGeography));
   assert.ok(html.includes(topic.lemmy) && html.includes(topic.lemmyHelp), `${locale}: Lemmy coverage`);
   assert.ok(html.includes(topic.wikimedia) && html.includes(topic.wikiHelp), `${locale}: Wikimedia pilot coverage`);
+  assert.match(html, /<option value="polis">/, `${locale}: historical Polis source`);
+  assert.doesNotMatch(html, /<option value="youtube(?:_fixture)?">/i, `${locale}: YouTube stays outside the research source picker`);
   assert.equal(html.includes(`>${topic.exampleTopic}</button>`), expectTopicResearch, `${locale}: research controls`);
   assert.ok(html.indexOf('id="topic-research"') < html.indexOf('id="synthetic-demo"'));
   assert.ok(html.includes(dashboard.human.title) && html.includes(dashboard.search.title), `${locale}: both domains`);

@@ -1,4 +1,4 @@
-"""Normalize one fictional video-comment page and bounded fictional reply pages."""
+"""Normalize one fictional thread page and up to two supplied reply pages."""
 
 from datetime import datetime
 import re
@@ -9,6 +9,7 @@ from app.core.research import MAX_POSTS, Record, publication_time
 VIDEO = re.compile(r"[A-Za-z0-9_-]{11}")
 COMMENT = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 ORIGIN = "https://youtube.example.invalid"
+MAX_REPLY_PAGES = 2
 
 
 def list_items(page: object, kind: str) -> list:
@@ -37,7 +38,10 @@ def normalize_comment(item: object, video_id: str, parent_id: str | None) -> Rec
 
 
 def normalize_page(video_id: str, threads: object, reply_pages: dict[str, dict], start: datetime, end: datetime) -> list[Record]:
-    if not VIDEO.fullmatch(video_id) or len(reply_pages) > 5:
+    # Each supplied page stands for a separate request in the proposed pilot.
+    # Page tokens and reported reply counts cannot authorize another page.
+    if (not VIDEO.fullmatch(video_id) or len(reply_pages) > MAX_REPLY_PAGES or
+            start.utcoffset() is None or end.utcoffset() is None or start >= end):
         raise ValueError("Invalid fictional YouTube scope.")
     records = []
     seen = set()

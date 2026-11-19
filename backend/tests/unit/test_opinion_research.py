@@ -4,9 +4,12 @@ from io import BytesIO
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.core import local_interpretation as ai, polis, research, youtube_fixture as yt
+from app.core.config import Settings
 from app.core.research_evidence import build_evidence
+from app.main import create_app
 
 
 def scope(**changes):
@@ -153,3 +156,45 @@ def test_youtube_caps_supplied_pages_and_checks_the_video_id():
         yt.normalize_page(VIDEO, page, {}, start, end)
     with pytest.raises(ValueError):
         yt.normalize_page("http://invalid", page, {}, start, end)
+
+
+def test_youtube_tokens_do_not_expand_the_bounded_pilot():
+    start, end = datetime(2019, 8, 4, tzinfo=UTC), datetime(2019, 9, 23, tzinfo=UTC)
+    roots = [thread(comment("top-1"), totalReplyCount=200), thread(comment("top-2"), totalReplyCount=200)]
+    page = {"kind": "youtube#commentThreadListResponse", "nextPageToken": "fixture-next", "items": roots}
+    reply_pages = {parent: {"kind": "youtube#commentListResponse", "nextPageToken": "fixture-next-replies",
+                            "items": [comment(f"reply-{parent}", parentId=parent)]} for parent in ("top-1", "top-2")}
+    rows = yt.normalize_page(VIDEO, page, reply_pages, start, end)
+    assert len(rows) == 4
+    assert all(row.source == "youtube_fixture" and row.reference.startswith(yt.ORIGIN + "/watch?") for row in rows)
+    assert all("fixture-next" not in json.dumps(row.for_display()) for row in rows)
+    with pytest.raises(ValueError, match="scope"):
+        yt.normalize_page(VIDEO, page, {**reply_pages, "top-3": reply_pages["top-1"]}, start, end)
+    with pytest.raises(ValueError, match="scope"):
+        yt.normalize_page(VIDEO, page, reply_pages, start, start)
+
+
+def test_youtube_final_record_cap_across_threads_and_replies():
+    start, end = datetime(2019, 8, 4, tzinfo=UTC), datetime(2019, 9, 23, tzinfo=UTC)
+    page = {"kind": "youtube#commentThreadListResponse", "items": [thread(comment("top"))]}
+    replies = {"top": {"kind": "youtube#commentListResponse",
+                       "items": [comment(f"reply-{index}", parentId="top") for index in range(research.MAX_POSTS)]}}
+    rows = yt.normalize_page(VIDEO, page, replies, start, end)
+    assert len(rows) == research.MAX_POSTS
+    assert rows[-1].reference.endswith(f"&lc=reply-{research.MAX_POSTS - 2}")
+
+
+@pytest.mark.parametrize("source", ["youtube", "youtube_fixture"])
+@pytest.mark.parametrize("analyze", [False, True])
+def test_youtube_cannot_become_a_local_api_or_ai_source(monkeypatch, source, analyze):
+    research_handler = MagicMock(side_effect=AssertionError("Disabled source entered research"))
+    monkeypatch.setattr("app.api.v1.local_research.run_research", research_handler)
+    settings = Settings(_env_file=None, environment="development", local_research="1", local_interpretation="1",
+                        database_name=None, database_user=None, database_password=None)
+    app = create_app(settings)
+    payload = {**scope().model_dump(mode="json"), "source": source, "analyze_discussion": analyze}
+    with TestClient(app, base_url="http://127.0.0.1:8064", client=("127.0.0.1", 50000)) as client:
+        response = client.post("/api/v1/local/research", json=payload, headers={"x-hissiyat-local-research": "1"})
+    assert response.status_code == 400 and response.json() == {"code": "invalid_input"}
+    assert app.state.interpretation_evidence is None
+    research_handler.assert_not_called()
