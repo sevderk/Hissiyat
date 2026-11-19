@@ -40,6 +40,7 @@ FICTIONAL_LONG_DISCUSSION = tuple(
 )
 
 _MARKUP = re.compile(r"```|~~~|<[^>]+>|!?\[[^\]]*\]\(|https?://", re.IGNORECASE)
+_CONTACT_MARKER = re.compile(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|(?:\+\d[\d .()-]{7,}\d)|[\u202a-\u202e\u2066-\u2069]", re.IGNORECASE)
 
 
 def group_discussion(texts: list[str], k: int, model_directory):
@@ -54,7 +55,7 @@ def group_discussion(texts: list[str], k: int, model_directory):
         return "insufficient_variation", None
 
 
-def analyze_discussion(records: "Sequence[Record]", model_directory=None, *, include_sensitivity=False) -> dict:
+def analyze_discussion(records: "Sequence[Record]", model_directory=None, *, include_sensitivity=False, contemporary=False) -> dict:
     rows = []
     texts = []
     seen = set()
@@ -62,7 +63,7 @@ def analyze_discussion(records: "Sequence[Record]", model_directory=None, *, inc
     excluded = dict.fromkeys(("language_or_markup", "document_limit", "duplicate", "collection_limit", "segment_limit"), 0)
     for index, record in enumerate(records):
         # Preserve the unit of one post or reply. Skip ambiguous markup.
-        if "en" not in record.languages or _MARKUP.search(record.body):
+        if "en" not in record.languages or _MARKUP.search(record.body) or (contemporary and _CONTACT_MARKER.search(record.body)):
             excluded["language_or_markup"] += 1
             continue
         # Original text remains the evidence coordinate system, including quoted paragraphs.
@@ -93,6 +94,12 @@ def analyze_discussion(records: "Sequence[Record]", model_directory=None, *, inc
 
     topic_status, topics = (group_discussion(texts, 2, model_directory) if len(texts) >= MIN_TEXTS
                             else ("insufficient_texts", None))
+    if contemporary and topics:
+        # Only partition sizes and diagnostics leave the analysis. Rare terms can
+        # disclose identifying wording even if no complete excerpt is returned.
+        topics = {**topics, "methods": {name: {**method, "groups": [
+            {**group, "keywords": []} for group in method["groups"]]
+        } for name, method in topics["methods"].items()}}
     expressions = expression_evidence(texts, rows, disclose_text=all(record.source == "fictional" for record in records))
     result = {
         "evidence_rows": rows,

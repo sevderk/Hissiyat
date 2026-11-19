@@ -18,6 +18,8 @@ function FactObservation({fact}: {fact: EvidenceFact}) {
     ? format.format(fact.values[key]) : String(fact.values[key]);
   switch (fact.metric) {
     case 'sample': return <p>{t('facts.sample', {retrieved: display('retrieved'), selected: display('selected'), analyzed: display('analyzed')})}</p>;
+    case 'discussion_coverage': return <p>{t('facts.discussion_coverage', {posts: display('posts'), comments: display('comments'),
+      analyzedPosts: display('analyzed_posts'), analyzedComments: display('analyzed_comments')})}</p>;
     case 'source_scope': return <p>{t('facts.source_scope', {limit: display('max_items'), examined: display('examined'), eligible: display('eligible')})}</p>;
     case 'coverage': return <p>{t('facts.coverage', {first: display('first'), last: display('last'), days: display('active_days')})}</p>;
     case 'expression': {
@@ -127,6 +129,7 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
     {evidence ? <>
       <p className={styles.hint}>{evidence.fictional ? t('fictional') : t('sourceGrounded')}</p>
       {evidence.scope.source === 'google_trends_csv' && <p>{t('csvInput')}</p>}
+      {evidence.scope.source === 'lemmy_fixture' && <p>{t('contemporaryLimits')}</p>}
       {evidence.facts.some(fact => fact.metric === 'historical_origin') && <p>{t('historicalInput')}</p>}
       <p>{t('scope', {query: queryLabel, first: evidence.scope.start_date, last: evidence.scope.end_date,
         geography: evidence.scope.geography === 'UNKNOWN' ? t('unknown') : evidence.scope.geography})}</p>

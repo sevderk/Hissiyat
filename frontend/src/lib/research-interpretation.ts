@@ -20,6 +20,7 @@ export type AIInterpretation = {
 const fields: Record<string, string[]> = {
   sample: ['retrieved', 'selected', 'analyzed'], source_scope: ['max_items', 'retrieved_at', 'revision', 'examined', 'eligible'],
   coverage: ['first', 'last', 'active_days'], temporal_comparison: [], expression: ['label', 'matched', 'rules'],
+  discussion_coverage: ['posts', 'comments', 'analyzed_posts', 'analyzed_comments'],
   no_expression_matches: ['matched'], expression_unavailable: [],
   topic_partition: ['group_1', 'group_2', 'group_3', 'terms_1', 'terms_2', 'terms_3', 'unassigned', 'assigned', 'groups_count', 'silhouette'],
   agreement: ['ari'], topic_validity: [], topics_unavailable: ['reason'], expression_validity: [], analysis_unavailable: [],
@@ -60,7 +61,7 @@ export function projectEvidencePackage(value: unknown): EvidencePackage | null {
       !object(value.scope) || !Array.isArray(value.facts) || value.facts.length < 1 || value.facts.length > 24) return null;
   const s = value.scope;
   const csv = s.source === 'google_trends_csv';
-  if (!['fictional', 'bluesky', 'lemmy', 'wikimedia', 'civil_comments', 'google_trends', 'google_trends_csv'].includes(String(s.source)) ||
+  if (!['fictional', 'bluesky', 'lemmy', 'lemmy_fixture', 'wikimedia', 'civil_comments', 'google_trends', 'google_trends_csv'].includes(String(s.source)) ||
       s.family !== (s.source === 'google_trends' || csv ? 'search_interest' : 'discussion') ||
       s.mode !== 'topic' && s.mode !== 'event' || !text(s.query, 120) || s.query.length < 2 ||
       s.date_unit !== (s.source === 'google_trends' ? 'month' : 'day') || !period(s.start_date, s.date_unit) ||
@@ -68,7 +69,7 @@ export function projectEvidencePackage(value: unknown): EvidencePackage | null {
       s.requested_geography !== null && !['TR', 'US', 'GB', ...(csv ? ['worldwide'] : [])].includes(String(s.requested_geography)) ||
       s.language_filter !== null && s.language_filter !== 'en' && s.language_filter !== 'tr' ||
       s.content !== null && !['posts', 'comments', 'mixed'].includes(String(s.content)) || !count(s.analyzed_documents, 100) ||
-      s.family === 'discussion' && s.geography !== 'UNKNOWN' || s.source === 'fictional' && !value.fictional) return null;
+      s.family === 'discussion' && s.geography !== 'UNKNOWN' || (s.source === 'fictional' || s.source === 'lemmy_fixture') && !value.fictional) return null;
   const sources = ['https://trends.googleapis.com', 'https://en.wikipedia.org/wiki/Talk:USB_flash_drive',
     'https://huggingface.co/datasets/google/jigsaw_unintended_bias'];
   if (csv) {

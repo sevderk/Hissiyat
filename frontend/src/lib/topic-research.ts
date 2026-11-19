@@ -4,7 +4,7 @@ import type {TrendsCountry} from './trends-research.ts';
 import {projectExpressionEvidence, projectProcessing, type ExpressionEvidence, type Processing} from './expression-evidence.ts';
 import {projectEvidencePackage, type EvidencePackage} from './research-interpretation.ts';
 
-export const researchSources = ['google_trends', 'google_trends_csv', 'fictional', 'civil_comments', 'wikimedia', 'lemmy', 'bluesky'] as const;
+export const researchSources = ['google_trends', 'google_trends_csv', 'fictional', 'civil_comments', 'wikimedia', 'lemmy', 'lemmy_fixture', 'bluesky'] as const;
 export const wikimediaTitle = 'Talk:USB flash drive';
 export const civilDates = {first: '2015-01-01', last: '2017-12-31'};
 const civilRows = 97320;
@@ -41,6 +41,7 @@ type ResearchRecord = {
   kind: 'post' | 'comment';
   thread_reference: string | null;
 } & ({source: 'bluesky'; reference: string} | {source: 'lemmy'; reference: string; source_language_id: number | null}
+  | {source: 'lemmy_fixture'; reference: string}
   | {source: 'wikimedia'; reference: string} | {source: 'fictional'; reference: null; text: string}
   | {source: 'civil_comments'; reference: null; article_id: string | null; publication_id: string | null});
 
@@ -55,6 +56,7 @@ export type ResearchResult = {
   excluded_records: number;
   records: ResearchRecord[];
   discussion_analysis?: DiscussionAnalysis;
+  discussion_document?: {retrieved_at: string; selection: 'fictional_page' | 'newest_local_page'};
   source_document?: {page: string; history: string; license: 'CC BY-SA 4.0'; license_url: string; retrieved_at: string};
   dataset_document?: {source: string; license: 'CC0 1.0'; license_url: string; artifact: string; revision: string;
     sha256: string; examined: number; eligible: number; retrieved_at: string; screening: CivilScreening};
@@ -112,6 +114,8 @@ const dateTimePattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+00:
 const linkPattern = /^https:\/\/bsky\.app\/profile\/did:(?:plc:[a-z2-7]{24}|web:[A-Za-z0-9._:%-]{1,600})\/post\/[A-Za-z0-9._~:-]{1,128}$/;
 const lemmyLink = /^https:\/\/lemmy\.world\/post\/[1-9][0-9]{0,9}$/;
 const lemmyCommentLink = /^https:\/\/lemmy\.world\/comment\/[1-9][0-9]{0,9}$/;
+const fixturePost = /^https:\/\/discussion\.example\.invalid\/post\/[1-9][0-9]?$/;
+const fixtureComment = /^https:\/\/discussion\.example\.invalid\/comment\/[1-9][0-9]?$/;
 const languagePattern = /^[a-z]{2,8}(?:-[a-z0-9]{1,8}){0,4}$/;
 
 function isLemmyIdentifier(value: unknown): value is number {
@@ -198,20 +202,21 @@ export function projectResearchResult(value: unknown): ResearchResult | null {
   const {retrieved, outside_dates, invalid_records, duplicates, excluded_records} = value;
   const {status, max_items} = value.capabilities;
   const historical = source === 'civil_comments';
-  const expectedStatus = historical ? 'historical' : source === 'fictional' ? 'synthetic' : 'public_api';
+  const fixture = source === 'lemmy_fixture';
+  const expectedStatus = historical ? 'historical' : source === 'fictional' || fixture ? 'synthetic' : 'public_api';
   const countLimit = historical ? civilRows : 25;
   if ((mode !== 'topic' && mode !== 'event') ||
-      (source !== 'bluesky' && source !== 'lemmy' && source !== 'fictional' && source !== 'wikimedia' && !historical) ||
+      (source !== 'bluesky' && source !== 'lemmy' && source !== 'fictional' && source !== 'wikimedia' && !historical && !fixture) ||
       typeof query !== 'string' || !query.length || Array.from(query).length > 120 ||
       typeof start_date !== 'string' || !datePattern.test(start_date) ||
       typeof end_date !== 'string' || !datePattern.test(end_date) || start_date > end_date ||
-      (language !== null && (source === 'lemmy' || source === 'wikimedia' || (language !== 'en' && language !== 'tr'))) || geography !== null ||
+      (language !== null && (source === 'lemmy' || source === 'wikimedia' || fixture || (language !== 'en' && language !== 'tr'))) || geography !== null ||
       (source === 'wikimedia' && (mode !== 'topic' || query !== wikimediaTitle || content !== 'comments')) ||
       (historical && (start_date < civilDates.first || end_date > civilDates.last || language !== 'en' ||
         content !== 'comments' || analyze_discussion !== true)) ||
-      (content !== undefined && ((source !== 'fictional' && source !== 'lemmy' && source !== 'wikimedia' && !historical) ||
-        (content !== 'posts' && content !== 'comments' && (source !== 'fictional' || content !== 'mixed')))) ||
-      (analyze_discussion !== undefined && ((source !== 'fictional' && source !== 'wikimedia' && !historical) || analyze_discussion !== true)) ||
+      (content !== undefined && ((source !== 'fictional' && source !== 'lemmy' && source !== 'wikimedia' && !historical && !fixture) ||
+        (content !== 'posts' && content !== 'comments' && ((!fixture && source !== 'fictional') || content !== 'mixed')))) ||
+      (analyze_discussion !== undefined && ((source !== 'fictional' && source !== 'wikimedia' && !historical && !fixture) || analyze_discussion !== true)) ||
       status !== expectedStatus ||
       (max_items !== 25 && max_items !== 100) || max_items !== (historical ? 100 : 25) ||
       value.records.length > max_items || value.capabilities.geography !== false ||
@@ -243,6 +248,10 @@ export function projectResearchResult(value: unknown): ResearchResult | null {
       } else if (kind === 'post' && isLemmyLink(item.reference)) {
         records.push({...basic, source, reference: item.reference, source_language_id: item.source_language_id, thread_reference: null});
       } else return null;
+    } else if (source === 'lemmy_fixture' && isLemmyLink(item.reference, kind === 'comment' ? fixtureComment : fixturePost)) {
+      if (kind === 'comment' && !isLemmyLink(item.thread_reference, fixturePost)) return null;
+      records.push({...basic, source, reference: item.reference,
+        thread_reference: kind === 'comment' ? item.thread_reference as string : null});
     } else if (source === 'wikimedia' && kind === 'comment' && item.reference === wikimediaPage && item.thread_reference === null &&
         item.languages.length === 1 && item.languages[0] === 'en') {
       records.push({...basic, source, reference: wikimediaPage, thread_reference: null});
@@ -258,7 +267,7 @@ export function projectResearchResult(value: unknown): ResearchResult | null {
     } else return null;
   }
   const result: ResearchResult = {scope: {mode, query, start_date, end_date, source, language, geography, content, analyze_discussion},
-    capabilities: {status: expectedStatus, languages: historical ? ['en'] : source === 'lemmy' || source === 'wikimedia' ? [] : ['en', 'tr'],
+    capabilities: {status: expectedStatus, languages: historical ? ['en'] : source === 'lemmy' || source === 'wikimedia' || fixture ? [] : ['en', 'tr'],
       geography: false, max_items},
     retrieved, outside_dates, invalid_records, duplicates, excluded_records, records};
   if (source === 'wikimedia') {
@@ -268,6 +277,13 @@ export function projectResearchResult(value: unknown): ResearchResult | null {
         !dateTimePattern.test(doc.retrieved_at) || !Number.isFinite(Date.parse(doc.retrieved_at))) return null;
     result.source_document = {page: doc.page, history: doc.history, license: doc.license, license_url: doc.license_url, retrieved_at: doc.retrieved_at};
   } else if (value.source_document !== undefined) return null;
+  if (fixture || value.discussion_document !== undefined) {
+    const doc = value.discussion_document;
+    const selection = fixture ? 'fictional_page' : 'newest_local_page';
+    if ((!fixture && source !== 'lemmy') || !isObject(doc) || doc.selection !== selection ||
+        typeof doc.retrieved_at !== 'string' || !dateTimePattern.test(doc.retrieved_at) || !Number.isFinite(Date.parse(doc.retrieved_at))) return null;
+    result.discussion_document = {retrieved_at: doc.retrieved_at, selection};
+  }
   if (historical) {
     const doc = value.dataset_document;
     if (!isObject(doc) || doc.source !== civilSource || doc.license !== 'CC0 1.0' || doc.license_url !== civilLicense ||

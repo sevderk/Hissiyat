@@ -109,6 +109,11 @@ QUALIFIER = re.compile(r"exploratory|tentative|uncertain|unverified|keşifsel|ge
 TOPIC_WORDS = re.compile(r"\b(?:topics?|themes?|clusters?|konu(?:lar|ları|ların|nun)?|tema\w*|küme\w*)\b", re.IGNORECASE)
 LOCATION_CLAIM = re.compile(r"\b(?:in|from|across|throughout)\s+[A-ZÇĞİÖŞÜ][a-zçğıöşü]+")
 SEARCH_EMOTION = re.compile(r"emotion|anxiet|worried|frustrat|feelings|motivat|kaygı|duygu|endişe|tutum", re.IGNORECASE)
+DISCUSSION_INFERENCE = re.compile(
+    r"\b(?:stance|widespread|prevalence|support for|oppos(?:e|es|ed|ition)|they feel|users feel|people are|"
+    r"they believe|users believe|psychological state|in favor|destekliyor|karşı çıkıyor|hissediyor|yaygın|tutum|"
+    r"(?:confirmed|validated|verified) personal(?:[- ]life)? experiences?|"
+    r"(?:doğrulanmış|kanıtlanmış) kişisel deneyim\w*)\b", re.IGNORECASE)
 PLACEHOLDER = re.compile(r"yer tutucu|placeholder|örneklemi açıklayan kısa bir cümle|"
                          r"eksik bağlamla ilgili araştırma sorusu|a short overview sentence|a missing-evidence sentence", re.IGNORECASE)
 
@@ -196,6 +201,8 @@ def validate_interpretation(payload, package: EvidencePackage, language: str):
         raise InterpretationError("unsupported_claim")
     if package.scope.family == "search_interest" and any(SEARCH_EMOTION.search(text) for text in prose):
         raise InterpretationError("unsupported_claim")
+    if package.scope.source in ("lemmy", "lemmy_fixture") and any(DISCUSSION_INFERENCE.search(text) for text in prose):
+        raise InterpretationError("unsupported_claim")
     joined = " ".join(prose).casefold()
     if any(re.sub(r"(?<=\w)'(?=\w)", "", text).count("'") % 2 for text in prose):
         raise InterpretationError("invalid_model_output")
@@ -226,10 +233,11 @@ def generate_interpretation(package: EvidencePackage, language: str, port: int):
         if expressions:
             finding_facts.append(max(expressions, key=lambda fact: fact.values["matched"]))
         topic = next((fact for fact in package.facts if fact.metric == "topic_partition"), None)
-        if topic:
+        if topic and package.scope.source not in ("lemmy", "lemmy_fixture"):
             finding_facts.append(topic)
     historical = any(fact.metric == "historical_origin" for fact in package.facts)
     csv = package.scope.source == "google_trends_csv"
+    contemporary = package.scope.source in ("lemmy", "lemmy_fixture")
     if historical:
         overview = next(fact for fact in package.facts if fact.metric == "historical_coverage")
         finding_facts = [fact for fact in package.facts if fact.metric in ("historical_coverage", "historical_expressions", "historical_clusters")]
@@ -296,6 +304,16 @@ def generate_interpretation(package: EvidencePackage, language: str, port: int):
                 "uncertainty": "Örneklemin demografik özellikleri bilinmiyor.",
                 "question": "Yorumun kapsamını değerlendirmek için hangi demografik bilgilere ihtiyaç var?"}, ensure_ascii=False)},
         ])
+    if language == "en" and contemporary and package.status == "exploratory":
+        messages.extend([
+            {"role": "user", "content": json.dumps({"fictional_style_example": {
+                "selected_documents": 15, "analyzed_documents": 14, "support_wording_matches": 3}})},
+            {"role": "assistant", "content": json.dumps({
+                "overview": "The sample includes 14 analyzed documents.",
+                "findings": ["Exploratory: Support wording matched 3 of 14 analyzed documents."],
+                "uncertainty": "The demographic characteristics of the sample are unknown.",
+                "question": "What additional evidence would clarify the sample's coverage?"})},
+        ])
     if language == "tr" and csv:
         messages.extend([
             {"role": "user", "content": json.dumps({"fictional_style_example": {"periods": 12, "peak": 10,
@@ -319,6 +337,10 @@ def generate_interpretation(package: EvidencePackage, language: str, port: int):
                 "question": "Tematik geçerliliği değerlendirmek için hangi bağımsız kanıt gerekir?" if language == "tr" else "What independent evidence could evaluate thematic validity?"}, ensure_ascii=False)},
         ])
     instruction = GENERATION_PROMPTS[language]
+    if contemporary:
+        instruction += ("\nKapsam sınırlı bir tartışma sayfasıdır. Kural eşleşmelerini açıkla. Tema, tutum veya duygu çıkarımı yapma."
+                        if language == "tr" else "\nThis is one bounded discussion page. In overview use only selected/analyzed document counts. "
+                        "Use wording match counts only in the findings. Do not infer themes, stance or emotions.")
     if historical:
         instruction += ("\nBu tarihsel bir politika karşılaştırmasıdır, güncel kamuoyu değildir. Legacy ve updated farklı örneklemlerdir. "
                         "Kapsam değişimini, az sayıdaki ifade eşleşmesini ve keşifsel kümeleri ayrı bulgularda açıkla. "

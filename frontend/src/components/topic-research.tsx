@@ -72,7 +72,10 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
   }
 
   function chooseSource(source: ResearchSource) {
-    if (source === 'wikimedia') {
+    if (source === 'lemmy_fixture') {
+      setScope({...scope, source, query: 'community services', start_date: '2026-11-05', end_date: '2026-11-16',
+        language: null, geography: null, content: 'mixed', analyze_discussion: true});
+    } else if (source === 'wikimedia') {
       setScope({...recentScope(), source, query: wikimediaTitle, start_date: '2001-01-01',
         language: null, content: 'comments', analyze_discussion: true});
     } else if (source === 'civil_comments') {
@@ -193,7 +196,7 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
                 onChange={event => setScope({...scope, query: event.target.value})} />
             </label>
             <p className={styles.hint}>{t(queryingTrends ? 'officialTrends.termHelp' : importingTrends ? 'importedTrends.linkScopeHelp' : scope.source === 'wikimedia' ? 'wikiScopeHelp' : scope.source === 'lemmy'
-              ? 'lemmyQueryHelp' : historical ? 'civilScopeHelp' : scope.mode === 'topic' ? 'topicHelp' : 'eventHelp')}</p>
+              ? 'lemmyQueryHelp' : scope.source === 'lemmy_fixture' ? 'lemmyFixtureHelp' : historical ? 'civilScopeHelp' : scope.mode === 'topic' ? 'topicHelp' : 'eventHelp')}</p>
             <div className={styles.pair}>
               <label className={styles.field}>{t(queryingTrends ? 'officialTrends.start' : 'start')}
                 <input key={queryingTrends ? 'start-month' : 'start-date'} type={queryingTrends ? 'month' : 'date'} required
@@ -226,7 +229,7 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
                 </select>
               </label>}
               {!isTrends && <label className={styles.field}>{t('language')}
-                <select value={scope.language ?? ''} disabled={scope.source === 'lemmy' || scope.source === 'wikimedia' || historical}
+                <select value={scope.language ?? ''} disabled={scope.source === 'lemmy' || scope.source === 'lemmy_fixture' || scope.source === 'wikimedia' || historical}
                   onChange={event => setScope({...scope, language: (event.target.value || null) as ResearchScope['language']})}>
                   <option value="">{t('allLanguages')}</option>
                   <option value="en">{t('english')}</option>
@@ -251,11 +254,12 @@ export function TopicResearch({enabled}: {enabled: boolean}) {
                 {' '}{t('importedTrends.sameChart')}
               </label>
             </>}
-            {scope.source === 'lemmy' && <label className={styles.field}>{t('contentLabel')}
+            {(scope.source === 'lemmy' || scope.source === 'lemmy_fixture') && <label className={styles.field}>{t('contentLabel')}
               <select value={scope.content ?? 'posts'} onChange={event => setScope({...scope,
-                content: event.target.value === 'comments' ? 'comments' : undefined})}>
+                content: scope.source === 'lemmy' && event.target.value === 'posts' ? undefined : event.target.value as 'posts' | 'comments' | 'mixed'})}>
                 <option value="posts">{t('posts')}</option>
                 <option value="comments">{t('comments')}</option>
+                {scope.source === 'lemmy_fixture' && <option value="mixed">{t('postsAndComments')}</option>}
               </select>
             </label>}
             {scope.source === 'fictional' && <label className={styles.analysisChoice}>
@@ -339,6 +343,7 @@ function ResearchResults({result}: {result: ResearchResult}) {
   }
   const largestPeriod = Math.max(1, ...[...timeline.values()].map(count => count.post + count.comment));
   const commentCount = records.filter(record => record.kind === 'comment').length;
+  const analyzedCount = analysis?.evidence_rows.length ?? 0;
   const analysisComments = analysis?.evidence_rows.filter(index => records[index].kind === 'comment').length ?? 0;
   const signals = analysis?.expression_signals;
   const signalCounts = signals ? {...signals.emotions, ...signals.needs, ...signals.experiences} : null;
@@ -355,12 +360,13 @@ function ResearchResults({result}: {result: ResearchResult}) {
           <h2 id="topic-results-heading">{scope.query}</h2>
           <p>{t(scope.source)} · {formatDay(scope.start_date)} – {formatDay(scope.end_date)} UTC · {t(scope.language === 'en' ? 'english' : scope.language === 'tr' ? 'turkish' : 'allLanguages')}</p>
         </div>
-        <span>{t(dataset ? 'civilSample' : scope.source === 'fictional' ? 'fictionalStatus' : 'publicSample')}</span>
+        <span>{t(dataset ? 'civilSample' : scope.source === 'fictional' || scope.source === 'lemmy_fixture' ? 'fictionalStatus' : 'publicSample')}</span>
       </header>
-      <dl className={styles.metrics}>
+      <dl className={styles.metrics} data-testid="research-counts">
         {dataset && <div><dt>{t('civilExamined')}</dt><dd>{number.format(dataset.examined)}</dd></div>}
         <div><dt>{t(dataset ? 'civilMatched' : scope.source === 'wikimedia' ? 'screened' : 'retrieved')}</dt><dd>{number.format(result.retrieved)}</dd></div>
         <div><dt>{t('accepted')}</dt><dd>{number.format(dataset?.eligible ?? records.length)}</dd></div>
+        {result.discussion_document && <div><dt>{t('analyzedDocuments')}</dt><dd>{number.format(analyzedCount)}</dd></div>}
         {dataset ? <div><dt>{t('civilSelected')}</dt><dd>{number.format(commentCount)}</dd></div> : <>
           <div><dt>{t('posts')}</dt><dd>{number.format(records.length - commentCount)}</dd></div>
           <div><dt>{t('comments')}</dt><dd>{number.format(commentCount)}</dd></div>
@@ -369,13 +375,17 @@ function ResearchResults({result}: {result: ResearchResult}) {
       </dl>
       <div className={styles.coverage}>
         <h3>{t('coverage')}</h3>
-        <p>{t(dataset ? 'civilCoverage' : scope.source === 'wikimedia' ? 'wikiCoverage' : scope.source === 'fictional' ? 'fictionalCoverage' : scope.source === 'lemmy'
+        {result.discussion_document && <>
+          <p>{t('discussionRetrieved', {time: dateTime.format(new Date(result.discussion_document.retrieved_at))})}</p>
+          <p>{t('discussionCountBasis')}</p>
+        </>}
+        <p>{t(dataset ? 'civilCoverage' : scope.source === 'wikimedia' ? 'wikiCoverage' : scope.source === 'fictional' ? 'fictionalCoverage' : scope.source === 'lemmy_fixture' ? 'lemmyFixtureHelp' : scope.source === 'lemmy'
           ? scope.content === 'comments' ? 'lemmyCommentsCoverage' : 'lemmyCoverage' : 'blueskyCoverage')}</p>
         {dataset && <>
           <p>{t(phrases.length === 1 ? 'civilLiteral' : 'civilAnyPhrase', {phrases: phrases.join(' · ')})}</p>
           <p>{t('civilDistinct', {articles: distinct('article_id'), publications: distinct('publication_id'), count: records.length})}</p>
         </>}
-        {scope.source !== 'fictional' && <p>{t(dataset ? 'civilSafety' : scope.source === 'wikimedia' ? 'wikiSafety' : scope.source === 'lemmy' ? 'lemmySafety' : 'blueskySafety')}</p>}
+        {scope.source !== 'fictional' && <p>{t(dataset ? 'civilSafety' : scope.source === 'wikimedia' ? 'wikiSafety' : scope.source === 'lemmy' || scope.source === 'lemmy_fixture' ? 'lemmySafety' : 'blueskySafety')}</p>}
         {result.retrieved !== (dataset?.eligible ?? records.length) && <p>{t(dataset ? 'civilExcluded' : 'excluded',
           {dates: result.outside_dates, invalid: result.invalid_records, duplicates: result.duplicates, restricted: result.excluded_records})}</p>}
         {dataset && result.excluded_records > 0 && <p>{t('civilScreening', Object.fromEntries(
@@ -390,8 +400,8 @@ function ResearchResults({result}: {result: ResearchResult}) {
         <section className={styles.panel} aria-labelledby="discussion-topics-heading">
           <h3 id="discussion-topics-heading">{t('topicExploration')}</h3>
           {!analysis ? <p className={styles.hint}>{t(scope.source === 'fictional' ? 'analysisOptional' : 'analysisWithheld')}</p> : <>
-            <p className={styles.hint}>{t('analysisBasis', {total: analysis.evidence_rows.length,
-              posts: analysis.evidence_rows.length - analysisComments, comments: analysisComments})}</p>
+            <p className={styles.hint}>{t('analysisBasis', {total: analyzedCount,
+              posts: analyzedCount - analysisComments, comments: analysisComments})}</p>
             <p className={styles.hint}>{t(`topicStatuses.${analysis.topics_status}`)}</p>
             {analysis.topics && <div className={styles.methodGroups}>
               {Object.entries(analysis.topics.methods).map(([method, grouping]) => <div key={method}>
@@ -412,7 +422,7 @@ function ResearchResults({result}: {result: ResearchResult}) {
           <h3 id="discussion-signals-heading">{t('expressionHeading')}</h3>
           {!analysis ? <p className={styles.hint}>{t(scope.source === 'fictional' ? 'analysisOptional' : 'analysisWithheld')}</p> : <>
             <p className={styles.hint}>{t('expressionMethod')}</p>
-            {analysis.evidence_rows.length > 0 && signalCounts ? <dl className={styles.signalCounts}>
+            {analyzedCount > 0 && signalCounts ? <dl className={styles.signalCounts}>
               {Object.values(expressionCategories).flat().map(signal => <div key={signal}>
                   <dt>{t(`signals.${signal}`)}</dt><dd>{number.format(signalCounts[signal])}</dd>
                 </div>)}
@@ -444,6 +454,9 @@ function ResearchResults({result}: {result: ResearchResult}) {
               {record.source === 'civil_comments'
                 ? <p>{t('civilIdentifiers', {article: record.article_id ?? t('unknownIdentifier'),
                   publication: record.publication_id ?? t('unknownIdentifier')})}</p>
+                : record.source === 'lemmy_fixture'
+                ? <p className={styles.hint}>{t('fixtureReference', {record: new URL(record.reference).pathname,
+                  thread: record.thread_reference ? new URL(record.thread_reference).pathname : new URL(record.reference).pathname})}</p>
                 : record.source !== 'fictional'
                 ? <div className={styles.recordLinks}>
                   <a href={record.reference} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{record.source === 'wikimedia' ? t('wikiSourcePage') : t('recordLink', {index: index + 1})} ↗</a>
@@ -458,7 +471,7 @@ function ResearchResults({result}: {result: ResearchResult}) {
       </div>}
       <section className={styles.future} aria-labelledby="topic-future-heading">
         <h3 id="topic-future-heading">{t('methodology')}</h3>
-        <p>{t(dataset ? 'civilMethodology' : scope.source === 'wikimedia' ? 'wikiMethodology' : analysis ? 'methodologyFictional' : 'futureHelp')}</p>
+        <p>{t(dataset ? 'civilMethodology' : scope.source === 'wikimedia' ? 'wikiMethodology' : scope.source === 'lemmy_fixture' ? 'ai.contemporaryLimits' : analysis ? 'methodologyFictional' : 'futureHelp')}</p>
       </section>
     </section>
   );
@@ -486,7 +499,6 @@ function ResearchInterpretation({result}: {result: ResearchResult}) {
   return (
     <section className={`${styles.panel} ${styles.interpretation}`} aria-labelledby="interpretation-heading">
       <h3 id="interpretation-heading">{t('interpretation')}</h3>
-      <p className={styles.hint}>{t('interpretationType')}</p>
       <h4>{t('observedEvidence')}</h4>
       <p>{dataset ? t('civilClaim', {matched: result.retrieved, examined: dataset.examined,
         eligible: dataset.eligible, selected: result.records.length}) :

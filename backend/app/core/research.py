@@ -1,6 +1,6 @@
 """One-page topic and event searches with ephemeral provider records."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 import json
 import re
@@ -22,7 +22,7 @@ LEMMY_SEARCH_ENDPOINT = f"{LEMMY_ORIGIN}/api/v3/search"
 LIVE_SOURCES = ("bluesky", "lemmy", "wikimedia")
 APPROVAL_SOURCES = (*LIVE_SOURCES, "civil_comments", "google_trends")
 TRENDS_COUNTRIES = ("TR", "US", "GB")
-ANALYSIS_SOURCES = ("fictional", "wikimedia", "civil_comments")
+ANALYSIS_SOURCES = ("fictional", "lemmy_fixture", "wikimedia", "civil_comments")
 CIVIL_FIRST = date(2015, 1, 1)
 CIVIL_LAST = date(2017, 12, 31)
 CIVIL_SAMPLE_SIZE = 100
@@ -40,6 +40,7 @@ CAPABILITIES = {
     "fictional": {"status": "synthetic", "languages": ["en", "tr"], "geography": False, "max_items": MAX_POSTS},
     "bluesky": {"status": "public_api", "languages": ["en", "tr"], "geography": False, "max_items": MAX_POSTS},
     "lemmy": {"status": "public_api", "languages": [], "geography": False, "max_items": MAX_POSTS},
+    "lemmy_fixture": {"status": "synthetic", "languages": [], "geography": False, "max_items": MAX_POSTS},
     "wikimedia": {"status": "public_api", "languages": [], "geography": False, "max_items": MAX_POSTS},
     "civil_comments": {"status": "historical", "languages": ["en"], "geography": False, "max_items": CIVIL_SAMPLE_SIZE},
     "google_trends": {"status": "unavailable", "languages": [], "geography": False, "max_items": None},
@@ -66,7 +67,7 @@ class ResearchRequest(BaseModel):
     query: str
     start_date: date
     end_date: date
-    source: Literal["fictional", "bluesky", "lemmy", "wikimedia", "civil_comments", "google_trends"]
+    source: Literal["fictional", "bluesky", "lemmy", "lemmy_fixture", "wikimedia", "civil_comments", "google_trends"]
     language: Literal["en", "tr"] | None = None
     geography: str | None = None
     content: Literal["posts", "comments", "mixed"] | None = None
@@ -112,7 +113,7 @@ class ResearchRequest(BaseModel):
             raise ValueError("Geographic filtering is unsupported.")
         if self.language is not None and self.language not in capabilities["languages"]:
             raise ValueError("Language filtering is unsupported.")
-        if self.source == "lemmy" and any(
+        if self.source in ("lemmy", "lemmy_fixture") and any(
             not (char.isalnum() or category(char).startswith("M") or char in " -'’") for char in self.query
         ):
             # Lemmy search may resolve object IDs. This adapter accepts textual searches only.
@@ -125,7 +126,7 @@ class ResearchRequest(BaseModel):
                     and self.language == "en" and self.analyze_discussion):
                 raise ValueError("Unsupported historical pilot scope.")
             civil_query_phrases(self.query)
-        elif self.content is not None and (self.source not in ("fictional", "lemmy")
+        elif self.content is not None and (self.source not in ("fictional", "lemmy", "lemmy_fixture")
                                            or (self.source == "lemmy" and self.content == "mixed")):
             raise ValueError("Unsupported content selection.")
         return self
@@ -146,7 +147,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 @dataclass(frozen=True)
 class Record:
-    source: Literal["fictional", "bluesky", "lemmy", "wikimedia", "civil_comments"]
+    source: Literal["fictional", "bluesky", "lemmy", "lemmy_fixture", "wikimedia", "civil_comments"]
     reference: str | None
     published_at: datetime
     body: str = field(repr=False)
@@ -167,7 +168,7 @@ class Record:
         }
         if self.source == "fictional":
             result["text"] = self.body
-        elif self.source == "lemmy":
+        elif self.source in ("lemmy", "lemmy_fixture"):
             result["source_language_id"] = self.source_language_id
         elif self.source == "civil_comments":
             result.update(article_id=self.article_id, publication_id=self.publication_id)
@@ -360,6 +361,59 @@ def normalize_lemmy_post(view: object, *, comment: bool = False) -> tuple[Record
                   kind="comment" if comment else "post", thread_reference=thread), False
 
 
+def fictional_lemmy_page(scope: ResearchRequest) -> list[tuple[dict, bool]]:
+    from app.core.discussion_analysis import FICTIONAL_DISCUSSION
+
+    views = []
+    public = {"local": True, "removed": False, "deleted": False}
+    community = {**public, "visibility": "Public", "hidden": False, "nsfw": False}
+    thread_id = 1
+    for index, (day, language, text, kind) in enumerate(FICTIONAL_DISCUSSION, 1):
+        if kind == "post":
+            thread_id = index
+        if scope.query.casefold() not in text.casefold() or scope.content not in (None, "mixed", f"{kind}s"):
+            continue
+        # These are adapter-shaped fixtures. Their URLs are replaced before any display.
+        stamp = f"2026-11-{day:02}T12:00:00Z"
+        post = {**public, "id": thread_id, "nsfw": False,
+                "published": stamp, "language_id": 1 if language == "en" else 2,
+                "name": "Fictional community services thread", "body": text if kind == "post" else None}
+        post["ap_id"] = f"{LEMMY_ORIGIN}/post/{post['id']}"
+        view = {"post": post, "community": community}
+        if kind == "comment":
+            view["comment"] = {**public, "id": index, "post_id": thread_id, "published": stamp,
+                               "language_id": post["language_id"], "content": text,
+                               "ap_id": f"{LEMMY_ORIGIN}/comment/{index}"}
+        views.append((view, kind == "comment"))
+    return views
+
+
+def collect_lemmy_page(views, start: datetime, end: datetime, *, fictional: bool = False):
+    records = []
+    outside = invalid = duplicate = excluded = 0
+    seen = set()
+    for view, is_comment in views:
+        record, restricted = normalize_lemmy_post(view, comment=is_comment)
+        if restricted:
+            excluded += 1
+        elif record is None:
+            invalid += 1
+        elif not start <= record.published_at < end:
+            outside += 1
+        elif record.reference in seen:
+            duplicate += 1
+        else:
+            seen.add(record.reference)
+            if fictional:
+                # Language IDs here belong only to the fixture, not the instance.
+                record = replace(record, source="lemmy_fixture", source_language_id=None,
+                    languages={1: ("en",), 2: ("tr",)}.get(record.source_language_id, ()),
+                    reference=record.reference.replace(LEMMY_ORIGIN, "https://discussion.example.invalid", 1),
+                    thread_reference=record.thread_reference.replace(LEMMY_ORIGIN, "https://discussion.example.invalid", 1))
+            records.append(record)
+    return records, (len(views), outside, invalid, duplicate, excluded)
+
+
 FICTIONAL_POSTS = (
     (6, "en", "Bike lanes near the station made my morning ride less stressful."),
     (9, "en", "The new bike lanes still end before the busiest junction."),
@@ -381,6 +435,7 @@ def run_research(scope: ResearchRequest, *, model_directory=None) -> dict:
     records = []
     source_document = None
     dataset_document = None
+    discussion_document = None
     if scope.source == "civil_comments":
         from app.core.civil_comments import fetch_sample
 
@@ -393,16 +448,20 @@ def run_research(scope: ResearchRequest, *, model_directory=None) -> dict:
         received, outside, invalid, duplicate, excluded = metrics
         source_document = {"page": WIKI_PAGE, "history": WIKI_HISTORY, "license": "CC BY-SA 4.0",
                            "license_url": WIKI_LICENSE, "retrieved_at": datetime.now(UTC).isoformat()}
-    elif scope.source in LIVE_SOURCES:
-        posts = fetch_lemmy(scope) if scope.source == "lemmy" else fetch_bluesky(scope)
+    elif scope.source in ("lemmy", "lemmy_fixture"):
+        fictional = scope.source == "lemmy_fixture"
+        views = fictional_lemmy_page(scope) if fictional else [(view, scope.content == "comments") for view in fetch_lemmy(scope)]
+        records, metrics = collect_lemmy_page(views, start, end, fictional=fictional)
+        received, outside, invalid, duplicate, excluded = metrics
+        discussion_document = {"retrieved_at": datetime.now(UTC).isoformat(),
+                               "selection": "fictional_page" if fictional else "newest_local_page"}
+    elif scope.source == "bluesky":
+        posts = fetch_bluesky(scope)
         received = len(posts)
         seen = set()
         for post in posts:
-            if scope.source == "lemmy":
-                record, restricted = normalize_lemmy_post(post, comment=scope.content == "comments")
-            else:
-                restricted = bluesky_is_restricted(post)
-                record = None if restricted else normalize_post(post)
+            restricted = bluesky_is_restricted(post)
+            record = None if restricted else normalize_post(post)
             if restricted:
                 excluded += 1
             elif record is None:
@@ -443,8 +502,11 @@ def run_research(scope: ResearchRequest, *, model_directory=None) -> dict:
         result["source_document"] = source_document
     if dataset_document is not None:
         result["dataset_document"] = dataset_document
+    if discussion_document is not None:
+        result["discussion_document"] = discussion_document
     if scope.analyze_discussion:
         from app.core.discussion_analysis import analyze_discussion
 
-        result["discussion_analysis"] = analyze_discussion(records, model_directory)
+        options = {"contemporary": True} if scope.source == "lemmy_fixture" else {}
+        result["discussion_analysis"] = analyze_discussion(records, model_directory, **options)
     return result

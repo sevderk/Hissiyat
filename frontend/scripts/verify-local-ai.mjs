@@ -61,7 +61,63 @@ try {
     return result.result.value;
   };
   await call('Network.enable'); await call('Page.enable'); await call('Runtime.enable');
-  if (process.env.HISSIYAT_ACCEPTANCE_CSV_PATH) {
+  if (process.env.HISSIYAT_ACCEPTANCE_DISCUSSION === '1') {
+    for (const [language, mode] of [['tr', 'topic'], ['en', 'event']]) {
+      if (process.env.HISSIYAT_ACCEPTANCE_LANGUAGE && process.env.HISSIYAT_ACCEPTANCE_LANGUAGE !== language) continue;
+      const width = language === 'tr' ? 430 : 1365;
+      await call('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
+      await call('Page.navigate', {url: baseUrl + '/' + language});
+      await waitFor(() => evaluate('(()=>{const el=document.querySelector("#topic-research select");return el && Object.keys(el).some(key=>key.startsWith("__reactProps$") && typeof el[key].onChange==="function");})()'), 'hydrated source');
+      await evaluate('(()=>{const el=document.querySelector("#topic-research select");Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(el,"lemmy_fixture");el.dispatchEvent(new Event("change",{bubbles:true}));})()');
+      await waitFor(() => evaluate('document.querySelector("#topic-research input[type=text]").value==="community services"'), 'fixture scope');
+      if (mode === 'event') await evaluate('document.querySelector("input[name=research-mode][value=event]").click()');
+      await evaluate('document.querySelector("#topic-research button[type=submit]").click()');
+      await waitFor(() => evaluate('!!document.querySelector("#ai-research-interpretation button")'), 'fictional discussion evidence');
+      const research = responses.filter(r => new URL(r.response.url).pathname === '/api/topic-research').at(-1);
+      assert.equal(research.response.status, 200);
+      const result = JSON.parse((await call('Network.getResponseBody', {requestId: research.requestId})).body);
+      assert.equal(result.scope.mode, mode);
+      assert.equal(result.scope.source, 'lemmy_fixture');
+      assert.ok(result.records.some(record => record.kind === 'post'));
+      assert.ok(result.records.some(record => record.kind === 'comment' && record.thread_reference));
+      assert.ok(result.records.every(record => !('text' in record) && record.reference.startsWith('https://discussion.example.invalid/')));
+      assert.equal(result.evidence_package.fictional, true);
+      assert.equal(result.evidence_package.scope.geography, 'UNKNOWN');
+      assert.equal(result.evidence_package.scope.analyzed_documents, 16);
+      const labels = JSON.parse(readFileSync(new URL(`../messages/${language}.json`, import.meta.url), 'utf8')).TopicResearch;
+      const counts = await evaluate('Array.from(document.querySelectorAll("[data-testid=research-counts] > div"), el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])');
+      for (const [label, count] of [[labels.retrieved, 16], [labels.accepted, 16], [labels.analyzedDocuments, 16],
+        [labels.posts, 6], [labels.comments, 10], [labels.unknownGeography, 16]]) {
+        assert.equal(Object.fromEntries(counts)[label], String(count));
+      }
+      assert.equal(await evaluate('document.querySelector("#interpretation-heading").textContent'), labels.interpretation);
+      assert.ok(await evaluate(`document.querySelector("#topic-results-heading").closest("section").textContent.includes(${JSON.stringify(labels.discussionCountBasis)})`));
+      assert.ok(await evaluate(`document.querySelector("#discussion-signals-heading").parentElement.textContent.includes(${JSON.stringify(labels.signals.reported)})`));
+      assert.ok(await evaluate(`document.querySelector("#discussion-signals-heading").parentElement.textContent.includes(${JSON.stringify(labels.expressionMethod)})`));
+      assert.equal(await evaluate('document.querySelector("#topic-explorer-heading").parentElement.querySelector("a")===null'), true);
+      const started = Date.now();
+      await evaluate('document.querySelector("#ai-research-interpretation button").click()');
+      await waitFor(() => evaluate('!!document.querySelector("#ai-research-interpretation [data-testid=ai-generated-result], #ai-research-interpretation [role=alert]")'), 'local model result', 180000);
+      const alert = await evaluate('document.querySelector("#ai-research-interpretation [role=alert]")?.textContent');
+      assert.ok(!alert, alert);
+      const inference = responses.filter(r => new URL(r.response.url).pathname === '/api/research-interpretation').at(-1);
+      assert.equal(inference.response.status, 200);
+      const report = JSON.parse((await call('Network.getResponseBody', {requestId: inference.requestId})).body);
+      assert.equal(report.model, 'hissiyat-qwen3-1.7b');
+      assert.equal(report.result.language, language);
+      assert.equal(report.package_id, result.evidence_package.package_id);
+      for (const label of [labels.ai.exploratory, labels.ai.findings, labels.ai.verification]) {
+        assert.ok(await evaluate(`document.querySelector("#ai-research-interpretation").textContent.includes(${JSON.stringify(label)})`));
+      }
+      assert.ok(report.result.findings.every(finding => result.evidence_package.facts.some(fact =>
+        fact.id === finding.evidence_id && fact.kind === finding.kind && fact.metric === 'expression')));
+      assert.ok(await evaluate('Array.from(document.querySelectorAll("#ai-research-interpretation [data-testid=ai-generated-result] a")).every(a=>!!document.getElementById(a.hash.slice(1)))'));
+      assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'));
+      assert.ok(!await evaluate('document.body.textContent.includes("MISSING_MESSAGE")'));
+      console.log('PASS ' + JSON.stringify({language, mode, fictional: true, documents: 16,
+        seconds: Math.round((Date.now() - started) / 1000), findings: report.result.findings}));
+    }
+  } else if (process.env.HISSIYAT_ACCEPTANCE_CSV_PATH) {
     // The owner explicitly selects this existing file. No directory enumeration.
     const csvPath = process.env.HISSIYAT_ACCEPTANCE_CSV_PATH;
     const exploreUrl = process.env.HISSIYAT_ACCEPTANCE_EXPLORE_URL;

@@ -24,7 +24,7 @@ class EvidenceFact(BaseModel):
 class EvidenceScope(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    source: Literal["fictional", "bluesky", "lemmy", "wikimedia", "civil_comments", "google_trends", "google_trends_csv"]
+    source: Literal["fictional", "bluesky", "lemmy", "lemmy_fixture", "wikimedia", "civil_comments", "google_trends", "google_trends_csv"]
     family: Literal["discussion", "search_interest"]
     mode: Literal["topic", "event"]
     query: str
@@ -69,7 +69,7 @@ def build_evidence(scope: ResearchRequest, result: dict) -> EvidencePackage:
     if family == "discussion":
         records = result["records"]
         add("sample", "observed", {"retrieved": result["retrieved"], "selected": len(records), "analyzed": count}, len(records))
-        document = result.get("dataset_document") or result.get("source_document") or {}
+        document = result.get("dataset_document") or result.get("source_document") or result.get("discussion_document") or {}
         add("source_scope", "observed", {"max_items": result["capabilities"]["max_items"],
             "retrieved_at": document.get("retrieved_at"), "revision": document.get("revision"),
             "examined": document.get("examined"), "eligible": document.get("eligible")}, method="bounded_source_selection")
@@ -77,6 +77,11 @@ def build_evidence(scope: ResearchRequest, result: dict) -> EvidencePackage:
             dates = sorted(record["published_at"][:10] for record in records)
             add("coverage", "observed", {"first": dates[0], "last": dates[-1], "active_days": len(set(dates))}, len(records))
         add("temporal_comparison", "insufficient", {}, method="no_comparable_sampling_design")
+        if scope.source in ("lemmy", "lemmy_fixture"):
+            analyzed_posts = sum(records[index].get("kind", "post") == "post" for index in analysis["evidence_rows"]) if analysis else 0
+            add("discussion_coverage", "observed", {"posts": sum(record.get("kind", "post") == "post" for record in records),
+                "comments": sum(record.get("kind") == "comment" for record in records),
+                "analyzed_posts": analyzed_posts, "analyzed_comments": count - analyzed_posts}, len(records), "bounded_discussion_page")
         if analysis:
             report = analysis.get("expression_evidence")
             if report:
@@ -139,6 +144,6 @@ def build_evidence(scope: ResearchRequest, result: dict) -> EvidencePackage:
                             date_unit="month" if family == "search_interest" else "day",
                             geography=geography, requested_geography=scope.geography, language_filter=scope.language,
                             content=scope.content, analyzed_documents=count),
-        fictional=scope.source == "fictional" or result.get("source") == "fictional_trends_research",
+        fictional=scope.source in ("fictional", "lemmy_fixture") or result.get("source") == "fictional_trends_research",
         status=status, source_reference=reference, facts=facts,
     )

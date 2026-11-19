@@ -121,6 +121,11 @@ coverage and reliability. Outputs include method distributions, expression
 counts, and row indices pointing to the input set behind those aggregates.
 No assignments, embeddings, or AI-written interpretation are returned.
 
+The Phase 10C workflow also runs the same Lemmy normalization and local AI
+reporting stages on a fictional page. The workspace identifies this source
+separately from public Lemmy results. See the [contemporary discussion notes](contemporary-discussion.md)
+for the rights assessment and the proposed bounded verification.
+
 The longer fictional example contains the same 16 document units with additional
 paragraphs. The current [human-experience analysis specification](human-experience-analysis.md)
 documents the 8,000-character document bound, complete-document topic processing,
