@@ -4,7 +4,6 @@ import {comparisonPolicies, comparisonQuestions, projectCivilComparison, type Po
 import {evidenceLabels} from '@/lib/expression-evidence';
 import type {LocalAnalysisResult} from '@/lib/local-analysis-contract';
 import styles from './topic-research.module.css';
-import {ResearchInterpretationAI} from './research-interpretation';
 
 const comparison = projectCivilComparison(data);
 const coverage = ['matched', 'length', 'eligible', 'selected', 'analyzed', 'selected_long_documents',
@@ -33,7 +32,7 @@ function QualityRows({policies}: {policies: Record<'legacy' | 'updated', PolicyS
   </div>;
 }
 
-export function CivilComparison({interactive = true}: {interactive?: boolean}) {
+export function CivilComparison() {
   const t = useTranslations('TopicResearch.policyComparison');
   const labels = useTranslations('TopicResearch.documentEvidence');
   const locale = useLocale();
@@ -49,7 +48,7 @@ export function CivilComparison({interactive = true}: {interactive?: boolean}) {
       return <details key={question} open={question === 'wages'} className={styles.evidenceDetails} data-comparison-question={question}>
         <summary>{t(question)}</summary>
         <p className={styles.hint}>{t('query', {query: result.query})}</p>
-        <table className={styles.trendsTable}><caption>{t('coverage')}</caption>
+        <table className={`${styles.trendsTable} ${styles.comparisonTable}`}><caption>{t('coverage')}</caption>
           <thead><tr><th scope="col">{t('measure')}</th>{comparisonPolicies.map(policy => <th scope="col" key={policy}>{t(policy)}</th>)}</tr></thead>
           <tbody>{coverage.map(metric => <tr key={metric}><th scope="row">{t(`metrics.${metric}`)}</th>
             {comparisonPolicies.map(policy => {
@@ -67,7 +66,7 @@ export function CivilComparison({interactive = true}: {interactive?: boolean}) {
           limited: newer.abstentions?.evidence_limit ?? 0})}</p>
         <details className={styles.evidenceDetails}>
           <summary>{t('categories')}</summary>
-          <table className={styles.trendsTable}>
+          <table className={`${styles.trendsTable} ${styles.comparisonTable}`}>
             <caption>{t('categoryDenominators', {legacy: result.legacy.analyzed, updated: newer.analyzed})}</caption>
             <thead><tr><th scope="col">{t('category')}</th>{comparisonPolicies.map(policy => <th scope="col" key={policy}>{t(policy)}</th>)}</tr></thead>
             <tbody>{evidenceLabels.map(label => <tr key={label}><th scope="row">{labels(`labels.${label}`)}</th>
@@ -88,7 +87,6 @@ export function CivilComparison({interactive = true}: {interactive?: boolean}) {
           <p className={styles.hint}>{t('qualityCaution')}</p>
           <p>{t('availability', {legacy: t(`statuses.${result.legacy.status}`), updated: t(`statuses.${newer.status}`)})}</p>
         </details>
-        {interactive && <ResearchInterpretationAI key={`${locale}-${question}`} id={`historical-ai-${question}`} input={{source: 'historical', question}} />}
       </details>;
     })}
     <p className={styles.hint}>{t('limitations')}</p>

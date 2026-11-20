@@ -19,9 +19,29 @@ export function csvAggregateInput(input: unknown, hash: (bytes: Uint8Array) => s
   const data = importTrendsCsv(decodeTrendsCsv(raw.buffer), scope);
   const line = data.series.find(line => line.region === v.region);
   if (!line) throw new Error('invalid_evidence');
+  return describeCsvLine(data, line, v.mode, hash(raw));
+}
+
+export function parseCsvStudy(input: string, url: string, hash: (bytes: Uint8Array) => string) {
+  if (!input || input.length > Math.ceil(maxTrendsCsvBytes / 3) * 4) throw new Error('file');
+  let raw: Uint8Array<ArrayBuffer>;
+  try {
+    const decoded = atob(input);
+    if (btoa(decoded) !== input || decoded.length > maxTrendsCsvBytes) throw new Error('file');
+    raw = Uint8Array.from(decoded, character => character.charCodeAt(0));
+  } catch {
+    throw new Error('file');
+  }
+  const data = importTrendsCsv(decodeTrendsCsv(raw.buffer), readExploreLink(url));
+  const sha = hash(raw);
+  return {series: data.series, summaries: data.series.map(line => describeCsvLine(data, line, 'topic', sha))};
+}
+
+function describeCsvLine(data: ReturnType<typeof importTrendsCsv>, line: ReturnType<typeof importTrendsCsv>['series'][number],
+  mode: 'topic' | 'event', sha256: string) {
   const summary = summarizeInterest(line.points);
   const extreme = (value: {date: string; value: number} | undefined) => value ? {...value, periods: 1} : null;
-  return {source: 'csv', url: data.url, region: v.region, mode: v.mode, sha256: hash(raw), interval: data.interval,
+  return {source: 'csv', url: data.url, region: line.region, mode, sha256, interval: data.interval,
     observations: line.points.length, observed: summary.observed, missing: summary.missing, suppressed: summary.suppressed,
     ambiguous_zero: line.points.filter(point => point.value === 0).length,
     first_period: line.points[0].date, last_period: line.points.at(-1)!.date,

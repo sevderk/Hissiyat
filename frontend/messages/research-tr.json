@@ -1,0 +1,193 @@
+{
+  "nav": {
+    "research": "Araştırma",
+    "catalog": "Kaynaklar",
+    "methods": "Yöntem",
+    "label": "Ana gezinme"
+  },
+  "home": {
+    "title": "Sorudan kanıta.",
+    "intro": "Çevrimiçi oyları, arama ilgisini ve metin örüntülerini kaynağının sınırları içinde inceleyin.",
+    "start": "Araştırma sorusu seç",
+    "browse": "Kaynakları incele",
+    "paths": "Nasıl başlamak istersiniz?",
+    "caseTitle": "Gerçek bir vakayı incele",
+    "caseBody": "Pol.is oylarını ve Civil Comments’ın tarihsel bulgularını kaynaklarıyla açın.",
+    "interestTitle": "Arama ilgisini araştır",
+    "interestBody": "Explore CSV ile kendi kapsamınızı inceleyin. Resmî Google API için ölçüm ve kullanım koşulları doğrulanmayı bekliyor.",
+    "labTitle": "Bir simülasyon çalıştır",
+    "labBody": "Araştırma yöntemini kurgusal tartışmalarla deneyin. Gerçek bulgu yerine geçmez.",
+    "boundary": "Güncel çevrimiçi görüş ve deneyimlerde genel arama sunulmuyor."
+  },
+  "research": {
+    "title": "Araştırma sorusu seç",
+    "intro": "İncelemek istediğiniz soruyu seçin. Hissiyat, hangi kaynağın cevap verebileceğini ve hangi önkoşulların geçerli olduğunu gösterir.",
+    "select": "Hazır sorular",
+    "sources": "Bu soruya uygun kaynaklar",
+    "searchLabel": "Katalogda konu ara",
+    "placeholder": "Örn. asgari ücret veya yapay zekâ",
+    "search": "Konuyu bul",
+    "searchHelp": "Arama yalnızca katalogdaki konuları eşleştirir. Yeni veri toplamaz.",
+    "unsupportedTitle": "Bu konu için uygun kaynak bulunmuyor",
+    "unsupported": "Güncel AI deneyimleri ve diğer çağdaş görüşler için doğrulanmış bir sosyal metin kaynağı yok. Hazır bir tarihsel soru seçebilir, arama ilgisini kendi Explore CSV’nizle inceleyebilir veya kurgusal laboratuvarı açabilirsiniz.",
+    "found": "Katalogda eşleşen sorular",
+    "all": "Tüm hazır sorular",
+    "simulation": "Ayrı kurgusal seçenek",
+    "apiPriority": "Resmî API, ölçümü ve yerel özet izni doğrulandığında tercih edilecek. Bugün çalışır yol Explore CSV.",
+    "importCrumb": "Arama ilgisi kaynakları",
+    "readOnly": "Bu görünümde hazır vakalar okunabilir. Dosya araştırması ve simülasyon, yerel çalışma alanında açılır."
+  },
+  "questions": {
+    "opinion": {
+      "title": "Katılımcılar bir ifadeye nasıl yanıt verdi?",
+      "body": "Tarihsel bir Pol.is oylamasında katılma, katılmama ve pas dağılımı.",
+      "label": "Tarihsel oylar"
+    },
+    "interest": {
+      "title": "Arama ilgisi zaman içinde nasıl değişti?",
+      "body": "Bir arama terimi için kapsamı belirleyip arama ilgisini inceleyin.",
+      "label": "Arama ilgisi"
+    },
+    "text": {
+      "title": "Tarihsel yorumlarda hangi ifadeler eşleşti?",
+      "body": "Ücret ve iş fırsatı örneklemlerindeki gözlenebilir ifade örüntülerini inceleyin.",
+      "label": "Metin örüntüleri"
+    }
+  },
+  "catalog": {
+    "title": "Kaynak kataloğu",
+    "intro": "Bir kaynağın neyi ölçtüğünü ve sürecin hangi koşullarda çalıştığını görün.",
+    "casesTitle": "Hazır araştırma vakaları",
+    "casesIntro": "Kaynaklarıyla birlikte okunabilen tarihsel araştırma sonuçları.",
+    "everything": "Tüm kaynaklar",
+    "back": "Kaynak kataloğuna dön",
+    "candidates": "Araştırmaya henüz açık olmayan sosyal kaynaklar",
+    "details": "Kaynağı incele",
+    "measure": "Ölçüm",
+    "coverage": "Kapsam",
+    "inputs": "Gerekli girdi",
+    "access": "Erişim koşulu",
+    "limits": "Bilimsel sınır",
+    "related": "İlgili araştırma sorusu",
+    "version": "Kaynak sürümü"
+  },
+  "status": {
+    "ready": "Kullanılabilir",
+    "input_required": "Dosya gerekli",
+    "approval_required": "İzin ve kapsam bekliyor",
+    "semantics_unverified": "Ölçüm doğrulaması bekliyor",
+    "display_unverified": "Gösterim izni bekliyor",
+    "unavailable": "Yalnız yerel çalışma alanında"
+  },
+  "kind": {
+    "historical": "Gerçek · tarihsel",
+    "user_file": "Kullanıcı verisi",
+    "official": "Gerçek · resmî API",
+    "simulated": "Kurgusal",
+    "candidate": "Gerçek · aday"
+  },
+  "actions": {
+    "polis": "Pol.is vakasını aç",
+    "civil": "Civil Comments vakasını aç",
+    "explore": "CSV içe aktar",
+    "simulation": "Laboratuvarı aç"
+  },
+  "trends": {
+    "title": "API hazırlık durumu",
+    "account": "Google Alpha erişimi",
+    "credential": "Yerel kimlik bilgisi",
+    "authorization": "Sunucu kapsam onayı",
+    "semantics": "Yanıtın ölçüm anlamı",
+    "display": "Yerel özet gösterimi",
+    "execution": "Bu çalışma alanında yürütme",
+    "verified": "Etkin · önceki izinli çağrılar doğrulandı",
+    "configured": "Yerel sunucuda yapılandırılmış",
+    "missingKey": "Yerel sunucuda yapılandırılmamış",
+    "armed": "Önceden tanımlanmış bir kapsam var",
+    "missingApproval": "Etkin kapsam onayı yok",
+    "unknown": "Yerel durum okunamadı",
+    "readOnly": "Yalnız-okunur görünüm",
+    "semanticsPending": "Bu API sürümü için doğrulama bekliyor",
+    "displayPending": "İzinli özet alanları teyit bekliyor",
+    "b2": "Kapsam hazırlanabilir. Canlı çalıştırma doğrulama bekliyor."
+  },
+  "lab": {
+    "title": "Simülasyon laboratuvarı",
+    "intro": "Bu laboratuvarın tartışmaları kurgusaldır. Örnekler yöntem denemesi içindir ve güncel toplumsal görüş ya da deneyim hakkında kanıt sunmaz.",
+    "methods": "Yöntemi ve diğer yerel araçları incele"
+  },
+  "sources": {
+    "polis": {
+      "title": "Pol.is · Biyoçeşitlilik oturumu",
+      "description": "92 numaralı ifadeye verilen kayıtlı yanıtların dağılımı.",
+      "measure": "Katılma, katılmama ve pas. Payda 315 kayıtlı yanıt.",
+      "coverage": "12 Ağustos 2019 · İngilizce ifade · Coğrafi temsil doğrulanmadı.",
+      "inputs": "Hazır vaka. Dosya veya hesap gerekmez.",
+      "access": "Yayımlanmış CC BY 4.0 toplulaştırması ve kaynak atfı.",
+      "limits": "Kendi seçimiyle katılanların bu ifadeye verdiği yanıtlar. Nüfus görüşü ve oy gerekçesi ölçülmez."
+    },
+    "civil": {
+      "title": "Civil Comments · Ücretler ve iş fırsatları",
+      "description": "İki tarihsel yorum örnekleminde kural tabanlı ifade eşleşmeleri.",
+      "measure": "Seçili örneklemde ifade eşleşen yorum sayısı ve örneklem paydası.",
+      "coverage": "2015–2017 UTC tarama aralığı · İngilizce · Coğrafya bilinmiyor.",
+      "inputs": "Hazır ücret ve iş fırsatı toplulaştırmaları.",
+      "access": "CC0 arşivinden yayımlanan toplu sonuçlar. Arşivde yeni arama bu görünümde kapalı.",
+      "limits": "Amaçlı seçilmiş iki ayrı örneklem. Eşleşmeler duygu, deneyim veya nüfus görüşünü doğrulamaz."
+    },
+    "explore": {
+      "title": "Google Trends · Explore CSV",
+      "description": "Kendi dışa aktarımınızdan arama ilgisini inceleyin.",
+      "measure": "Explore isteğine göre normalize edilen 0–100 göreli endeks.",
+      "coverage": "Kapsam Explore bağlantısından gelir. Ülke veya dünya, en az 30 gün. TR/EN dışa aktarım biçimleri desteklenir.",
+      "inputs": "Aynı grafiğe ait özgün CSV ve filtreli Explore bağlantısı.",
+      "access": "Yerel çalışma alanı. Dosyayı sağlama ve kullanma hakkı kullanıcıya ait.",
+      "limits": "Arama sayısı, yüzde veya kamuoyu ölçülmez. Ayrı dışa aktarımların ölçeği birleştirilmez."
+    },
+    "trends": {
+      "title": "Google Trends · Resmî Araştırma API’si",
+      "description": "Hesap erişimi etkin. Ölçüm anlamı ve yerel özet hakkı teyit bekliyor.",
+      "measure": "Arama ilgisi. Bu API sürümünün ölçeği ve zaman çözünürlüğü doğrulama bekliyor.",
+      "coverage": "Önceki izinli istek Türkiye ve tamamlanmış aylarla sınırlandı. Dönen serinin coğrafyası ve sıklığı henüz teyit edilmedi.",
+      "inputs": "Tek arama terimi, ülke ve ay aralığı. Tarayıcıdan anahtar istenmez.",
+      "access": "Canlı çalıştırma için sunucuda API anahtarı, tam kapsam onayı, ölçüm doğrulaması ve özeti gösterme izni gerekir.",
+      "limits": "API dizisi ve ham veriler paylaşılmaz. Explore ölçeği, mutlak hacim veya kamuoyu sonucu çıkarılmaz."
+    },
+    "simulation": {
+      "title": "Kurgusal tartışma · Kamu hizmetleri",
+      "description": "Bir tartışma örneğinde yöntem ve kanıt bağını deneyin.",
+      "measure": "Örnek seçimi, kural eşleşmeleri ve uygun durumda keşifsel gruplar.",
+      "coverage": "Kurgusal İngilizce metinler · Kasım 2026 örnek tarihleri · Coğrafya yok.",
+      "inputs": "Hazır kurgu örneği. Harici veri veya hesap gerekmez.",
+      "access": "Yerel simülasyon laboratuvarı.",
+      "limits": "Gerçek katılımcı, deneyim veya sosyal bulgu yoktur."
+    },
+    "lemmy": {
+      "title": "Lemmy.World",
+      "description": "Sınırlı bağlantı ve üstveri kontrolü yapılmış tartışma adayı.",
+      "measure": "Onaylanırsa seçili gönderi ve yorumlarda gözlenebilir örüntüler.",
+      "coverage": "Pilotla sınırlı. Coğrafya bilinmiyor, dil kapsamı doğrulanmalı.",
+      "inputs": "Ayrı onaylı konu, dönem, içerik türü ve örneklem sınırı.",
+      "access": "Metin işleme ve gösterim haklarının teyidi gerekir.",
+      "limits": "Küçük uygun örneklem ve platform seçimi genellemeyi sınırlıyor."
+    },
+    "bluesky": {
+      "title": "Bluesky",
+      "description": "Sınırlı API kontrolü yapılmış sosyal metin adayı.",
+      "measure": "İzinli kapsamda seçilen kayıtların üstverisi ve uygun metin örüntüleri.",
+      "coverage": "Genel dil, tarih ve coğrafya kapsamı doğrulanmadı.",
+      "inputs": "Ayrı onaylı sorgu ve örneklem sınırı.",
+      "access": "Sağlayıcı ve içerik işleme koşulları ayrı değerlendirilir.",
+      "limits": "Arama sonuçları evreni veya nüfus tutumunu temsil etmez."
+    },
+    "wikimedia": {
+      "title": "Wikimedia tartışma sayfaları",
+      "description": "Tek sayfayla sınırlandırılmış lisanslı metin pilotu.",
+      "measure": "Onaylanan sayfada seçili metinler ve ifade örüntüleri.",
+      "coverage": "İngilizce Talk:USB flash drive pilotu · Coğrafya bilinmiyor.",
+      "inputs": "Ayrı onay, uygun sayfa ve tarih kapsamı.",
+      "access": "Belirli sayfa ve uygun katkılarla sınırlı. CC BY-SA 4.0 atıf koşulları geçerli.",
+      "limits": "Tek sayfa, çağdaş AI deneyimleri veya genel çevrimiçi görüş kaynağı değildir."
+    }
+  }
+}

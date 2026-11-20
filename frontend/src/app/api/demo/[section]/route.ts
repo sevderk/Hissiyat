@@ -14,6 +14,7 @@ function error(status: number, code: string) {
 }
 
 export async function GET(request: Request, {params}: {params: Promise<{section: string}>}) {
+  if (process.env.NODE_ENV !== 'development') return error(404, 'not_found');
   const {section} = await params;
   if (section !== 'text-analysis' && section !== 'search-interest') return error(404, 'not_found');
   const query = new URL(request.url).searchParams;

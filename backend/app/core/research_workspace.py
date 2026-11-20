@@ -1,0 +1,234 @@
+"""Bounded, process-local research drafts and results."""
+
+import asyncio
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+import json
+from time import time
+from typing import Literal
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.core.imported_evidence import CsvSummary, csv_evidence, polis_case_evidence
+from app.core.research import ResearchRequest
+from app.core.trends_research import SummaryContract
+
+TTL = 24 * 60 * 60
+MAX_SESSIONS = 8
+MAX_DRAFTS = 24
+MAX_RUNS = 20
+MAX_RESULT_BYTES = 8 * 1024 * 1024
+MAX_REQUEST_BYTES = 512 * 1024
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+
+class StartDraft(Input):
+    source: Literal["explore", "trends", "simulation"]
+
+
+class ExploreScope(Input):
+    source: Literal["explore"]
+    url: str = Field(min_length=1, max_length=2048)
+    term: str = Field(min_length=2, max_length=120)
+    start: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    end: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    regions: list[str] = Field(min_length=1, max_length=2)
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @model_validator(mode="after")
+    def verify_link(self):
+        link_regions = parse_qs(urlsplit(self.url).query, keep_blank_values=True).get("geo", [""])[0]
+        if self.regions != [value or "worldwide" for value in link_regions.split(",")]:
+            raise ValueError("invalid_scope")
+        if tuple(map(str, CsvSummary.scope_from_url(self.url, self.regions[0]))) != (self.term, self.start, self.end):
+            raise ValueError("invalid_scope")
+        return self
+
+
+class OfficialScope(Input):
+    source: Literal["trends"]
+    term: str = Field(min_length=2, max_length=120)
+    start: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}$")
+    end: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}$")
+    geography: Literal["TR"]
+
+    def provider_scope(self):
+        return ResearchRequest.model_validate({
+            "source": "google_trends", "mode": "topic", "query": self.term,
+            "start_date": self.start + "-01", "end_date": self.end + "-01",
+            "geography": self.geography,
+        })
+
+
+class SimulationScope(Input):
+    source: Literal["simulation"]
+    term: str = Field(min_length=2, max_length=120)
+    content: Literal["posts", "comments", "mixed"]
+    mode: Literal["topic", "event"] = "topic"
+
+    def provider_scope(self):
+        return ResearchRequest.model_validate({
+            "source": "lemmy_fixture", "mode": self.mode, "query": self.term,
+            "start_date": "2026-11-05", "end_date": "2026-11-16",
+            "content": self.content, "analyze_discussion": True,
+        })
+
+
+class UpdateDraft(Input):
+    version: int = Field(ge=1)
+    scope: ExploreScope | OfficialScope | SimulationScope = Field(discriminator="source")
+
+
+class Point(Input):
+    date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    value: float | None = Field(ge=0, le=100, allow_inf_nan=False)
+    status: Literal["observed", "missing", "suppressed"]
+
+    @model_validator(mode="after")
+    def coherent_value(self):
+        if (self.status == "observed") != (self.value is not None):
+            raise ValueError("invalid_value")
+        return self
+
+
+class CsvSeries(Input):
+    region: str
+    points: list[Point] = Field(min_length=1, max_length=2000)
+
+
+class ParsedCsv(Input):
+    series: list[CsvSeries] = Field(min_length=1, max_length=2)
+    summaries: list[CsvSummary] = Field(min_length=1, max_length=2)
+
+    def result_for(self, scope):
+        if [line.region for line in self.series] != scope.regions or len(self.series) != len(self.summaries):
+            raise ValueError("csv_scope_mismatch")
+        interval = self.summaries[0].interval
+        days = [point.date for point in self.series[0].points]
+        if days != sorted(set(days)):
+            raise ValueError("csv_scope_mismatch")
+        for line, summary in zip(self.series, self.summaries, strict=True):
+            if (summary.region != line.region or summary.url != scope.url or summary.sha256 != scope.sha256
+                    or summary.interval != interval or summary.mode != "topic"
+                    or tuple(map(str, summary.scope())) != (scope.term, scope.start, scope.end)
+                    or [point.date for point in line.points] != days
+                    or summary.observations != len(days) or summary.first_period != days[0] or summary.last_period != days[-1]
+                    or summary.missing != sum(point.status == "missing" for point in line.points)
+                    or summary.suppressed != sum(point.status == "suppressed" for point in line.points)
+                    or summary.ambiguous_zero != sum(point.value == 0 for point in line.points)):
+                raise ValueError("csv_scope_mismatch")
+            numeric = [point for point in line.points if point.status == "observed"]
+            if numeric:
+                extremes = (max(point.value for point in numeric), min(point.value for point in numeric))
+                for claim, value in zip((summary.peak, summary.trough), extremes, strict=True):
+                    matches = [point for point in numeric if point.value == value]
+                    if claim is None or (claim.value, claim.date, claim.periods) != (value, matches[0].date, len(matches)):
+                        raise ValueError("csv_scope_mismatch")
+                for claim, point in ((summary.first, numeric[0]), (summary.last, numeric[-1])):
+                    if claim is None or (claim.value, claim.date) != (point.value, point.date):
+                        raise ValueError("csv_scope_mismatch")
+        return ({"kind": "explore", "data": {**scope.model_dump(exclude={"source", "sha256"}), "interval": interval,
+                                            "series": [line.model_dump() for line in self.series]}},
+                [csv_evidence(summary).model_dump() for summary in self.summaries])
+
+
+class StartRun(Input):
+    draft_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    version: int = Field(ge=1)
+    permission: Literal[True]
+    csv: ParsedCsv | None = None
+
+
+@dataclass(frozen=True)
+class TrendsProfile:
+    """Review covers the projected summary fields and its permitted memory lifetime."""
+
+    contract: SummaryContract
+    reference: str
+    live_accepted: bool = False
+    summary_ttl_seconds: int | None = None
+
+    def permits_live_summary(self):
+        return (self.live_accepted and self.summary_ttl_seconds is not None
+                and 0 < self.summary_ttl_seconds <= TTL)
+
+
+# Enable a live profile only after authoritative measurement/display review and
+# separately authorized live acceptance. Fixture transports are injected in tests.
+LIVE_TRENDS_PROFILE: TrendsProfile | None = None
+
+
+@dataclass
+class Session:
+    expires_at: float
+    drafts: dict = field(default_factory=dict)
+    runs: dict = field(default_factory=dict)
+    tasks: set = field(default_factory=set)
+
+    def completed_bytes(self):
+        return sum(len(json.dumps(item, ensure_ascii=False).encode()) for item in self.runs.values())
+
+
+class Workspace:
+    def __init__(self, profile=None, fixture_transport=None):
+        self.sessions = {}
+        self.profile = profile
+        self.fixture_transport = fixture_transport
+        self._polis_case = None
+
+    def polis_case(self):
+        if self._polis_case is None:
+            self._polis_case = polis_case_evidence()
+        return self._polis_case
+
+    def lookup(self, token):
+        now = time()
+        for key, session in list(self.sessions.items()):
+            if session.expires_at <= now:
+                self.expire_session(key)
+            else:
+                for run_id, run in list(session.runs.items()):
+                    if datetime.fromisoformat(run["expires_at"]).timestamp() <= now:
+                        retire_run(session, run_id)
+        return self.sessions.get(token)
+
+    def expire_session(self, token):
+        session = self.sessions.pop(token, None)
+        if session:
+            for task in session.tasks:
+                task.cancel()
+
+    def expire_run(self, token, run_id):
+        session = self.sessions.get(token)
+        if session and run_id in session.runs:
+            retire_run(session, run_id)
+
+    def create(self):
+        if len(self.sessions) >= MAX_SESSIONS:
+            return None, None
+        token = uuid4().hex
+        session = Session(expires_at=time() + TTL)
+        self.sessions[token] = session
+        asyncio.get_running_loop().call_later(TTL, self.expire_session, token)
+        return token, session
+
+    def launch(self, session, job):
+        task = asyncio.create_task(job)
+        session.tasks.add(task)
+        task.add_done_callback(session.tasks.discard)
+
+
+def timestamp(value):
+    return datetime.fromtimestamp(value, UTC).isoformat()
+
+
+def retire_run(session, run_id):
+    run = session.runs.pop(run_id)
+    draft = session.drafts.get(run["draft_id"])
+    if draft and draft["version"] == run["version"]:
+        session.drafts.pop(run["draft_id"])

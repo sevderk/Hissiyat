@@ -7,9 +7,10 @@ import {compareInterest, summarizeInterest, type TrendsExport} from '@/lib/trend
 import type {TrendPoint} from '@/lib/trends-research';
 import styles from './topic-research.module.css';
 import {ResearchInterpretationAI} from './research-interpretation';
-import {ResultLead} from './result-lead';
+import {ResearchResultLayout} from './research-result-layout';
+import type {EvidencePackage} from '@/lib/research-interpretation';
 
-export function TrendsCsvResults({data, sha256, file, mode}: {data: TrendsExport; sha256: string; file: File; mode: 'topic' | 'event'}) {
+export function TrendsCsvResults({data, sha256, runId, evidence}: {data: TrendsExport; sha256: string; runId: string; evidence: EvidencePackage[]}) {
   const t = useTranslations('TopicResearch.importedTrends');
   const r = useTranslations('ResultPresentation');
   const format = useFormatter();
@@ -29,15 +30,21 @@ export function TrendsCsvResults({data, sha256, file, mode}: {data: TrendsExport
   const {first, last, peak, trough, observed} = primary.summary;
   const regionLabels = data.series.map(line => region(line.region)).join(' / ');
   const tableStart = Math.max(0, Math.min(active - 3, points.length - 7));
+  const interpretation = summaries.filter(line => line.summary.observed >= 2).map(line => {
+    const id = `csv-ai-${line.region}`;
+    const item = evidence.find(item => item.scope.source === 'google_trends_csv' && item.scope.geography === line.region
+      && item.scope.query === data.term && item.scope.start_date === data.start && item.scope.end_date === data.end
+      && item.source_reference === data.url && item.facts.some(fact => fact.metric === 'csv_origin' && fact.values.sha256 === sha256));
+    return item && <ResearchInterpretationAI key={id} id={id} evidence={item} runId={runId} />;
+  });
 
   return (
-    <section className={styles.results} aria-labelledby="trends-import-result">
-      <ResultLead id="trends-import-result" question={r('trendQuestion', {term: data.term})}
-        scope={r('trendScope', {regions: regionLabels, first: date(points[0].date), last: date(points.at(-1)!.date)})}
-        badge={t('source')} answer={observed >= 2 && first && last && peak && trough ? r('trendAnswer', {
+    <ResearchResultLayout className={styles.results} interpretation={interpretation} lead={{id: 'trends-import-result', question: r('trendQuestion', {term: data.term}),
+      scope: r('trendScope', {regions: regionLabels, first: date(points[0].date), last: date(points.at(-1)!.date)}),
+      badge: t('source'), answer: observed >= 2 && first && last && peak && trough ? r('trendAnswer', {
           region: region(primary.region), first: number(first.value), last: number(last.value), peak: number(peak.value), trough: number(trough.value),
           peakDate: date(peak.date), troughDate: date(trough.date),
-        }) : r(observed ? 'onePoint' : 'allZero')} />
+      }) : r(observed ? 'onePoint' : 'allZero')}}>
       <section className={styles.panel} aria-labelledby="trends-import-chart">
         <h3 id="trends-import-chart">{t('chart')}</h3>
         <figure className="trend-figure">
@@ -72,8 +79,6 @@ export function TrendsCsvResults({data, sha256, file, mode}: {data: TrendsExport
           ))}</tbody>
         </table></details>
       </section>
-      {summaries.filter(line => line.summary.observed >= 2).map(line => <ResearchInterpretationAI key={`${sha256}-${line.region}-${locale}`} id={`csv-ai-${line.region}`}
-        input={{source: 'csv', file, url: data.url, region: line.region, mode}} />)}
       <section className={styles.panel} aria-labelledby="trends-interpretation">
         <h3 id="trends-interpretation">{r('trendCompleteness')}</h3>
         {summaries.map(({region: code, summary}) => <p key={code}>
@@ -107,6 +112,6 @@ export function TrendsCsvResults({data, sha256, file, mode}: {data: TrendsExport
           <p><a href={data.url} target="_blank" rel="noopener noreferrer">{t('original')}</a></p>
         </details>
       </section>
-    </section>
+    </ResearchResultLayout>
   );
 }

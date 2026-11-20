@@ -1,7 +1,8 @@
 'use client';
 
 import {useFormatter, useTranslations} from 'next-intl';
-import {type FormEvent, useState} from 'react';
+import {type FormEvent, useEffect, useState} from 'react';
+import {workspaceRequest} from '@/lib/research-workspace';
 import examples from '@/lib/local-analysis-examples.json';
 import {analysisLimits, analysisMethods, type AnalysisMethod, expressionCategories, isLocalAnalysisResult, type LocalAnalysisResult,
   makeAnalysisBody, parseTextarea, resultTextCount} from '@/lib/local-analysis-contract';
@@ -49,7 +50,16 @@ export function LocalAnalysis() {
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<LocalAnalysisResult | null>(null);
   const [error, setError] = useState<ErrorKey | null>(null);
+  const [miniLm, setMiniLm] = useState<'checking' | 'configured' | 'unconfigured' | 'unknown'>('checking');
   const count = parseTextarea(text).length;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    workspaceRequest<{minilm_configured: boolean}>('capabilities', {method: 'GET', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])})
+      .then(value => {if (!controller.signal.aborted) setMiniLm(value.minilm_configured === true ? 'configured' : 'unconfigured');})
+      .catch(() => {if (!controller.signal.aborted) setMiniLm('unknown');});
+    return () => controller.abort();
+  }, []);
 
   function updateText(value: string, collection: Example | '' = '') {
     setText(value);
@@ -61,6 +71,7 @@ export function LocalAnalysis() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    if (method !== 'nmf' && miniLm !== 'configured') {setError('modelUnavailable'); return;}
     setError(null);
     setResult(null);
     const texts = parseTextarea(text);
@@ -94,7 +105,7 @@ export function LocalAnalysis() {
   }
 
   return (
-    <section id="local-text-analysis" className="analysis-section" aria-labelledby="local-analysis-heading">
+    <section className="analysis-section" aria-labelledby="local-analysis-heading">
       <div className="analysis-heading">
         <div>
           <p className="source-label">{t('local')}</p>
@@ -124,7 +135,8 @@ export function LocalAnalysis() {
                   setResult(null);
                   setError(null);
                 }}>
-                  {[...analysisMethods, 'both' as const].map(value => <option key={value} value={value}>{t(`methods.${value}`)}</option>)}
+                  {[...analysisMethods, 'both' as const].map(value => <option key={value} value={value}
+                    disabled={value !== 'nmf' && miniLm !== 'configured'}>{t(`methods.${value}`)}</option>)}
                 </select>
               </label>
               <label>
@@ -139,6 +151,7 @@ export function LocalAnalysis() {
                 </select>
               </label>
             </div>
+            <p role="status" className="dashboard-muted">{t(`miniLm.${miniLm}`)}</p>
             <label className="local-analysis-input" htmlFor="local-analysis-text">{t('texts')}</label>
             <p id="local-analysis-input-help" className="dashboard-muted">
               {t('inputHelp', {min: analysisLimits.minTexts, max: analysisLimits.maxTexts, chars: analysisLimits.maxChars})}

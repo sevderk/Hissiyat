@@ -80,7 +80,11 @@ class CsvSummary(BaseModel):
         return self
 
     def scope(self):
-        url = urlsplit(self.url)
+        return self.scope_from_url(self.url, self.region)
+
+    @staticmethod
+    def scope_from_url(url, region):
+        url = urlsplit(url)
         if url.scheme != "https" or url.netloc != "trends.google.com" or url.path != "/trends/explore" or url.fragment:
             raise ValueError("invalid_source")
         params = parse_qs(url.query, keep_blank_values=True)
@@ -91,8 +95,8 @@ class CsvSummary(BaseModel):
         regions = [item or "worldwide" for item in value("geo").split(",")]
         ranges = value("date").split(",")
         if (not 1 <= len(terms) <= 2 or len(regions) != len(terms) or any(t != terms[0] for t in terms)
-                or self.region not in regions or len(set(regions)) != len(regions)
-                or any(region not in {"TR", "US", "GB", "worldwide"} for region in regions)
+                or region not in regions or len(set(regions)) != len(regions)
+                or any(not re.fullmatch(r"(?:[A-Z]{2}|worldwide)", code) for code in regions)
                 or any(item != ranges[0] for item in ranges) or len(ranges) not in (1, len(terms))
                 or value("cat", "0") != "0" or value("gprop") != ""):
             raise ValueError("invalid_scope")

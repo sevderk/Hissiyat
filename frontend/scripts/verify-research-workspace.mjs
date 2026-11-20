@@ -1,0 +1,347 @@
+// Real Chrome acceptance of B2 using the loopback fictional backend.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, relative} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+
+const baseUrl = process.env.FRONTEND_BASE_URL ?? 'http://127.0.0.1:3084';
+const productionUrl = process.env.FRONTEND_PRODUCTION_URL;
+for (const url of [baseUrl, productionUrl].filter(Boolean)) {
+  const parsed = new URL(url);
+  assert.equal(parsed.hostname, '127.0.0.1');
+  assert.equal(parsed.protocol, 'http:');
+}
+const executable = join(process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe');
+assert.ok(existsSync(executable));
+const tempRoot = realpathSync(tmpdir());
+const profile = mkdtempSync(join(tempRoot, 'hissiyat-b2-'));
+const child = spawn(executable, ['--headless=new', '--disable-background-networking', '--disable-component-update',
+  '--disable-extensions', '--disable-sync', '--no-first-run', '--no-default-browser-check', '--disable-crash-reporter',
+  '--no-proxy-server', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--user-data-dir=' + profile, 'about:blank'],
+{windowsHide: true, stdio: 'ignore'});
+let websocket;
+async function waitFor(probe, label, timeout = 20000) {
+  const stop = Date.now() + timeout;
+  do { const result = await probe(); if (result) return result; await delay(200); } while (Date.now() < stop);
+  throw new Error('Timed out waiting for ' + label);
+}
+try {
+  const port = await waitFor(() => {
+    try { return Number(readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split(/\r?\n/)[0]); }
+    catch { return 0; }
+  }, 'Chrome');
+  const targets = await fetch('http://127.0.0.1:' + port + '/json/list').then(reply => reply.json());
+  websocket = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
+  await new Promise((accept, reject) => {websocket.onopen = accept; websocket.onerror = reject;});
+  let serial = 0;
+  const pending = new Map(), requests = [], responses = [], browserErrors = [];
+  websocket.onmessage = ({data}) => {
+    const message = JSON.parse(data);
+    if (message.method === 'Network.requestWillBeSent') requests.push(message.params.request.url);
+    if (message.method === 'Network.responseReceived') responses.push(message.params);
+    if (message.method === 'Runtime.exceptionThrown') browserErrors.push(message.params.exceptionDetails.exception?.description?.split('\n')[0] ?? message.params.exceptionDetails.text);
+    if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') browserErrors.push(message.params.args.map(arg => arg.value).filter(value => typeof value === 'string').join(' ').slice(0, 300));
+    const operation = pending.get(message.id);
+    if (operation) {
+      pending.delete(message.id);
+      if (message.error) operation.reject(new Error(message.error.message));
+      else operation.accept(message.result);
+    }
+  };
+  const call = (method, params = {}) => new Promise((accept, reject) => {
+    const id = ++serial; pending.set(id, {accept, reject});
+    websocket.send(JSON.stringify({id, method, params}));
+  });
+  const evaluate = async (expression, awaitPromise = false) => {
+    const result = await call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise});
+    if (result.exceptionDetails) throw new Error('Browser evaluation failed');
+    return result.result.value;
+  };
+  await call('Network.enable'); await call('Page.enable'); await call('Runtime.enable');
+
+
+  const shots = process.env.HISSIYAT_B2_SCREENSHOTS;
+  async function shot(name) {
+    if (!shots) return;
+    writeFileSync(join(shots, name + '.png'), Buffer.from((await call('Page.captureScreenshot', {format: 'png'})).data, 'base64'));
+  }
+  async function checkWidth(label) {
+    const overflow = await evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`);
+    assert.ok(overflow <= 1, label + ' horizontal overflow: ' + overflow + 'px');
+  }
+  async function open(path, width = 1440, origin = baseUrl) {
+    await call('Emulation.setDeviceMetricsOverride', {width, height: 940, deviceScaleFactor: 1, mobile: false});
+    await call('Page.navigate', {url: origin + path});
+    const target = new URL(origin + path);
+    await waitFor(() => evaluate(`location.href.split('#')[0] === ${JSON.stringify(target.href.split('#')[0])} && !!document.querySelector('main h1')`), path);
+    await checkWidth(path);
+  }
+  const hydrated = selector => waitFor(() => evaluate(`(() => {
+    const node = document.querySelector(${JSON.stringify(selector)});
+    return node && Object.keys(node).some(key => key.startsWith('__reactProps$'));
+  })()`), selector);
+  async function click(selector) {
+    await hydrated(selector);
+    await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  }
+  async function key(name, code) {
+    for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', {
+      type, key: name, code: name, windowsVirtualKeyCode: code,
+      ...(type === 'keyDown' && name === 'Enter' ? {text: '\r', unmodifiedText: '\r'} : {}),
+    });
+  }
+  async function type(selector, value, date = false) {
+    await hydrated(selector);
+    if (date) {
+      await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+        el.dispatchEvent(new Event('input', {bubbles:true}));
+        el.dispatchEvent(new Event('change', {bubbles:true}));
+      })()`);
+    } else {
+      await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus();document.querySelector(${JSON.stringify(selector)}).select()`);
+      await call('Input.insertText', {text: value});
+    }
+    await waitFor(() => evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      const key = Object.keys(el).find(key => key.startsWith('__reactProps$'));
+      return el[key].value === ${JSON.stringify(value)};
+    })()`), 'captured controlled input');
+  }
+  async function selectFixture(name) {
+    await hydrated('#study-file');
+    const doc = await call('DOM.getDocument');
+    const el = await call('DOM.querySelector', {nodeId: doc.root.nodeId, selector: '#study-file'});
+    await call('DOM.setFileInputFiles', {nodeId: el.nodeId, files: [realpathSync(new URL('./fixtures/' + name, import.meta.url))]});
+    await waitFor(() => evaluate('document.querySelector("#study-file").files.length === 1'), 'fictional file selected');
+  }
+  const tableTr = 'fictional-trends-turkish.csv';
+  const tableCompare = 'fictional-trends-comparison.csv';
+  const csvTr = 'https://trends.google.com/trends/explore?date=2025-01-05%202025-02-16&geo=TR&q=kurgusal%20ara%C5%9Ft%C4%B1rma';
+  const csvCompare = 'https://trends.google.com/trends/explore?date=2025-01-05%202025-02-16&geo=US%2CCA&q=career+planning%2Ccareer+planning';
+  const resultPath = () => waitFor(() => evaluate('location.pathname.match(/\\/results\\/[a-f0-9]{32}$/) && location.pathname'), 'result navigation');
+  const chart = () => waitFor(() => evaluate('!!document.querySelector("#trends-import-result") && !!document.querySelector(".trend-plot svg")'), 'CSV chart');
+  const alert = () => waitFor(() => evaluate('document.querySelector(".study-error")?.textContent'), 'recoverable scope/file error');
+  async function confirmAndRun() {
+    await click('.study-consent input');
+    await click('.study-form button[type=submit]');
+    return await resultPath();
+  }
+  async function prepare(url, file) {
+    await type('#study-link', url);
+    await click('.study-inline button');
+    await waitFor(() => evaluate('!!document.querySelector(".study-preview")'), 'verified Explore link preview');
+    await selectFixture(file);
+  }
+
+  async function rejectedProvider(scenario) {
+    await open('/en/research?preset=trends', 390);
+    await type('#study-term', 'career');
+    await type('.study-months input:first-of-type', '2026-09', true);
+    await type('.study-months label:nth-child(2) input', '2026-10', true);
+    await click('.study-form button[type=submit]');
+    if (scenario === 'unverified_units') {
+      await waitFor(() => evaluate('!!document.querySelector(".study-form .entry-note")'), 'unverified units gate');
+      assert.ok(await evaluate('!document.querySelector(".study-consent") && !!document.querySelector("a[href*=explore]")'));
+      assert.ok(!requests.some(url => url.includes('/api/research/runs')));
+    } else {
+      await waitFor(() => evaluate('!!document.querySelector(".study-consent")'), 'authorized fictional scope');
+      await confirmAndRun();
+      assert.match(await alert(), /response failed the verified measurement or scope checks/);
+      assert.ok(await evaluate('!document.querySelector("#official-trends-result, .trend-plot")'));
+    }
+    console.log('PASS Chrome C negative provider scenario: ' + scenario);
+  }
+
+  async function mainJourneys() {
+
+    await open('/tr', 390);
+    await click('.entry-hero .product-primary');
+    await waitFor(() => evaluate('!!document.querySelector(".entry-questions")'), 'B1 question chooser');
+    await click('.entry-questions a[href*="question=interest"]');
+    await click('[data-source=explore] .entry-action');
+    await hydrated('#study-link');
+    await type('#study-link', csvTr.replace('2025-02-16', '2025-01-10'));
+    await key('Tab', 9);
+    assert.ok(await evaluate('document.activeElement === document.querySelector(".study-inline button") && document.activeElement.matches(":focus-visible")'));
+    await key('Enter', 13);
+    assert.ok(await alert());
+    await prepare(csvTr, tableCompare);
+    await click('.study-form button[type=submit]');
+    const permission = await alert();
+    assert.ok(permission.includes('yetkinizi'));
+    await click('.study-consent input');
+    await click('.study-form button[type=submit]');
+    const metadata = await alert();
+    assert.notEqual(metadata, permission);
+    await evaluate(`(() => {
+      const files = new DataTransfer();
+      files.items.add(new File(['fictional header\\nnot a Trends export'], 'broken.csv', {type:'text/csv'}));
+      const input = document.querySelector('#study-file');
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', {bubbles:true}));
+    })()`);
+    await click('.study-form .product-actions button[type=button]');
+    assert.notEqual(await alert(), metadata);
+    await selectFixture(tableTr);
+    await click('.study-form .product-actions button[type=button]');
+    const draftPath = await waitFor(() => evaluate("location.pathname.match(/\\/research\\/[a-f0-9]{32}$/) && location.pathname"), 'saved draft identity');
+    await waitFor(() => evaluate('document.querySelector(".study-form [role=status]")?.textContent.includes("önizlemesi")'), 'saved draft preview');
+    await type('#study-link', csvTr.replace('geo=TR', 'geo=US'));
+    await click('.study-inline button');
+    await click('.study-form .product-actions button[type=button]');
+    assert.equal(await alert(), metadata);
+    assert.equal(await evaluate('location.pathname'), draftPath);
+    await open(draftPath, 320);
+    await waitFor(() => evaluate('!!document.querySelector(".study-preview")'), 'restore draft scope');
+    assert.equal(await evaluate('document.querySelector("#study-file").files.length'), 0);
+    await selectFixture(tableTr);
+    const first = await confirmAndRun();
+    await chart();
+    assert.ok(await evaluate('document.querySelector("#trends-import-result").textContent.includes("kurgusal araştırma")'));
+    await evaluate('document.querySelector("main input[type=range]").focus()');
+    await key('ArrowRight', 39);
+    await waitFor(() => evaluate('document.querySelector("main input[type=range]").valueAsNumber === 1'), 'keyboard selects the next period');
+    assert.equal(await evaluate("location.search"), '');
+    await checkWidth('rendered CSV result at 320px');
+    await shot('csv-result-tr-320');
+    await click('.product-header a[lang=en]');
+    const firstEn = '/en' + first.slice(3);
+    await waitFor(() => evaluate(`location.pathname === ${JSON.stringify(firstEn)} && document.documentElement.lang === "en"`), 'locale retains result id');
+    await chart();
+    await call('Page.reload');
+    await chart();
+    const newTab = await call('Target.createTarget', {url: baseUrl + firstEn});
+    try {
+      const tab = await waitFor(async () => {
+        const openTabs = await fetch('http://127.0.0.1:' + port + '/json/list').then(reply => reply.json());
+        return openTabs.find(item => item.id === newTab.targetId && item.url === baseUrl + firstEn);
+      }, 'same session new Chrome tab');
+      // Use the second tab's own document to verify it rendered the result.
+      const secondSocket = new WebSocket(tab.webSocketDebuggerUrl);
+      await new Promise((resolve, reject) => {secondSocket.onopen = resolve; secondSocket.onerror = reject;});
+      let tabSerial = 0;
+      try {
+        await waitFor(() => new Promise(resolve => {
+          secondSocket.onmessage = event => resolve(JSON.parse(event.data).result?.result?.value);
+          secondSocket.send(JSON.stringify({id: ++tabSerial, method: 'Runtime.evaluate',
+            params: {expression: '!!document.querySelector("#trends-import-result")', returnByValue: true}}));
+        }), 'graph in new tab');
+      } finally {secondSocket.close();}
+    } finally {await call('Target.closeTarget', {targetId: newTab.targetId});}
+    console.log('PASS A/B fixture CSV, precise validation and consent, saved draft recovery, locale/reload/new tab');
+
+    await open('/en/research?preset=explore', 390);
+    await prepare(csvCompare, tableCompare);
+    const cancelled = await confirmAndRun();
+    await click('.product-actions button');
+    await waitFor(() => evaluate('!![...document.querySelectorAll("main [role=status]")].find(x=>x.textContent.includes("cancelled"))'), 'cancelled without late result');
+    assert.ok(await evaluate('!document.querySelector("#trends-import-result")'));
+    // The fixture keeps the cancelled worker alive briefly, like an in-flight provider request.
+    await delay(2800);
+    assert.ok(await evaluate('!document.querySelector("#trends-import-result")'));
+    await open('/en/research?preset=explore', 1440);
+    await prepare(csvCompare, tableCompare);
+    const second = await confirmAndRun();
+    assert.notEqual(firstEn, second);
+    await chart();
+    assert.ok(await evaluate('document.querySelector("#trends-import-result").textContent.includes("career planning")'));
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'));
+
+    const runId = firstEn.split('/').at(-1);
+    assert.equal(await evaluate(`fetch('/api/research/runs/${runId}', {credentials:'omit'}).then(r => r.status)`, true), 404);
+    const firstPayload = await evaluate(`fetch('/api/research/runs/${runId}').then(r => r.json())`, true);
+    assert.ok(await evaluate("!document.cookie.includes('hissiyat_research_session')"));
+    const secondId = second.split('/').at(-1);
+    const cross = await evaluate(`fetch('/api/research/runs/${secondId}/interpretation', {method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({package_id:${JSON.stringify(firstPayload.evidence[0].package_id)},language:'en'})}).then(r=>r.status)`, true);
+    assert.equal(cross, 409);
+    await open('/en/results', 390);
+    await waitFor(() => evaluate('document.querySelectorAll(".study-history .entry-source").length === 3'), 'multiple recorded runs');
+    await click(`.study-history a[href$="/${runId}"]`);
+    await chart();
+    assert.ok(await evaluate('document.querySelector("#trends-import-result").textContent.includes("kurgusal araştırma")'));
+    await waitFor(() => evaluate('!!document.querySelector("#csv-ai-TR details")'), 'evidence visible without model');
+    await click('main > .product-actions button:first-child');
+    await waitFor(() => evaluate('!!document.querySelector(".study-preview") && location.pathname.startsWith("/en/research/")'), 'copy old scope into new draft');
+    assert.equal(await evaluate('document.querySelector("#study-file").files.length'), 0);
+    const removed = await evaluate(`fetch('/api/research/runs/${cancelled.split('/').at(-1)}',{method:'DELETE'}).then(r=>r.status)`, true);
+    assert.equal(removed, 200);
+    await open(cancelled, 390);
+    await waitFor(() => evaluate('document.querySelector(".study-error")?.textContent.includes("expired")'), 'unavailable result message');
+    console.log('PASS D/E independent history/evidence, foreign session, safe cancellation and removal, model-independent charts');
+
+    await open('/en/research?question=interest', 390);
+    await click('[data-source=trends] h3 a');
+    await click('main a[href*="preset=trends"]');
+    await type('#study-term', 'other query');
+    await type('.study-months input:first-of-type', '2026-09', true);
+    await type('.study-months label:nth-child(2) input', '2026-10', true);
+    await click('.study-form button[type=submit]');
+    await waitFor(() => evaluate('!!document.querySelector(".study-form .entry-note")'), 'exact authorization gate');
+    assert.ok(await evaluate('document.querySelector(".study-form .entry-note").textContent.includes("no active local server approval")'));
+    assert.ok(await evaluate('document.querySelector(".study-form button[type=submit]").textContent.includes("Validate")'));
+    const officialDraft = await evaluate('location.pathname.split("/").at(-1)');
+    for (const scope of [
+      {source:'trends', term:'career', start:'2026-09-05', end:'2026-10', geography:'TR'},
+      {source:'trends', term:'career', start:'2026-09', end:'2026-10', geography:'GB'},
+    ]) {
+      const status = await evaluate(`(async () => {
+        const path = '/api/research/drafts/${officialDraft}';
+        const draft = await fetch(path).then(r => r.json());
+        const reply = await fetch(path, {method:'PATCH',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({version:draft.version,scope:${JSON.stringify(scope)}})});
+        return reply.status;
+      })()`, true);
+      assert.equal(status, 400);
+    }
+    await type('#study-term', 'career');
+    await click('.study-form button[type=submit]');
+    await waitFor(() => evaluate('!!document.querySelector(".study-consent")'), 'authorized fixture scope');
+    const official = await confirmAndRun();
+    await waitFor(() => evaluate('!!document.querySelector("#official-trends-result")'), 'official fixture summary');
+    assert.ok(await evaluate('document.querySelector("main").textContent.includes("Fictional API verification")'));
+    assert.ok(await evaluate('document.querySelector("main").textContent.includes("1 suppressed")'));
+    assert.ok(await evaluate('!document.querySelector(".trend-plot, [data-testid=ai-generated-result], #ai-research-interpretation")'));
+    await checkWidth('official fixture result at 390px');
+    await shot('official-fixture-en-390');
+    const officialRun = await evaluate(`fetch('/api/research/runs/${official.split('/').at(-1)}').then(r=>r.json())`, true);
+    assert.equal(officialRun.result.data.summary.cadence, 'daily');
+    assert.ok(!JSON.stringify(officialRun).includes('"points"'));
+    const duplicate = await evaluate(`fetch('/api/research/runs',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({draft_id:${JSON.stringify(officialRun.draft_id)},version:${officialRun.version},permission:true})}).then(r=>r.json())`, true);
+    assert.equal(duplicate.id, officialRun.id);
+    await call('Page.reload');
+    await waitFor(() => evaluate('!!document.querySelector("#official-trends-result")'), 'summary reload without API call');
+    await waitFor(() => evaluate('!document.querySelector("#official-trends-result") && document.querySelector(".study-error")?.textContent.includes("expired")'), 'open result closes at fixture expiry');
+    await call('Page.reload');
+    await waitFor(() => evaluate('document.querySelector(".study-error")?.textContent.includes("expired")'), 'fixture retention expiry');
+    console.log('PASS C official fixture, wrong scope blocked, suppressed/zero separated, summary only and idempotent re-open');
+
+    if (productionUrl) {
+      await open('/en/research?preset=explore', 320, productionUrl);
+      assert.equal(await evaluate('document.querySelector("main form") === null'), true);
+      for (const path of ['/api/research/runs', '/api/research/drafts/' + runId]) assert.equal((await fetch(productionUrl + path)).status, 404);
+      assert.equal((await fetch(productionUrl + '/en/results/' + runId)).status, 404);
+      console.log('PASS production workspace gates and private run/route restrictions');
+    }
+  }
+
+  if (process.env.HISSIYAT_B2_PROVIDER_CHECK) await rejectedProvider(process.env.HISSIYAT_B2_PROVIDER_CHECK);
+  else await mainJourneys();
+  assert.ok(!browserErrors.some(error => /MISSING_MESSAGE|Hydration|ReferenceError|TypeError|Uncaught/.test(error)), browserErrors.join('\n'));
+  assert.ok(requests.every(url => !/^https?:/.test(url) || new URL(url).hostname === '127.0.0.1'));
+  console.log('PASS Chrome loopback-only request log, no checked runtime/locale failures');
+  await call('Browser.close').catch(() => {});
+} finally {
+  websocket?.close();
+  if (child.exitCode === null) child.kill();
+  await delay(2400);
+  const checked = realpathSync(profile);
+  assert.match(relative(tempRoot, checked), /^hissiyat-b2-[A-Za-z0-9]+$/);
+  rmSync(checked, {recursive: true, force: true, maxRetries: 12, retryDelay: 150});
+}

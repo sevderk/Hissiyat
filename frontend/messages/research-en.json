@@ -1,0 +1,193 @@
+{
+  "nav": {
+    "research": "Research",
+    "catalog": "Sources",
+    "methods": "Methods",
+    "label": "Main navigation"
+  },
+  "home": {
+    "title": "From question to evidence.",
+    "intro": "Explore online votes, search interest, and patterns in text within the limits of each source.",
+    "start": "Choose a research question",
+    "browse": "Explore sources",
+    "paths": "How would you like to begin?",
+    "caseTitle": "Explore a real case",
+    "caseBody": "Inspect historical Pol.is votes and Civil Comments findings alongside their sources.",
+    "interestTitle": "Research search interest",
+    "interestBody": "Import an Explore CSV for your own scope. The official Google API awaits measurement and usage confirmation.",
+    "labTitle": "Try a simulation",
+    "labBody": "Try the research method on fictional discussions. This does not provide real-world findings.",
+    "boundary": "General search across current online opinions and experiences is unavailable."
+  },
+  "research": {
+    "title": "Choose a research question",
+    "intro": "Select the question you want to investigate. Hissiyat shows which sources can answer it and what you need to begin.",
+    "select": "Research questions",
+    "sources": "Sources for this question",
+    "searchLabel": "Find a topic in the catalog",
+    "placeholder": "E.g. minimum wage or artificial intelligence",
+    "search": "Find topic",
+    "searchHelp": "Search matches catalog topics only and collects no new data.",
+    "unsupportedTitle": "No suitable source for this topic",
+    "unsupported": "There is no verified social-text source for contemporary AI experiences or other current opinions. You can choose a historical question, examine search interest with your own Explore CSV, or open the fictional lab.",
+    "found": "Matching research questions",
+    "all": "All research questions",
+    "simulation": "Separate fictional option",
+    "apiPriority": "The official API is preferred once its measurement and local summary permission are verified. Explore CSV is available now.",
+    "importCrumb": "Search-interest sources",
+    "readOnly": "You can read the prepared cases here. File research and simulation run in the local workspace."
+  },
+  "questions": {
+    "opinion": {
+      "title": "How did participants respond to a statement?",
+      "body": "See agreement, disagreement, and passes in a historical Pol.is vote.",
+      "label": "Historical votes"
+    },
+    "interest": {
+      "title": "How did search interest change over time?",
+      "body": "Define a scope and examine interest in a search term.",
+      "label": "Search interest"
+    },
+    "text": {
+      "title": "What wording matched in historical comments?",
+      "body": "Inspect observable expression patterns in samples about wages and job opportunities.",
+      "label": "Text patterns"
+    }
+  },
+  "catalog": {
+    "title": "Source catalog",
+    "intro": "See what each source measures and what you need to use it.",
+    "casesTitle": "Prepared research cases",
+    "casesIntro": "Historical research results with their sources and methods.",
+    "everything": "All sources",
+    "back": "Back to source catalog",
+    "candidates": "Social sources awaiting research access",
+    "details": "View source details",
+    "measure": "Measurement",
+    "coverage": "Coverage",
+    "inputs": "Required input",
+    "access": "Access",
+    "limits": "Scientific limitation",
+    "related": "Related research question",
+    "version": "Source revision"
+  },
+  "status": {
+    "ready": "Available",
+    "input_required": "File needed",
+    "approval_required": "Approval and scope needed",
+    "semantics_unverified": "Measurement review pending",
+    "display_unverified": "Display permission pending",
+    "unavailable": "Local workspace only"
+  },
+  "kind": {
+    "historical": "Real · historical",
+    "user_file": "User-provided data",
+    "official": "Real · official API",
+    "simulated": "Fictional",
+    "candidate": "Real · candidate"
+  },
+  "actions": {
+    "polis": "Open Pol.is case",
+    "civil": "Open Civil Comments case",
+    "explore": "Import CSV",
+    "simulation": "Open the lab"
+  },
+  "trends": {
+    "title": "API readiness",
+    "account": "Google Alpha access",
+    "credential": "Local credential",
+    "authorization": "Server scope approval",
+    "semantics": "Response measurement",
+    "display": "Local summary presentation",
+    "execution": "Execution in this workspace",
+    "verified": "Active · prior authorized requests verified",
+    "configured": "Configured on the local server",
+    "missingKey": "Not configured on the local server",
+    "armed": "A pre-approved scope is present",
+    "missingApproval": "No active scope approval",
+    "unknown": "Local status could not be read",
+    "readOnly": "Read-only view",
+    "semanticsPending": "Awaiting verification for this API version",
+    "displayPending": "Permitted summary fields await confirmation",
+    "b2": "Scope setup is available. Live runs await verification."
+  },
+  "lab": {
+    "title": "Simulation lab",
+    "intro": "The discussions in this lab are fictional. They illustrate the method and provide no evidence about current public views or lived experiences.",
+    "methods": "Explore methods and other local tools"
+  },
+  "sources": {
+    "polis": {
+      "title": "Pol.is · Biodiversity session",
+      "description": "Recorded responses to statement 92.",
+      "measure": "Agree, disagree, and pass. The denominator is 315 recorded responses.",
+      "coverage": "12 August 2019 · English statement · Geographic representation unverified.",
+      "inputs": "Prepared case. No file or account required.",
+      "access": "Published CC BY 4.0 aggregate and source attribution.",
+      "limits": "Self-selected participants responding to this statement. It measures neither population opinion nor reasons for voting."
+    },
+    "civil": {
+      "title": "Civil Comments · Wages and jobs",
+      "description": "Rule-based expression matches in two historical comment samples.",
+      "measure": "Number of matching comments and sample denominator.",
+      "coverage": "2015–2017 UTC screening window · English · Geography unknown.",
+      "inputs": "Prepared wage and job-opportunity aggregates.",
+      "access": "Published aggregates from a CC0 archive. New archive queries are disabled in this view.",
+      "limits": "Two distinct purposive samples. A match does not establish an emotion, a lived experience, or a population view."
+    },
+    "explore": {
+      "title": "Google Trends · Explore CSV",
+      "description": "Examine search interest from your own export.",
+      "measure": "A relative 0–100 index normalized for the Explore request.",
+      "coverage": "Scope comes from the Explore link. Country or worldwide, at least 30 days. Turkish and English export layouts supported.",
+      "inputs": "Original CSV and filtered Explore link from the same chart.",
+      "access": "Local workspace. You must have the right to provide and use the file.",
+      "limits": "This measures neither search counts, percentages, nor public opinion. Scales from separate exports are kept apart."
+    },
+    "trends": {
+      "title": "Google Trends · Official Research API",
+      "description": "Account access is active. Measurement and local summary use await confirmation.",
+      "measure": "Search interest. The scale and time resolution of this API version await verification.",
+      "coverage": "The previous authorized request specified Turkey and completed months. Returned geography and cadence are unverified.",
+      "inputs": "One term, country, and month range. The browser does not request a key.",
+      "access": "Live runs require a server credential, an approval for that exact scope, verified measurements, and permission to display the summary.",
+      "limits": "API points and raw data are withheld. Explore scaling, absolute volume, and public opinion cannot be inferred."
+    },
+    "simulation": {
+      "title": "Fictional discussion · Community services",
+      "description": "Try the method on a discussion fixture and inspect its evidence.",
+      "measure": "Sample selection, rule matches, and exploratory groups where eligible.",
+      "coverage": "Fictional English texts · November 2026 example dates · No geography.",
+      "inputs": "Prepared fictional sample. No external data or account required.",
+      "access": "Local simulation lab.",
+      "limits": "Contains no real participants or findings about experiences."
+    },
+    "lemmy": {
+      "title": "Lemmy.World",
+      "description": "Discussion candidate with limited connectivity and metadata checks.",
+      "measure": "Observable patterns in selected posts and comments, if approved.",
+      "coverage": "Limited pilot. Geography unknown and language coverage needs verification.",
+      "inputs": "Separately authorized topic, period, content type, and sample size.",
+      "access": "Text-processing and display rights await verification.",
+      "limits": "Platform selection and a small eligible sample limit generalization."
+    },
+    "bluesky": {
+      "title": "Bluesky",
+      "description": "Social-text candidate with limited API verification.",
+      "measure": "Metadata and suitable text patterns in an approved set of records.",
+      "coverage": "General language, date, and geographic coverage are unverified.",
+      "inputs": "Separately authorized query and sample bound.",
+      "access": "Provider and content-processing conditions are assessed separately.",
+      "limits": "Search results do not represent the entire platform or population views."
+    },
+    "wikimedia": {
+      "title": "Wikimedia talk pages",
+      "description": "Licensed text pilot limited to one talk page.",
+      "measure": "Selected texts and wording patterns on the approved page.",
+      "coverage": "English Talk:USB flash drive pilot · Geography unknown.",
+      "inputs": "Separate approval and an eligible page and date scope.",
+      "access": "Limited to eligible contributions on the approved page. CC BY-SA 4.0 attribution applies.",
+      "limits": "One talk page does not provide evidence of contemporary AI experiences or general online opinion."
+    }
+  }
+}

@@ -3,6 +3,7 @@ param(
     [ValidateRange(1024, 65535)][int]$ApiPort = 8064,
     [ValidateRange(1024, 65535)][int]$ModelPort = 8091,
     [string]$MiniLmDirectory,
+    [switch]$WithoutModel,
     [switch]$NoOpenBrowser
 )
 
@@ -53,7 +54,9 @@ $modelOrigin = "http://127.0.0.1:$ModelPort"
 $health = { (Get-LocalJson "$modelOrigin/health").status -eq 'ok' }
 $approvedModel = { (& $health) -and ((Get-LocalJson "$modelOrigin/v1/models").data.id -contains 'hissiyat-qwen3-1.7b') }
 $modelProcess = $null
-if (Test-Listening $ModelPort) {
+if ($WithoutModel) {
+    Write-Host 'Starting the research workspace with Qwen disabled.'
+} elseif (Test-Listening $ModelPort) {
     if (!(& $approvedModel)) { throw "Port $ModelPort is in use but the approved Hissiyat model is not ready. Check the existing server or choose another model port." }
     Write-Host "Reusing Qwen at $modelOrigin"
 } else {
@@ -64,12 +67,19 @@ if (Test-Listening $ModelPort) {
 }
 
 $apiOrigin = "http://127.0.0.1:$ApiPort"
-$apiStatus = { (Get-LocalJson "$apiOrigin/api/v1/local/interpretation/status" @{'X-Hissiyat-Local-Research'='1'}).status -eq 'ready' }
+$expectedModelStatus = if ($WithoutModel) { 'model_disabled' } else { 'ready' }
+$apiStatus = {
+    $status = Get-LocalJson "$apiOrigin/api/v1/local/interpretation/status" @{'X-Hissiyat-Local-Research'='1'}
+    $workspace = Get-LocalJson "$apiOrigin/api/v1/local/workspace/capabilities" @{'X-Hissiyat-Local-Research'='1'}
+    $status.status -eq $expectedModelStatus -and $status.prompt_version -eq 'research_interpretation_v2' -and
+        ($null -ne $workspace -and $workspace.PSObject.Properties.Name -contains 'minilm_configured')
+}
 if (Test-Listening $ApiPort) {
-    if (!(& $apiStatus)) { throw "Port $ApiPort is in use without the local interpretation route. Run again with a free -ApiPort and -WebPort." }
+    if (!(& $apiStatus)) { throw "Port $ApiPort has a different workspace version or model mode. Restart that workspace or select free -ApiPort and -WebPort values." }
     Write-Host "Reusing local research backend at $apiOrigin"
 } else {
     $apiArgs = @('-m','app.local_workspace','--port',$ApiPort,'--model-port',$ModelPort)
+    if ($WithoutModel) { $apiArgs += '--without-model' }
     if ($MiniLmDirectory) {
         $miniLm = (Resolve-Path -LiteralPath $MiniLmDirectory).ProviderPath
         $apiArgs += @('--minilm', ('"' + $miniLm + '"'))
@@ -79,13 +89,19 @@ if (Test-Listening $ApiPort) {
 }
 
 $webOrigin = "http://127.0.0.1:$WebPort"
-$webStatus = { (Get-LocalJson "$webOrigin/api/research-interpretation/status").status -eq 'ready' }
+$webStatus = {
+    $status = Get-LocalJson "$webOrigin/api/research-interpretation/status"
+    $workspace = Get-LocalJson "$webOrigin/api/research/capabilities"
+    $status.status -eq $expectedModelStatus -and $status.prompt_version -eq 'research_interpretation_v2' -and
+        ($null -ne $workspace -and $workspace.PSObject.Properties.Name -contains 'minilm_configured')
+}
 if (Test-Listening $WebPort) {
     if (!(& $webStatus)) { throw "Port $WebPort is in use without a working workspace. Choose a free -WebPort." }
     Write-Host "Reusing local workspace at $webOrigin"
 } else {
     $env:NEXT_TELEMETRY_DISABLED = '1'
     $env:HISSIYAT_WORKSPACE_DEV = '1'
+    $env:HISSIYAT_WORKSPACE_WEB_PORT = "$WebPort"
     $env:HISSIYAT_LOCAL_RESEARCH = '1'
     $env:HISSIYAT_LOCAL_RESEARCH_PORT = "$ApiPort"
     $env:HISSIYAT_LOCAL_ANALYSIS_PORT = "$ApiPort"

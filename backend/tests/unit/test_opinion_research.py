@@ -1,6 +1,5 @@
 import json
 from datetime import UTC, date, datetime
-from io import BytesIO
 from unittest.mock import MagicMock
 
 import pytest
@@ -84,33 +83,16 @@ def test_real_archive_requires_local_opt_in_and_exact_pinned_bytes(tmp_path):
 
 @pytest.mark.parametrize("language", ["tr", "en"])
 @pytest.mark.parametrize("query", ["public gardens", "no matching text"])
-def test_report_reuses_validated_package_and_abstains(monkeypatch, language, query):
+def test_unverified_polis_fixture_is_not_eligible_for_v2(monkeypatch, language, query):
     request = scope(query=query)
     package = build_evidence(request, research.run_research(request))
-    _overview, findings, _gap, choices = ai.polis_report_choices(package, language)
-    draft = {key: choices[key][0] for key in ("overview", "uncertainty", "question")}
-    draft["findings"] = {fact.id: wording[0] for fact, wording in zip(findings, choices["findings"], strict=True)}
-
-    class Response(BytesIO):
-        status = 200
-
-    def reply():
-        return Response(json.dumps({"model": ai.MODEL_ALIAS, "choices": [
-            {"finish_reason": "stop", "message": {"content": json.dumps(draft)}}]}).encode())
-
-    opener = MagicMock()
-    opener.open.side_effect = lambda *_args, **_kwargs: reply()
-    monkeypatch.setattr(ai, "build_opener", lambda *_: opener)
-    report = ai.generate_interpretation(package, language, 8091)
+    model = MagicMock()
+    monkeypatch.setattr(ai, "request_model", model)
     evidence = package.model_dump_json()
     assert "850001" not in evidence and "pollinators" not in evidence
-    sent = opener.open.call_args.args[0].data
-    assert b"850001" not in sent and b"pollinators" not in sent and b"public gardens" not in sent
-    assert report["result"]["status"] == ("exploratory" if query == "public gardens" else "insufficient")
-    assert report["result"]["findings"][0]["kind"] == ("observed" if query == "public gardens" else "insufficient")
-    draft["findings"][findings[0].id] = "The authors and 7 New Zealanders agreed."
-    with pytest.raises(ai.InterpretationError, match="unsupported_claim"):
+    with pytest.raises(ai.InterpretationError, match="^interpretation_not_supported$"):
         ai.generate_interpretation(package, language, 8091)
+    model.assert_not_called()
 
 
 VIDEO = "fictional01"

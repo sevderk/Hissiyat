@@ -9,7 +9,8 @@ from app.core.config import Settings
 from app.core.database import Database
 
 
-def create_app(settings: Settings | None = None, *, trends_preview: dict | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, trends_preview: dict | None = None,
+               workspace_profile=None, workspace_fixture_transport=None) -> FastAPI:
     configuration = settings if settings is not None else Settings()
 
     @asynccontextmanager
@@ -43,6 +44,8 @@ def create_app(settings: Settings | None = None, *, trends_preview: dict | None 
         application.include_router(trends_preview_router, prefix=router.prefix)
     if configuration.environment == "development" and configuration.local_research == "1":
         from app.api.v1.local_research import get_approved_request, router as local_research_router
+        from app.api.v1.research_workspace import router as workspace_router
+        from app.core.research_workspace import LIVE_TRENDS_PROFILE, Workspace
 
         approvals = (("bluesky", configuration.bluesky_approved_request), ("lemmy", configuration.lemmy_approved_request),
                      ("wikimedia", configuration.wikimedia_approved_request),
@@ -51,6 +54,8 @@ def create_app(settings: Settings | None = None, *, trends_preview: dict | None 
         configured = [(source, value) for source, value in approvals if value is not None]
         application.state.approved_research = get_approved_request(*configured[0]) if len(configured) == 1 else None
         application.include_router(local_research_router, prefix=router.prefix)
+        application.state.research_workspace = Workspace(workspace_profile or LIVE_TRENDS_PROFILE, workspace_fixture_transport)
+        application.include_router(workspace_router, prefix=router.prefix)
         if configuration.local_interpretation == "1":
             from app.api.v1.local_interpretation import router as local_interpretation_router
 

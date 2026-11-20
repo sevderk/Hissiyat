@@ -1,4 +1,5 @@
 import {isResearchEnabled} from '@/lib/topic-research';
+import {interpretationVersion} from '@/lib/research-interpretation';
 
 function reply(status: string, code = 200) {
   return Response.json({status}, {status: code, headers: {'Cache-Control': 'no-store'}});
@@ -17,8 +18,11 @@ export async function GET(request: Request) {
     });
     if (response.status === 404) return reply('setup_required');
     if (response.ok) {
-      const {status} = await response.json();
-      if (status === 'ready' || status === 'model_unavailable' || status === 'model_mismatch') return reply(status);
+      const {status, prompt_version} = await response.json();
+      if (prompt_version !== interpretationVersion) return reply('setup_required');
+      if (status === 'ready' || status === 'model_disabled' || status === 'model_unavailable' || status === 'model_mismatch') {
+        return Response.json({status, prompt_version}, {headers: {'Cache-Control': 'no-store'}});
+      }
     }
   } catch { /* Keep network details on the local server. */ }
   return reply('backend_unavailable');

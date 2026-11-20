@@ -25,6 +25,14 @@ const messages = await Promise.all(locales.map(async (locale) =>
   JSON.parse(await readFile(new URL(`../messages/${locale}.json`, import.meta.url), 'utf8'))
 ));
 assert.deepEqual(messageKeys(messages[0]), messageKeys(messages[1]));
+const entryMessages = await Promise.all(locales.map(async (locale) =>
+  JSON.parse(await readFile(new URL(`../messages/research-${locale}.json`, import.meta.url), 'utf8'))
+));
+assert.deepEqual(messageKeys(entryMessages[0]), messageKeys(entryMessages[1]));
+const workspaceMessages = await Promise.all(locales.map(async (locale) =>
+  JSON.parse(await readFile(new URL(`../messages/workspace-${locale}.json`, import.meta.url), 'utf8'))
+));
+assert.deepEqual(messageKeys(workspaceMessages[0]), messageKeys(workspaceMessages[1]));
 
 const root = await fetch(baseUrl, {
   redirect: 'manual',
@@ -39,46 +47,48 @@ for (const [index, locale] of locales.entries()) {
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.ok(html.includes(`<html lang="${locale}"`), `${locale}: document language`);
-  const {Dashboard: dashboard, LocalAnalysis: local, Research: research, TopicResearch: topic, Product: product} = messages[index];
-  assert.ok(html.includes(`<h1 id="product-title">${product.heroTitle}</h1>`), `${locale}: translated research heading`);
-  assert.ok(html.includes(product.heroBody), `${locale}: translated purpose`);
-  assert.ok(html.includes(topic.importedTrends.localCsv) && html.includes(product.otherHelp));
-  assert.ok(html.includes(topic.lemmy) && html.includes(topic.wikimedia), `${locale}: existing source choices`);
-  assert.match(html, /<option value="polis">/, `${locale}: historical Polis source`);
-  assert.doesNotMatch(html, /<option value="youtube(?:_fixture)?">/i, `${locale}: YouTube stays outside the research source picker`);
-  assert.equal(html.includes(`>${topic.exampleTopic}</button>`), expectTopicResearch, `${locale}: research controls`);
+  const {Dashboard: dashboard, LocalAnalysis: local, Research: research, Product: product} = messages[index];
+  const entry = entryMessages[index];
+  assert.ok(html.includes(`<h1 id="product-title">${entry.home.title}</h1>`), `${locale}: translated research heading`);
+  assert.ok(html.includes(entry.home.intro) && html.includes(entry.home.start), `${locale}: translated purpose`);
+  assert.doesNotMatch(html, /<form\b|<option value=/, `${locale}: landing page has no general source form`);
   assert.doesNotMatch(html, /id="(?:synthetic-demo|civil-policy-comparison|research-findings)"/);
   assert.match(html, /href="\/tr"/);
   assert.match(html, /href="\/en"/);
   assert.ok(html.includes('aria-current="page"'));
   assert.ok(!html.includes('MISSING_MESSAGE'), `${locale}: no missing translations`);
-  const [methodResponse, caseResponse] = await Promise.all([fetch(`${baseUrl}/${locale}/methods`), fetch(`${baseUrl}/${locale}/cases/polis`)]);
+  const [discovery, catalog, csv] = await Promise.all([
+    fetch(`${baseUrl}/${locale}/research?question=interest`),
+    fetch(`${baseUrl}/${locale}/catalog`),
+    fetch(`${baseUrl}/${locale}/research?preset=explore`),
+  ]);
+  assert.ok([discovery, catalog, csv].every(response => response.status === 200));
+  assert.ok((await discovery.text()).includes(entry.sources.trends.title), `${locale}: official Trends discovery`);
+  assert.ok((await catalog.text()).includes(entry.sources.polis.title), `${locale}: historical Polis source`);
+  assert.equal((await csv.text()).includes('type="file"'), expectTopicResearch, `${locale}: local CSV controls`);
+  const [methodResponse, caseResponse, labResponse] = await Promise.all([fetch(`${baseUrl}/${locale}/methods`),
+    fetch(`${baseUrl}/${locale}/cases/polis`), fetch(`${baseUrl}/${locale}/lab`)]);
   assert.equal(methodResponse.status, 200);
   assert.equal(caseResponse.status, 200);
   const methodPage = await methodResponse.text();
   const casePage = await caseResponse.text();
+  const labPage = await labResponse.text();
   assert.ok(casePage.includes(product.polisTitle) && casePage.includes('CC BY 4.0') && casePage.includes('224') && casePage.includes('315'));
   assert.ok(methodPage.includes('id="civil-policy-comparison"'));
   const syntheticStart = methodPage.indexOf('id="synthetic-demo"');
   assert.equal(syntheticStart > -1, expectTopicResearch, `${locale}: labeled synthetic section`);
-  const trendsStart = methodPage.indexOf('id="trends-research"');
-  if (expectTrendsFixture) {
-    assert.ok(trendsStart > -1);
-    assert.ok(methodPage.slice(trendsStart).includes(messages[index].TrendsResearch.title));
-  } else {
-    assert.equal(trendsStart, -1, `${locale}: research Trends preview stays off`);
-  }
+  assert.equal(methodPage.indexOf('id="trends-research"'), -1, `${locale}: Methods uses the shared research entry for Trends`);
   const researchStart = methodPage.indexOf('id="research-findings"');
-  const localStart = methodPage.indexOf('id="local-text-analysis"');
+  const localStart = labPage.indexOf('id="local-text-analysis"');
   if (expectLocalAnalysis) {
     assert.ok(localStart > -1);
-    const localSection = methodPage.slice(localStart, methodPage.indexOf('</section>', localStart));
+    const localSection = labPage.slice(localStart);
     for (const label of [local.title, local.analyze, local.career, local.technology, local.method, ...Object.values(local.methods)]) {
       assert.ok(localSection.includes(label), `${locale}: analysis control label`);
     }
   } else {
     assert.equal(localStart, -1, `${locale}: local analysis stays off`);
-    assert.ok(!methodPage.includes(`>${local.title}</h2>`), `${locale}: no rendered analysis title`);
+    assert.ok(!labPage.includes(`>${local.title}</h2>`), `${locale}: no rendered analysis title`);
   }
   if (expectResearchPreview) {
     assert.ok(researchStart > -1, `${locale}: separate research section`);

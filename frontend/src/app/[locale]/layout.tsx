@@ -1,10 +1,15 @@
 import type {Metadata} from 'next';
+import {Suspense} from 'react';
+import {headers} from 'next/headers';
 import {hasLocale, NextIntlClientProvider} from 'next-intl';
 import {getMessages, getTranslations, setRequestLocale} from 'next-intl/server';
 import {notFound} from 'next/navigation';
 import {LanguageSwitcher} from '@/components/language-switcher';
 import {Link} from '@/i18n/navigation';
 import {routing} from '@/i18n/routing';
+import {researchCopy} from '@/lib/research-copy';
+import {isLocalCatalogRequest} from '@/lib/research-catalog-server';
+import {workspaceCopy} from '@/lib/research-workspace';
 import '../globals.css';
 
 type Props = {
@@ -30,6 +35,8 @@ export default async function LocaleLayout({children, params}: Props) {
   const t = await getTranslations('Navigation');
   const {Dashboard, Navigation, Product} = await getMessages();
   const product = await getTranslations('Product');
+  const nav = researchCopy[locale].nav;
+  const local = isLocalCatalogRequest(await headers());
 
   return (
     <html lang={locale}>
@@ -41,10 +48,12 @@ export default async function LocaleLayout({children, params}: Props) {
           <header className="product-header">
             <Link href="/" aria-label={t('home')} className="product-brand"><span aria-hidden="true" className="product-mark">H</span>
               <span>{t('projectName')}<small>{product('brandDetail')}</small></span></Link>
-            <nav className="product-nav" aria-label={t('home')}>
-              <Link href="/">{product('workspace')}</Link><Link href="/cases">{product('cases')}</Link><Link href="/methods">{product('methods')}</Link>
+            <nav className="product-nav" aria-label={nav.label}>
+              <Link href="/research">{nav.research}</Link><Link href="/catalog">{nav.catalog}</Link>
+              {local && <Link href="/results">{workspaceCopy[locale].nav}</Link>}
+              <Link href="/methods">{nav.methods}</Link>
             </nav>
-            <LanguageSwitcher />
+            <Suspense fallback={<span />}><LanguageSwitcher /></Suspense>
           </header>
           {children}
         </NextIntlClientProvider>

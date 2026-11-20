@@ -19,12 +19,11 @@ completed package without source retrieval.
 An in-flight generation retains its original package until completion; its
 response stays bound to that ID even if another research run replaces the cache.
 
-The pathway covers completed server-side topic/event research, documented
-official API summaries, user-selected Explore CSV imports and the pinned
-Phase 9C historical aggregate comparison. Unverified API measurement/display
-semantics produce insufficient evidence. See the
-[real-report workflow](real-research-reports.md) for the CSV validation boundary,
-historical provenance, separate report actions and executed Phase 10B acceptance.
+Verified AI generation is limited to the reconciled Pol.is statement 92,
+eligible user-selected Explore CSV imports, and the supported fictional Lemmy
+discussion. The other evidence pathways still provide deterministic results.
+For prior real-report acceptance and the current CSV provenance boundary, see
+[real research reports](real-research-reports.md).
 
 ## Approved local model
 
@@ -89,76 +88,38 @@ selection is rechecked on the server against the exact alternatives for its
 evidence fact. The model cannot substitute votes, units, periods, expression
 counts, or references. It receives no user query text or raw source records.
 The UI discloses this constrained composition and places citations and scientific
-details behind a disclosure. Other evidence pathways retain their existing prose
-validator and use the same paragraph-first display.
+details behind a disclosure.
 
-A discussion result without matching records has no interpretation action.
-Direct requests for the corresponding evidence package are rejected before model
-execution. One or zero numeric Explore observations cannot support a change
-interpretation. Provider permission and production route gates are unchanged.
+The legacy V1 free-form generator has been disabled. It could verify that both
+numbers occurred in a fact while accepting a sentence that reversed their
+roles. The backend derives the sentence plan from its held evidence before
+contacting the model. A package with no eligible plan returns HTTP 422 with
+`interpretation_not_supported`. The deterministic result and evidence remain
+available. A discussion with no matching records keeps its separate
+`no_matching_evidence` behavior. An Explore CSV requires at least two numeric
+observations to support an interpretation.
 
-`local_interpretation.GENERATION_PROMPTS` contains the auditable bilingual prompts. The adapter calls
-only `/v1/chat/completions` on the configured loopback port, with proxies and
-redirects disabled. Input contains selected computed aggregates. Raw posts,
-comments, sentences, API observations, credentials and private review records
-are excluded. The model has no tool interface. Logging, response streaming and
-persistent prompt caching are disabled. The alias must be `hissiyat-qwen3-1.7b`.
+The same-origin proxy checks the backend's loopback status endpoint with a HEAD
+request before generation. A missing or different V2 version blocks the POST.
+The API, proxy and browser reject older or incompatible reports. No language
+switch, timeout or model failure triggers a second attempt or a fallback.
+The HEAD capability probe does not contact the model.
 
-Generation uses a JSON-schema prose draft and application-bound scope/language/status/references,
-non-thinking mode, temperature 0.3, seed 42 and a 1,000-token output cap.
-The prompt requests short sentences. Grammar patterns cap prose length, constrain
-its Latin-script characters, require exploratory prefixes and a question mark;
-independent backend checks still reject invalid lengths/language and known copied
-instruction placeholders. Pattern length bounds are explicit because the runtime
-did not combine a string's `maxLength` with its custom pattern during acceptance.
-The built-in ChatML request explicitly prefills Qwen's closed thinking block;
-its Jinja-only `enable_thinking` argument alone is ineffective in this mode.
-The model writes an overview, exactly the selected number of findings, one
-uncertainty and one question. The application binds each to its original fact
-ID/kind and the original scope. The model cannot substitute metadata or IDs. Validated
-sentences are preserved. Localized numeric observations in the evidence
-catalogue come from application data and have a separate label.
-
-The model sees a declared selection to fit the small CPU model: sample counts, the largest
-document-level expression match category (stable input-order tie breaking), the
-first topic method and the missing-metadata category. Query strings are excluded.
-Expression labels have fixed bilingual glosses; the catalogue retains versioned
-rule references and complete topic keyword lists. Keyword lists are omitted from
-the short prose prompt to avoid incomplete enumerations. A different fictional
-Turkish sample illustrates sentence style; its counts cannot satisfy the current
-sample's numeric checks. The full catalogue,
-including other expression categories, topic methods and ARI, stays available
-to the user and validator. The generated prose is a selective explanation,
-not an exhaustive account or an independent comparison of methods.
-The short discussion uncertainty/question uses the missing-context fact;
-search interpretation uses its measurement-limit fact. Other limitations stay
-visible in the complete catalogue.
-
-Every substantive field cites an existing fact. Scope, denominator, country,
-period, language, identity and framing are checked against the server-held
-package. Numerical tokens must occur in the cited fact or denominator. Dates
-must match that fact. Invented counts, source counts derived from document
-counts, unsupported percentages and known causal/population/superiority claims
-are withheld. Topic prose requires an uncertainty qualifier. Oversized,
-truncated or malformed output, wrong aliases and tool calls are rejected.
-An insufficient package permits metadata findings, without exploratory findings.
-Recognized English fractions and Turkish document fractions check numerator and
-denominator order, including reversals with otherwise valid numbers. Truncated
-unbalanced quotations and document counts mislabeled as sample counts are rejected.
-Failures use fixed sanitized messages. There is no automatic retry or template
-fallback. The existing busy flag serializes local analysis work. Generation has
-a 150-second timeout, with longer proxy/browser limits for controlled failures.
+The model adapter sends only allowed sentence choices and fixed instructions to
+`/v1/chat/completions` on the configured loopback port. Proxies, redirects,
+streaming and prompt caching are disabled. The runtime must identify itself as
+`hissiyat-qwen3-1.7b`. Unknown fields, wrong types, tool calls, malformed
+responses and sentences outside the exact field-specific choices are withheld.
+The backend assigns the final scope, language and evidence IDs. Failures use
+fixed sanitized messages. The existing busy flag and 150-second model timeout
+remain in effect.
 
 ## Limits
 
-Numeric vocabulary checks cannot prove every grammatical relationship or
-interpretation. Lexical language/inference filters cover selected cases and can
-withhold valid wording or miss semantic errors. The local service and host
-processes are trusted. The alias provides a protocol check, without per-response
-cryptographic attestation. Source-text and query injection are excluded from model
-input through aggregate construction, while output
-checks constrain known failures. These controls provide no guarantee that all
-hallucinations or prompt injection are eliminated.
+The model composes from known sentences. Correctness still depends on the
+application's evidence builders, measurement and sentence templates. The local
+service and host processes are trusted. The version and model alias are protocol
+checks without cryptographic attestation.
 
 Topic partitions and expression rules retain their thematic and psychological
 limitations. Date coverage alone cannot establish a temporal comparison.
@@ -168,21 +129,24 @@ inference. Model explanations retain these boundaries.
 ## Verification
 
 Backend unit tests use fictional/mocked material. Frontend contracts check scope,
-citations and privacy projections. `frontend/scripts/verify-local-ai.mjs` is an
-explicit real-model acceptance test against the running local services. It uses
-a fictional Turkish topic sample and a small English event sample, checks
-citations and insufficiency, and creates an isolated Chrome profile with
-non-loopback DNS blocked. It retrieves no dataset and invokes no provider.
+citations and privacy projections. The current product acceptance uses
+`frontend/scripts/verify-stabilization.mjs` against the running local workspace.
+It tests real V2 generation for the reconciled Pol.is case and the fictional
+discussion run, binding to the selected evidence, and graceful failure. The
+[B2 verifier](research-workspace.md#offline-browser-acceptance) covers Explore
+and the offline Trends integration. Both use a Chrome profile with
+non-loopback DNS blocked. They retrieve no dataset and invoke no provider.
 
 ```powershell
 Set-Location frontend
 $env:FRONTEND_BASE_URL = 'http://127.0.0.1:3084'
+$env:HISSIYAT_B3_MODEL = 'ready'
 # Optional when a separate local production build is running.
 $env:FRONTEND_PRODUCTION_URL = 'http://127.0.0.1:3085'
-node scripts/verify-local-ai.mjs
+node scripts/verify-stabilization.mjs
 ```
 
-### Executed acceptance (2026-11-19)
+### Historical acceptance before B0 (2026-11-19)
 
 - Backend: `python -m pytest -q` — 482 passed, 90 PostgreSQL integration tests
   deselected. One existing Starlette/httpx deprecation warning. `compileall`

@@ -1,0 +1,51 @@
+import en from '../../messages/workspace-en.json';
+import tr from '../../messages/workspace-tr.json';
+import type {TrendsExport} from './trends-csv';
+
+export const workspaceCopy = {en, tr};
+export type WorkspaceCopy = typeof tr;
+export type WorkspaceSource = 'explore' | 'trends' | 'simulation';
+export type ExploreDraft = {source: 'explore'; url: string; term: string; start: string; end: string; regions: string[]; sha256: string};
+export type TrendsDraft = {source: 'trends'; term: string; start: string; end: string; geography: 'TR'};
+export type SimulationDraft = {source: 'simulation'; term: string; content: 'mixed' | 'posts' | 'comments'; mode: 'topic' | 'event'};
+export type DraftScope = ExploreDraft | TrendsDraft | SimulationDraft;
+export type Draft = {id: string; source: WorkspaceSource; version: number; scope: DraftScope | null; expires_at: string; access: string; fictional: boolean};
+export type RunState = keyof WorkspaceCopy['states'];
+export type RunItem = {id: string; source: WorkspaceSource; status: RunState; created_at: string; expires_at: string; term: string};
+type ApiSummary = {
+  geography: 'TR'; cadence: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  first_period: string; last_period: string; direction: 'increased' | 'decreased' | 'unchanged' | 'insufficient';
+  nonzero: number; ambiguous_zero: number; missing: number; suppressed: number; peak_period: string | null; peak_ties: number;
+};
+type RunResult = {kind: 'explore'; data: Omit<TrendsExport, 'source' | 'measurement'>}
+  | {kind: 'simulation'; data: unknown}
+  | {kind: 'trends'; profile: string; data: {source: 'google_trends_research' | 'fictional_trends_research';
+    term: string; requested_geography: 'TR'; start_month: string; end_month: string; summary: ApiSummary}};
+export type Run = Omit<RunItem, 'term'> & {draft_id: string; version: number; scope: DraftScope; code?: string; result?: RunResult; evidence?: unknown[]};
+
+export class WorkspaceError extends Error {}
+
+export async function workspaceRequest<T>(path: string, options?: {method: string; data?: unknown; signal?: AbortSignal}): Promise<T> {
+  try {
+    const response = await fetch('/api/research/' + path, {
+      method: options?.method ?? 'GET',
+      headers: options?.data ? {'Content-Type': 'application/json'} : undefined,
+      body: options?.data ? JSON.stringify(options.data) : undefined,
+      signal: options?.signal ?? AbortSignal.timeout(15000),
+      redirect: 'error',
+      cache: 'no-store',
+    });
+    const data = await response.json();
+    if (!response.ok) throw new WorkspaceError(typeof data?.code === 'string' ? data.code : 'backend_unavailable');
+    return data as T;
+  } catch (error) {
+    if (error instanceof WorkspaceError) throw error;
+    throw new WorkspaceError('backend_unavailable');
+  }
+}
+
+export function workspaceMessage(copy: WorkspaceCopy, code: string) {
+  if (code === 'pending_live_acceptance') return copy.pending;
+  if (code === 'not_found') return copy.missing;
+  return Object.hasOwn(copy.errors, code) ? copy.errors[code as keyof WorkspaceCopy['errors']] : copy.errors.invalid_input;
+}

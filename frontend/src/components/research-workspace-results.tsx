@@ -1,0 +1,175 @@
+'use client';
+
+import {useEffect, useState} from 'react';
+import {useLocale} from 'next-intl';
+import {Link, useRouter} from '@/i18n/navigation';
+import {ResearchResultLayout} from './research-result-layout';
+import {TrendsCsvResults} from './trends-csv-results';
+import {DiscussionResearchResult} from './topic-research';
+import {ResearchInterpretationAI} from './research-interpretation';
+import {projectResearchResult} from '@/lib/topic-research';
+import {projectEvidencePackage, type EvidencePackage} from '@/lib/research-interpretation';
+import {workspaceMessage, workspaceRequest, type Draft, type Run, type RunItem, type WorkspaceCopy} from '@/lib/research-workspace';
+
+function formatDate(value: string, locale: string, dateStyle: 'short' | 'medium' = 'medium') {
+  return new Intl.DateTimeFormat(locale, {dateStyle, timeZone: 'UTC'}).format(new Date(value));
+}
+
+export function ResearchRunList({copy}: {copy: WorkspaceCopy}) {
+  const locale = useLocale();
+  const [items, setItems] = useState<RunItem[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    workspaceRequest<{runs: RunItem[]}>('runs', {method: 'GET', signal: controller.signal}).then(data => {
+      if (!controller.signal.aborted) setItems(data.runs);
+    }).catch(error => {if (!controller.signal.aborted) setProblem(error.message);});
+    return () => controller.abort();
+  }, []);
+  return <>
+    <header className="entry-title"><h1>{copy.listTitle}</h1><p>{copy.listBody}</p></header>
+    <Link className="entry-action" href="/research?question=interest">{copy.start} →</Link>
+    {problem ? <p className="study-error" role="alert">{workspaceMessage(copy, problem)}</p>
+      : !items ? <p role="status">{copy.opening}</p>
+      : !items.length ? <p className="entry-note">{copy.empty}</p>
+      : <ul className="entry-source-list study-history">{items.map(item => <li className="entry-source" key={item.id}>
+        <div className="entry-source-copy">
+          <p className="entry-meta">{item.source === 'explore' ? 'Explore CSV' : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
+          <h2><Link className="entry-link" href={'/results/' + item.id}>{item.term}</Link></h2>
+          <p>{formatDate(item.created_at, locale)}</p>
+        </div>
+      </li>)}</ul>}
+  </>;
+}
+
+function ApiResult({run, copy}: {run: Run; copy: WorkspaceCopy}) {
+  const locale = useLocale();
+  if (run.result?.kind !== 'trends') return null;
+  const {data, profile} = run.result;
+  const summary = data.summary;
+  const fictional = data.source === 'fictional_trends_research';
+  const labels = {
+    tr: {daily: 'Günlük', weekly: 'Haftalık', monthly: 'Aylık', yearly: 'Yıllık'},
+    en: {daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly'},
+  };
+  const cadence = labels[locale === 'tr' ? 'tr' : 'en'][summary.cadence];
+  const region = new Intl.DisplayNames(locale, {type: 'region'}).of(summary.geography);
+  const direction = {increased: copy.up, decreased: copy.down, unchanged: copy.same, insufficient: copy.insufficient};
+  const availability = copy.availability.replace('{observed}', String(summary.nonzero)).replace('{zeros}', String(summary.ambiguous_zero))
+    .replace('{missing}', String(summary.missing)).replace('{suppressed}', String(summary.suppressed));
+  return <ResearchResultLayout lead={{id: 'official-trends-result', question: copy.question.replace('{term}', () => data.term),
+    answer: direction[summary.direction], badge: fictional ? copy.fixtureLabel : copy.apiLabel,
+    scope: `${copy.scope} · ${region} · ${data.start_month} – ${data.end_month}`}}>
+    {fictional && <p className="entry-note">{copy.fixtureHelp}</p>}
+    <section className="product-result-card study-panel">
+      <h2>{copy.observed}</h2>
+      <p>{formatDate(summary.first_period, locale)} – {formatDate(summary.last_period, locale)} · {cadence}</p>
+      <p>{availability}</p>
+      {summary.peak_period && <p>{copy.peak.replace('{date}', formatDate(summary.peak_period, locale))}</p>}
+    </section>
+    <details className="product-disclosure">
+      <summary>{copy.method}</summary>
+      <p>{copy.measurement}</p><p>{copy.limits}</p><p>{profile}</p>
+    </details>
+  </ResearchResultLayout>;
+}
+
+export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCopy}) {
+  const locale = useLocale();
+  const router = useRouter();
+  const [run, setRun] = useState<Run | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const value = await workspaceRequest<Run>('runs/' + runId, {method: 'GET', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])});
+        if (controller.signal.aborted) return;
+        setRun(value);
+        if (value.status === 'running') timer = setTimeout(check, 400);
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        const code = failure instanceof Error ? failure.message : 'backend_unavailable';
+        if (code === 'not_found') setRun(null);
+        setError(code);
+      }
+    }
+    void check();
+    return () => {clearTimeout(timer); controller.abort();};
+  }, [runId, reload]);
+
+  const expiresAt = run?.expires_at;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = setTimeout(() => {
+      setRun(null);
+      setError('not_found');
+    }, Math.max(0, Date.parse(expiresAt) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
+
+  async function action(name: 'cancel' | 'delete' | 'copy') {
+    if (!run || pending) return;
+    if (name === 'delete' && !window.confirm(copy.removeConfirm)) return;
+    setPending(true); setError(null);
+    try {
+      if (name === 'cancel') {
+        await workspaceRequest('runs/' + runId + '/cancel', {method: 'POST'});
+        setReload(value => value + 1);
+      } else if (name === 'delete') {
+        await workspaceRequest('runs/' + runId, {method: 'DELETE'});
+        router.push('/results');
+      } else {
+        const draft = await workspaceRequest<Draft>('drafts', {method: 'POST', data: {source: run.source}});
+        const scope = run.scope.source === 'explore' ? {source: 'explore', url: run.scope.url, sha256: run.scope.sha256} : run.scope;
+        await workspaceRequest('drafts/' + draft.id, {method: 'PATCH', data: {scope, version: draft.version}});
+        router.push('/research/' + draft.id);
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'backend_unavailable');
+      if (name === 'cancel') setReload(value => value + 1);
+    } finally {setPending(false);}
+  }
+
+  const evidence = (run?.evidence ?? []).map(projectEvidencePackage).filter((item): item is EvidencePackage => Boolean(item));
+  const simulation = run?.result?.kind === 'simulation' && run.scope.source === 'simulation' ? projectResearchResult(run.result.data) : null;
+  const localSimulation = simulation?.scope.source === 'lemmy_fixture' && run?.scope.source === 'simulation'
+    && simulation.scope.query === run.scope.term && simulation.scope.content === run.scope.content && simulation.scope.mode === run.scope.mode ? simulation : null;
+  const simulationEvidence = localSimulation && evidence.find(item => item.fictional && item.scope.source === 'lemmy_fixture'
+    && item.scope.query === localSimulation.scope.query && item.scope.content === localSimulation.scope.content
+    && item.scope.mode === localSimulation.scope.mode && item.scope.geography === 'UNKNOWN'
+    && item.scope.start_date === localSimulation.scope.start_date && item.scope.end_date === localSimulation.scope.end_date
+    && item.facts.find(fact => fact.metric === 'sample')?.values.selected === localSimulation.records.length);
+  return <>
+    <Link className="entry-link entry-back" href="/results">← {copy.backResults}</Link>
+    <header className="entry-title"><h1>{copy.requestTitle}</h1>
+      {run && <p>{copy.expires.replace('{date}', new Intl.DateTimeFormat(locale, {dateStyle: 'short', timeStyle: 'short'}).format(new Date(run.expires_at)))}</p>}
+    </header>
+    {error && <p className="study-error" role="alert">{workspaceMessage(copy, error)}</p>}
+    {!run && !error && <p role="status">{copy.opening}</p>}
+    {run?.status === 'running' && <p role="status">{copy.progress}</p>}
+    {run?.status === 'failed' && <p className="study-error" role="alert">{workspaceMessage(copy, run.code ?? 'invalid_response')}</p>}
+    {run?.status === 'cancelled' && <p role="status">{copy.cancelled}</p>}
+    {run?.result && <div className="study-run-content">
+      {run.result.kind === 'explore' && run.scope.source === 'explore' &&
+        <TrendsCsvResults data={{...run.result.data, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100'}}
+          sha256={run.scope.sha256} runId={run.id} evidence={evidence} />}
+      {run.result.kind === 'trends' && <ApiResult run={run} copy={copy} />}
+      {run.result.kind === 'simulation' && (localSimulation && simulationEvidence
+        ? <div id="workspace-results"><DiscussionResearchResult result={localSimulation} interpretation={simulationEvidence.status === 'exploratory' &&
+            <ResearchInterpretationAI evidence={simulationEvidence} runId={run.id} />} /></div>
+        : <p className="study-error" role="alert">{workspaceMessage(copy, 'invalid_response')}</p>)}
+    </div>}
+    <div className="product-actions">
+      {run?.status === 'running' ? <button type="button" className="product-secondary" disabled={pending} onClick={() => void action('cancel')}>{copy.cancel}</button>
+        : run && <>
+          <button type="button" className="entry-action" disabled={pending} onClick={() => void action('copy')}>{copy.copy}</button>
+          <button type="button" className="product-secondary" disabled={pending} onClick={() => void action('delete')}>{copy.remove}</button>
+        </>}
+      {error && <button type="button" className="product-secondary" onClick={() => {setError(null); setReload(value => value + 1);}}>{copy.retry}</button>}
+    </div>
+  </>;
+}

@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {catalog, isSourceId, makeCatalog, matchCatalogTopic, navigationContext, questions} from '../src/lib/research-catalog.ts';
+
+test('topic discovery accepts bounded bilingual synonyms and refuses contemporary AI experiences', () => {
+  assert.deepEqual(matchCatalogTopic('  Asgari  ÜCRET  '), ['text']);
+  assert.deepEqual(matchCatalogTopic('YAPAY ZEKÂ'), ['interest']);
+  assert.deepEqual(matchCatalogTopic('pest control'), ['opinion']);
+  assert.deepEqual(matchCatalogTopic('contemporary AI experiences'), []);
+  assert.deepEqual(matchCatalogTopic('güncel yapay zekâ deneyimleri'), []);
+  assert.equal(isSourceId('__proto__'), false);
+});
+
+test('Google access, local configuration and usable execution are distinct', () => {
+  for (const current of ['unknown', {credential_configured: false, scope_armed: false},
+    {credential_configured: true, scope_armed: true}]) {
+    const local = makeCatalog(true, current);
+    assert.equal(local.trends.account, 'verified');
+    assert.equal(local.trends.semantics, 'unverified');
+    assert.equal(local.trends.display, 'unverified');
+    assert.equal(local.trends.execution, 'b2_pending');
+    assert.equal(local.trends.preferredWhenEligible, true);
+    assert.equal(local.sources.find(source => source.id === 'trends').next, null);
+    assert.equal(local.sources.find(source => source.id === 'explore').status, 'input_required');
+  }
+  const armed = makeCatalog(true, {credential_configured: true, scope_armed: true});
+  assert.equal(armed.trends.credential, 'configured');
+  assert.equal(armed.trends.authorization, 'armed');
+});
+
+test('read-only view offers prepared cases without private execution actions', () => {
+  const result = makeCatalog(false, 'read_only');
+  assert.deepEqual(result.sources.filter(source => source.next).map(source => source.id), ['polis', 'civil']);
+  assert.equal(result.trends.execution, 'read_only');
+});
+
+test('language navigation keeps only the route-specific context and public anchors', () => {
+  const search = new URLSearchParams('view=cases&question=text&preset=untrusted&token=fictional');
+  assert.deepEqual(navigationContext('/research', search, '#compatible-sources'), {
+    pathname: '/research', query: {question: 'text'}, hash: '#compatible-sources',
+  });
+  assert.deepEqual(navigationContext('/catalog', search, '#private'), {
+    pathname: '/catalog', query: {view: 'cases'}, hash: undefined,
+  });
+  assert.deepEqual(navigationContext('/research', new URLSearchParams('preset=explore&preset=explore'), ''), {
+    pathname: '/research', query: {}, hash: undefined,
+  });
+  assert.equal(navigationContext('/methods', search, '#historical-methods').hash, '#historical-methods');
+});
+
+test('both languages cover every catalog source, capability status and question', () => {
+  const flatten = (value, prefix = '') => Object.entries(value).flatMap(([key, entry]) =>
+    typeof entry === 'string' ? [prefix + key] : flatten(entry, prefix + key + '.'));
+  const read = locale => JSON.parse(readFileSync(new URL(`../messages/research-${locale}.json`, import.meta.url), 'utf8'));
+  const [tr, en] = [read('tr'), read('en')];
+  assert.deepEqual(flatten(tr).sort(), flatten(en).sort());
+  for (const copy of [tr, en]) {
+    assert.deepEqual(Object.keys(copy.sources).sort(), Object.keys(catalog).sort());
+    assert.deepEqual(Object.keys(copy.questions).sort(), [...questions].sort());
+    assert.ok(Object.values(copy.status).every(Boolean));
+  }
+});

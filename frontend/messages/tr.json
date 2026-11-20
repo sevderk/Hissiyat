@@ -176,10 +176,13 @@
       "scope": "“{query}” araştırması · {first}–{last} · Doğrulanan coğrafya {geography}",
       "unknown": "Bilinmiyor",
       "generate": "AI ile yorumla",
+      "retryGeneration": "Yorumlamayı yeniden dene",
+      "checkingModel": "Yerel Qwen modeli kontrol ediliyor…",
+      "checkModelAgain": "Yerel modeli yeniden kontrol et",
       "polisInput": "2019 tarihli Pol.is vakasının doğrulanmış toplu oy kanıtı kullanılacak.",
       "loading": "Yerel model üretiyor…",
       "waiting": "CPU modeli bir süre çalışabilir. Aşağıdaki doğrulanmış kanıtları okumaya devam edebilirsiniz.",
-      "needsEvidence": "Desteklenen bir konu/olay araştırmasını tamamlayın, Explore CSV içe aktarın veya aşağıdaki tarihsel karşılaştırmayı kullanın.",
+      "needsEvidence": "Uygun bir Explore CSV sonucu, doğrulanmış 92 numaralı Pol.is ifadesi veya kurgusal tartışma simülasyonu kullanın.",
       "generatedBy": "Yerel dil modeli tarafından oluşturuldu",
       "insufficient": "Tematik yorum için kanıt yetersiz.",
       "exploratory": "Bu örnekleme ilişkin keşifsel yorum",
@@ -240,6 +243,7 @@
         "historical_limits": "Tarihsel, sorgu ve güvenlik filtreli, makale kotasına tabi örneklemler. Politikalar farklı belgeler içerir; eşleştirilmemiş farklar kural doğruluğunu veya kamuoyu değişimini göstermez. Alıntı, yazar demografisi, makale bağlamı ve güncel coğrafya mevcut değildir."
       },
       "errors": {
+        "model_disabled": "Bu oturumda Qwen kapalı. Araştırma sonucu ve kanıtlar erişilebilir. AI kullanmak için çalışma alanını -WithoutModel seçeneği olmadan başlat.",
         "model_unavailable": "Yerel Qwen hazır değil. Model penceresini kontrol et veya Hissiyat başlatıcısını çalıştır.",
         "setup_required": "Yorumlama bu oturumda etkin değil. scripts/start-workspace.ps1 ile Hissiyat’ı aç.",
         "backend_unavailable": "Araştırma servisine ulaşılamıyor. Başlatıcıyı çalıştır ve verdiği adresi aç.",
@@ -248,6 +252,7 @@
         "model_timeout": "Yerel üretim zaman sınırını aştı. Doğrulanmış kanıtlar kullanılabilir durumda.",
         "unsupported_claim": "Model desteksiz bir iddia üretti. Yorum gösterilmedi.",
         "invalid_model_output": "Model çıktısı biçim veya dil denetiminden geçmedi. Yorum gösterilmedi.",
+        "interpretation_not_supported": "Bu kanıt için doğrulanabilir yapay zekâ yorumu desteklenmiyor. Araştırma sonucu, grafikler ve kanıtlar erişilebilir.",
         "evidence_expired": "Bu kanıt paketi mevcut backend oturumunda artık kullanılamıyor.",
         "busy": "Başka bir yerel analiz çalışıyor. Tamamlanmasını bekleyin.",
         "invalid_input": "Yorum isteği geçersiz.",
@@ -704,6 +709,12 @@
     }
   },
   "LocalAnalysis": {
+    "miniLm": {
+      "checking": "Yerel MiniLM yapılandırması kontrol ediliyor…",
+      "configured": "Yerel MiniLM klasörü yapılandırılmış. Bütünlüğü kullanım sırasında doğrulanır.",
+      "unconfigured": "Bu çalışma alanında MiniLM kullanılamıyor. TF-IDF + NMF kullanılabilir.",
+      "unknown": "MiniLM yapılandırması kontrol edilemedi. TF-IDF + NMF’yi seçebilirsin."
+    },
     "title": "Metinleri analiz et",
     "local": "Yerel metin analizi",
     "intro": "Küçük bir İngilizce metin koleksiyonundaki konu gruplarını TF-IDF + NMF veya MiniLM + K-means ile keşfedin.",

@@ -1,0 +1,354 @@
+"""Owner-scoped loopback endpoints for the research workspace."""
+
+import asyncio
+import re
+from time import time
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import ValidationError
+from starlette.requests import ClientDisconnect
+
+from app.api.v1.local_interpretation import InterpretationInput
+from app.api.v1.local_research import is_local_research_request, reply
+from app.core.local_interpretation import InterpretationError, PROMPT_VERSION, generate_interpretation, require_v2_plan
+from app.core.research import ResearchError, run_research
+from app.core.research_evidence import EvidencePackage, build_evidence
+from app.core.research_workspace import (
+    MAX_DRAFTS, MAX_REQUEST_BYTES, MAX_RESULT_BYTES, MAX_RUNS, ExploreScope,
+    OfficialScope, SimulationScope, StartDraft, StartRun, UpdateDraft, retire_run, timestamp,
+)
+from app.trends_preview import run_workspace_trends, valid_key
+
+router = APIRouter(prefix="/local/workspace", include_in_schema=False)
+IDENTIFIER = re.compile(r"[a-f0-9]{32}")
+SESSION_HEADER = "X-Hissiyat-Workspace-Session"
+
+
+def problem(status, code):
+    return reply(status, {"code": code})
+
+
+def access(request, *, create=False):
+    if not is_local_research_request(request) or request.url.query:
+        raise HTTPException(404)
+    workspace = request.app.state.research_workspace
+    token = request.headers.get(SESSION_HEADER, "")
+    session = workspace.lookup(token) if not token or IDENTIFIER.fullmatch(token) else None
+    if session is None and create:
+        return workspace.create()
+    return token, session
+
+
+async def read_input(request, model, limit=4096):
+    if (request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json"
+            or request.headers.get("content-encoding") is not None):
+        raise ValueError("invalid_input")
+    try:
+        data = bytearray()
+        async with asyncio.timeout(8):
+            async for chunk in request.stream():
+                if len(data) + len(chunk) > limit:
+                    raise ValueError("too_large")
+                data.extend(chunk)
+        return model.model_validate_json(data)
+    except (ValidationError, ClientDisconnect, TimeoutError):
+        raise ValueError("invalid_input") from None
+
+
+def invalid(error):
+    code = str(error)
+    return problem(413 if code == "too_large" else 400, code if code in {"too_large", "permission_required"} else "invalid_input")
+
+
+def official_access(request, scope=None):
+    workspace = request.app.state.research_workspace
+    profile = workspace.profile
+    if profile is None or not (profile.permits_live_summary() or workspace.fixture_transport is not None):
+        return "pending_live_acceptance"
+    key = request.app.state.settings.google_trends_api_key
+    if key is None or not valid_key(key.get_secret_value()):
+        return "trends_not_configured"
+    approved = request.app.state.approved_research
+    if scope is None or approved != scope.provider_scope():
+        return "approval_required"
+    return "ready"
+
+
+def draft_view(request, draft):
+    scope = draft["scope"]
+    gate = official_access(request, scope) if draft["source"] == "trends" else "ready"
+    fictional = (draft["source"] == "simulation" or draft["source"] == "trends"
+                 and request.app.state.research_workspace.fixture_transport is not None)
+    return {**draft, "scope": scope.model_dump() if scope else None, "access": gate, "fictional": fictional}
+
+
+@router.post("/drafts")
+async def new_draft(request: Request):
+    # Validate first so malformed requests never allocate session capacity.
+    access(request)
+    try:
+        value = await read_input(request, StartDraft)
+    except ValueError as error:
+        return invalid(error)
+    token, session = access(request, create=True)
+    if not session or len(session.drafts) >= MAX_DRAFTS:
+        return problem(429, "draft_limit")
+    draft_id = uuid4().hex
+    draft = {"id": draft_id, "source": value.source, "version": 1, "scope": None, "expires_at": timestamp(session.expires_at)}
+    session.drafts[draft_id] = draft
+    response = reply(201, draft_view(request, draft))
+    response.headers[SESSION_HEADER] = token
+    return response
+
+
+@router.get("/drafts/{draft_id}")
+async def read_draft(request: Request, draft_id: str):
+    _, session = access(request)
+    draft = session.drafts.get(draft_id) if session else None
+    return reply(200, draft_view(request, draft)) if draft else problem(404, "not_found")
+
+
+@router.patch("/drafts/{draft_id}")
+async def update_draft(request: Request, draft_id: str):
+    _, session = access(request)
+    try:
+        data = await read_input(request, UpdateDraft)
+        if isinstance(data.scope, (OfficialScope, SimulationScope)):
+            data.scope.term = data.scope.provider_scope().query
+    except ValueError as error:
+        return invalid(error)
+    draft = session.drafts.get(draft_id) if session and access(request)[1] is session else None
+    if not draft:
+        return problem(404, "not_found")
+    if data.version != draft["version"] or data.scope.source != draft["source"]:
+        return problem(409, "draft_changed")
+    if draft["scope"] != data.scope:
+        draft.update(version=draft["version"] + 1, scope=data.scope)
+    return reply(200, draft_view(request, draft))
+
+
+async def complete(request, session, run, scope, csv, key):
+    workspace = request.app.state.research_workspace
+    result = None
+    try:
+        if isinstance(scope, ExploreScope):
+            result, evidence = await asyncio.to_thread(csv.result_for, scope)
+        elif isinstance(scope, SimulationScope):
+            provider_scope = scope.provider_scope()
+            response = await asyncio.to_thread(run_research, provider_scope,
+                                               model_directory=request.app.state.settings.local_analysis_model_dir)
+            evidence = [build_evidence(provider_scope, response).model_dump()]
+            result = {"kind": "simulation", "data": response}
+        else:
+            profile = workspace.profile
+            provider_scope = scope.provider_scope()
+            response = await asyncio.to_thread(run_workspace_trends, provider_scope, key, profile.contract,
+                                               graph=workspace.fixture_transport)
+            if response["measurement"] != profile.contract.measurement or response["summary"] is None:
+                raise ResearchError("invalid_response", 502)
+            if workspace.fixture_transport is not None:
+                response = {**response, "source": "fictional_trends_research"}
+            evidence = [build_evidence(provider_scope, response).model_dump()]
+            result = {"kind": "trends", "data": {key: response[key] for key in (
+                "source", "term", "requested_geography", "start_month", "end_month", "measurement", "summary")},
+                "profile": profile.reference}
+        outcome = {"status": "completed" if any(item["status"] == "exploratory" for item in evidence) else "insufficient",
+                   "result": result, "evidence": evidence}
+    except ResearchError as error:
+        outcome = {"status": "failed", "code": error.code}
+    except ValueError:
+        outcome = {"status": "failed", "code": "csv_scope_mismatch" if isinstance(scope, ExploreScope) else "invalid_response"}
+    except Exception:
+        outcome = {"status": "failed", "code": "provider_unavailable" if result is None and isinstance(scope, OfficialScope) else "invalid_response"}
+    finally:
+        if isinstance(scope, SimulationScope):
+            request.app.state.text_analysis_busy = False
+    if session.runs.get(run["id"]) is run and run["status"] == "running":
+        final = {**run, **outcome}
+        session.runs[run["id"]] = final
+        if session.completed_bytes() > MAX_RESULT_BYTES:
+            session.runs[run["id"]] = {**run, "status": "failed", "code": "result_limit"}
+
+
+@router.post("/runs")
+async def start_run(request: Request):
+    token, session = access(request)
+    if session is None:
+        return problem(404, "not_found")
+    try:
+        value = await read_input(request, StartRun, MAX_REQUEST_BYTES)
+    except ValueError as error:
+        return invalid(error)
+    if access(request)[1] is not session:
+        return problem(404, "not_found")
+    draft = session.drafts.get(value.draft_id)
+    if not draft:
+        return problem(404, "not_found")
+    if draft["version"] != value.version or draft["scope"] is None:
+        return problem(409, "draft_changed")
+    scope = draft["scope"]
+    if isinstance(scope, ExploreScope):
+        if value.csv is None:
+            return problem(400, "file_required")
+        if any(summary.sha256 != scope.sha256 for summary in value.csv.summaries):
+            return problem(422, "csv_file_changed")
+        if ([line.region for line in value.csv.series] != scope.regions or
+                any(summary.url != scope.url for summary in value.csv.summaries)):
+            return problem(422, "csv_scope_mismatch")
+    elif value.csv is not None:
+        return problem(400, "invalid_input")
+    # A draft revision is a single execution intent. Nothing yields between
+    # deduplication, permit consumption and recording the new run.
+    existing = next((item for item in session.runs.values()
+                     if item["draft_id"] == draft["id"] and item["version"] == value.version), None)
+    if existing:
+        return reply(200, existing)
+    if len(session.runs) >= MAX_RUNS:
+        return problem(429, "result_limit")
+    if session.tasks:
+        return problem(429, "busy")
+    if isinstance(scope, SimulationScope) and getattr(request.app.state, "text_analysis_busy", False):
+        return problem(429, "busy")
+    key = None
+    expires_at = session.expires_at
+    if isinstance(scope, OfficialScope):
+        gate = official_access(request, scope)
+        if gate != "ready":
+            return problem(403, gate)
+        key = request.app.state.settings.google_trends_api_key
+        request.app.state.approved_research = None
+        profile = request.app.state.research_workspace.profile
+        if profile.summary_ttl_seconds is not None:
+            expires_at = min(expires_at, time() + profile.summary_ttl_seconds)
+    run_id = uuid4().hex
+    run = {"id": run_id, "draft_id": draft["id"], "version": value.version,
+           "source": draft["source"], "scope": scope.model_dump(), "permission": "owner_confirmed", "status": "running",
+           "created_at": timestamp(time()), "expires_at": timestamp(expires_at)}
+    session.runs[run_id] = run
+    workspace = request.app.state.research_workspace
+    if expires_at < session.expires_at:
+        asyncio.get_running_loop().call_later(max(0, expires_at - time()), workspace.expire_run, token, run_id)
+    if isinstance(scope, SimulationScope):
+        request.app.state.text_analysis_busy = True
+    workspace.launch(session, complete(request, session, run, scope, value.csv, key))
+    return reply(202, run)
+
+
+@router.get("/runs")
+async def list_runs(request: Request):
+    _, session = access(request)
+    records = list(reversed(session.runs.values())) if session else []
+    return reply(200, {"runs": [{key: run[key] for key in (
+        "id", "source", "status", "created_at", "expires_at") } | {"term": run["scope"]["term"]} for run in records]})
+
+
+@router.get("/runs/{run_id}")
+async def read_run(request: Request, run_id: str):
+    _, session = access(request)
+    run = session.runs.get(run_id) if session else None
+    return reply(200, run) if run else problem(404, "not_found")
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(request: Request, run_id: str):
+    _, session = access(request)
+    run = session.runs.get(run_id) if session else None
+    if run is None:
+        return problem(404, "not_found")
+    if run["status"] != "running":
+        return problem(409, "run_finished")
+    # A started remote request may finish. Its result is discarded and its
+    # single-use authorization stays consumed.
+    run["status"] = "cancelled"
+    return reply(200, run)
+
+
+@router.delete("/runs/{run_id}")
+async def delete_run(request: Request, run_id: str):
+    _, session = access(request)
+    run = session.runs.get(run_id) if session else None
+    if run is None:
+        return problem(404, "not_found")
+    if run["status"] == "running":
+        return problem(409, "busy")
+    # Keep the intent retired even after its result is removed.
+    retire_run(session, run_id)
+    return reply(200, {"deleted": True})
+
+
+@router.post("/runs/{run_id}/interpretation")
+async def interpret_run(request: Request, run_id: str):
+    _, session = access(request)
+    settings = request.app.state.settings
+    if settings.local_interpretation != "1":
+        return problem(404, "not_found")
+    try:
+        selection = await read_input(request, InterpretationInput, 512)
+    except ValueError as error:
+        return invalid(error)
+    run = session.runs.get(run_id) if session and access(request)[1] is session else None
+    if not run:
+        return problem(404, "not_found")
+    if run["source"] not in {"explore", "simulation"}:
+        return problem(422, "interpretation_not_supported")
+    stored = next((item for item in run.get("evidence", ()) if item["package_id"] == selection.package_id), None)
+    if stored is None:
+        return problem(409, "evidence_expired")
+    return await interpret_package(request, EvidencePackage.model_validate(stored), selection.language,
+                                   lambda: access(request)[1] is session and session.runs.get(run_id) is run)
+
+
+@router.get("/capabilities")
+async def capabilities(request: Request):
+    access(request)
+    return reply(200, {"minilm_configured": request.app.state.settings.local_analysis_model_dir is not None})
+
+
+@router.get("/cases/polis")
+async def polis_case(request: Request):
+    access(request)
+    return reply(200, request.app.state.research_workspace.polis_case().model_dump())
+
+
+@router.post("/cases/polis/interpretation")
+async def interpret_case(request: Request):
+    access(request)
+    if request.app.state.settings.local_interpretation != "1":
+        return problem(404, "not_found")
+    try:
+        selection = await read_input(request, InterpretationInput, 512)
+    except ValueError as error:
+        return invalid(error)
+    package = request.app.state.research_workspace.polis_case()
+    if selection.package_id != package.package_id:
+        return problem(409, "evidence_expired")
+    return await interpret_package(request, package, selection.language)
+
+
+async def interpret_package(request, package, language, still_current=None):
+    settings = request.app.state.settings
+    try:
+        require_v2_plan(package, language)
+    except InterpretationError as error:
+        return problem(422, error.code)
+    if settings.local_interpretation_model_disabled:
+        return problem(503, "model_disabled")
+    if getattr(request.app.state, "text_analysis_busy", False):
+        return problem(429, "busy")
+    request.app.state.text_analysis_busy = True
+    try:
+        result = await asyncio.to_thread(generate_interpretation, package, language, settings.local_interpretation_port)
+        if (result.get("prompt_version") != PROMPT_VERSION or
+                result.get("verification") != "evidence_bound_clause_allowlist"):
+            return problem(422, "invalid_model_output")
+        if still_current and not still_current():
+            return problem(409, "evidence_expired")
+        return reply(200, {**result, "evidence_package": package.model_dump()})
+    except InterpretationError as error:
+        status = 422 if error.code in {"interpretation_not_supported", "unsupported_claim", "invalid_model_output"} else 503
+        return problem(504 if error.code == "model_timeout" else status, error.code)
+    except Exception:
+        return problem(503, "model_unavailable")
+    finally:
+        request.app.state.text_analysis_busy = False

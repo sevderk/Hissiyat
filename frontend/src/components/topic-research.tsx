@@ -1,385 +1,30 @@
 'use client';
 
 import {useLocale, useTranslations} from 'next-intl';
-import {type FormEvent, type ReactNode, useEffect, useRef, useState} from 'react';
-import {TrendsCsvResults} from '@/components/trends-csv-results';
-import {TrendsOfficialResult} from '@/components/trends-official-result';
-import {DiscussionEvidence} from '@/components/discussion-evidence';
-import {ResearchInterpretationAI} from '@/components/research-interpretation';
-import {PolisResults} from '@/components/polis-results';
-import {ResultLead} from '@/components/result-lead';
-import {isPolisSource, polisDates, projectPolisResult, type PolisResult} from '@/lib/polis-research';
-import {expressionCategories} from '@/lib/local-analysis-contract';
+import {type ReactNode, useState} from 'react';
+import {DiscussionEvidence} from './discussion-evidence';
+import {ResearchResultLayout} from './research-result-layout';
 import {Link} from '@/i18n/navigation';
-import {decodeTrendsCsv, importTrendsCsv, maxTrendsCsvBytes, readExploreLink, TrendsCsvError, type TrendsExport} from '@/lib/trends-csv';
-import {projectOfficialTrends, trendsCountries, type OfficialTrendsResult, type TrendsCountry} from '@/lib/trends-research';
-import {civilDates, civilDistribution, civilScreeningReasons, projectResearchResult, researchErrorFor, researchSources, researchUpstreamStatus,
-  topicEvidence, wikimediaTitle, type ResearchError,
-  type ResearchResult, type ResearchScope, type ResearchSource} from '@/lib/topic-research';
+import {expressionCategories} from '@/lib/local-analysis-contract';
+import {civilDistribution, civilScreeningReasons, topicEvidence, type ResearchResult} from '@/lib/topic-research';
 import styles from './topic-research.module.css';
 
 function methodTitle(method: string) {
   return method === 'nmf' ? 'TF-IDF + NMF' : 'MiniLM + K-means';
 }
 
-function recentScope(): ResearchScope {
-  const today = new Date();
-  return {
-    mode: 'topic', query: '', source: 'fictional', language: null, geography: null,
-    start_date: new Date(today.getTime() - 13 * 86400000).toISOString().slice(0, 10),
-    end_date: today.toISOString().slice(0, 10),
-  };
+export function DiscussionResearchResult({result, interpretation}: {result: ResearchResult; interpretation?: ReactNode}) {
+  const r = useTranslations('ResultPresentation');
+  const p = useTranslations('Product');
+  if (result.records.length) return <ResearchResults result={result} interpretation={interpretation} />;
+  return <div data-testid="research-no-matches">
+    <ResearchResultLayout lead={{id: 'topic-results-heading', question: r('discussionQuestion', {query: result.scope.query}),
+      answer: r('noMatchesQuery', {query: result.scope.query}), badge: p('simulation')}}>
+      <p>{r('emptyFixture')}</p>
+      <Link className="entry-link" href="/lab?preset=community">{r('loadSimulation')}</Link>
+    </ResearchResultLayout>
+  </div>;
 }
-
-function previousMonth(monthsAgo: number) {
-  const today = new Date();
-  return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - monthsAgo, 1)).toISOString().slice(0, 7);
-}
-
-const exampleExploreLink = 'https://trends.google.com/trends/explore?date=2026-09-01%202026-10-31&geo=TR&q=yapay%20zeka&hl=en-US';
-const localSources = {
-  importSources: ['google_trends_csv'], archiveSources: ['polis', 'civil_comments'],
-  demoSources: ['lemmy_fixture', 'fictional', 'polis_fixture'],
-} satisfies Record<string, ResearchSource[]>;
-const localSourceIds: ResearchSource[] = Object.values(localSources).flat();
-
-function initialScope(preset?: 'trends' | 'simulation'): ResearchScope {
-  if (preset === 'trends') return {...recentScope(), source: 'google_trends_csv', query: 'yapay zeka',
-    start_date: '2026-09-01', end_date: '2026-10-31'};
-  if (preset === 'simulation') return {...recentScope(), source: 'lemmy_fixture', query: 'community services',
-    start_date: '2026-11-05', end_date: '2026-11-16', content: 'mixed', analyze_discussion: true};
-  return recentScope();
-}
-
-export function TopicResearch({enabled, preset}: {enabled: boolean; preset?: 'trends' | 'simulation'}) {
-  const t = useTranslations('TopicResearch');
-  const product = useTranslations('Product');
-  const presentation = useTranslations('ResultPresentation');
-  const locale = useLocale();
-  const [scope, setScope] = useState(() => initialScope(preset));
-  const [result, setResult] = useState<ResearchResult | null>(null);
-  const [polisResult, setPolisResult] = useState<PolisResult | null>(null);
-  const [error, setError] = useState<{code: ResearchError; upstream?: number | null} | null>(null);
-  const [pending, setPending] = useState(false);
-  const [exploreLink, setExploreLink] = useState(preset === 'trends' ? exampleExploreLink : '');
-  const [trendsFile, setTrendsFile] = useState<File | null>(null);
-  const [sameChart, setSameChart] = useState(false);
-  const [trendsError, setTrendsError] = useState<TrendsCsvError['code'] | null>(null);
-  const [trendsResult, setTrendsResult] = useState<{data: TrendsExport; sha256: string; file: File; mode: 'topic' | 'event'} | null>(null);
-  const [officialResult, setOfficialResult] = useState<OfficialTrendsResult | null>(null);
-  const importingTrends = scope.source === 'google_trends_csv';
-  const queryingTrends = scope.source === 'google_trends';
-  const isTrends = importingTrends || queryingTrends;
-  const isPolis = isPolisSource(scope.source);
-  const resultAnchor = useRef<HTMLElement>(null);
-  const evidence = (queryingTrends ? officialResult : isPolis ? polisResult : result)?.evidence_package;
-  const ai = enabled && evidence && <ResearchInterpretationAI key={`${locale}-${evidence.package_id}`} evidence={evidence} />;
-  const hasResult = Boolean(result || polisResult || officialResult || trendsResult);
-  useEffect(() => {
-    if (result || polisResult || officialResult || trendsResult) resultAnchor.current?.focus();
-  }, [result, polisResult, officialResult, trendsResult]);
-
-  function clearResults() {
-    setResult(null);
-    setPolisResult(null);
-    setOfficialResult(null);
-    setTrendsResult(null);
-  }
-
-  function chooseExample(mode: ResearchScope['mode']) {
-    setScope({mode, source: 'fictional', query: t(mode === 'topic' ? 'exampleTopicQuery' : 'exampleEventQuery'),
-      start_date: '2026-11-05', end_date: '2026-11-16', language: locale === 'tr' ? 'tr' : 'en', geography: null});
-    setError(null);
-    clearResults();
-  }
-
-  function chooseDiscussion() {
-    setScope({mode: 'topic', source: 'fictional', query: 'community services', start_date: '2026-11-05',
-      end_date: '2026-11-16', language: 'en', geography: null, content: 'mixed', analyze_discussion: true});
-    setError(null);
-    clearResults();
-  }
-
-  function chooseLongDiscussion() {
-    setScope({mode: 'topic', source: 'fictional', query: 'public service research', start_date: '2026-11-05',
-      end_date: '2026-11-16', language: 'en', geography: null, content: 'mixed', analyze_discussion: true});
-    setError(null);
-    clearResults();
-  }
-
-  function chooseSource(source: ResearchSource) {
-    clearResults();
-    if (isPolisSource(source)) {
-      setScope({mode: scope.mode, source, query: source === 'polis' ? 'pest control' : 'public gardens',
-        start_date: polisDates.first, end_date: polisDates.last, geography: null, language: null});
-    } else if (source === 'lemmy_fixture') {
-      setScope({...scope, source, query: 'community services', start_date: '2026-11-05', end_date: '2026-11-16',
-        language: null, geography: null, content: 'mixed', analyze_discussion: true});
-    } else if (source === 'wikimedia') {
-      setScope({...recentScope(), source, query: wikimediaTitle, start_date: '2001-01-01',
-        language: null, content: 'comments', analyze_discussion: true});
-    } else if (source === 'civil_comments') {
-      setScope({...scope, source, query: scope.source === 'wikimedia' ? '' : scope.query,
-        start_date: civilDates.first, end_date: civilDates.last, language: 'en', geography: null, content: 'comments', analyze_discussion: true});
-    } else if (source === 'google_trends') {
-      setScope({...scope, source, query: scope.source === 'wikimedia' ? '' : scope.query, geography: 'TR',
-        start_date: previousMonth(2) + '-01', end_date: previousMonth(1) + '-01',
-        language: null, content: undefined, analyze_discussion: undefined});
-    } else if (source === 'google_trends_csv') {
-      setScope({...scope, source, geography: null, language: null, content: undefined, analyze_discussion: undefined});
-    } else {
-      setScope({...scope, ...(['wikimedia', 'civil_comments'].includes(scope.source) || isTrends || isPolis ? recentScope() : {}), source,
-        geography: null, language: source === 'lemmy' ? null : scope.language, content: undefined, analyze_discussion: undefined});
-    }
-    setError(null);
-    setTrendsError(null);
-  }
-
-  function applyExploreLink(link: string) {
-    setExploreLink(link);
-    setSameChart(false);
-    try {
-      const input = readExploreLink(link);
-      setScope(current => ({...current, query: input.term, start_date: input.start, end_date: input.end}));
-      setTrendsError(null);
-    } catch {
-      // Validate on submit so typing or pasting a partial link does not announce errors.
-    }
-  }
-
-  async function importInterest() {
-    setTrendsResult(null);
-    setTrendsError(null);
-    try {
-      if (window.location.hostname !== '127.0.0.1') throw new TrendsCsvError('link');
-      const input = readExploreLink(exploreLink);
-      if (input.term !== scope.query || input.start !== scope.start_date || input.end !== scope.end_date) {
-        throw new TrendsCsvError('scope');
-      }
-      if (!trendsFile || !/\.csv$/i.test(trendsFile.name)) throw new TrendsCsvError('file');
-      if (trendsFile.size > maxTrendsCsvBytes) throw new TrendsCsvError('size');
-      const buffer = await trendsFile.arrayBuffer().catch(() => { throw new TrendsCsvError('file'); });
-      const data = importTrendsCsv(decodeTrendsCsv(buffer), input);
-      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
-      const sha256 = Array.from(digest, value => value.toString(16).padStart(2, '0')).join('');
-      setTrendsResult({data, sha256, file: trendsFile, mode: scope.mode});
-    } catch (failure) {
-      setTrendsError(failure instanceof TrendsCsvError ? failure.code : 'parser');
-    }
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!enabled || pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      if (importingTrends) {
-        setTrendsResult(null);
-        await importInterest();
-        return;
-      }
-      if (queryingTrends) setOfficialResult(null);
-      else setResult(null);
-      setPolisResult(null);
-      const response = await fetch('/api/topic-research', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(scope),
-        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(scope.source === 'civil_comments' || queryingTrends ? 95000 : 20000),
-      });
-      const data: unknown = await response.json();
-      if (!response.ok) {
-        const code = researchErrorFor(response.status, data);
-        setError({code, upstream: researchUpstreamStatus(code, data)});
-      }
-      else if (queryingTrends) {
-        const checked = projectOfficialTrends(data);
-        if (checked && checked.mode === scope.mode && checked.term === scope.query.normalize('NFC').trim().replace(/\s+/g, ' ') &&
-            checked.requested_geography === scope.geography && checked.start_month === scope.start_date.slice(0, 7) &&
-            checked.end_month === scope.end_date.slice(0, 7)) setOfficialResult(checked);
-        else setError({code: 'unavailable'});
-      } else if (isPolis) {
-        const checked = projectPolisResult(data);
-        if (checked && checked.scope.source === scope.source && checked.scope.mode === scope.mode &&
-            checked.scope.query === scope.query.normalize('NFC').trim().replace(/\s+/g, ' ') &&
-            checked.scope.start_date === scope.start_date && checked.scope.end_date === scope.end_date) setPolisResult(checked);
-        else setError({code: 'unavailable'});
-      } else {
-        const checked = projectResearchResult(data);
-        if (checked) setResult(checked);
-        else setError({code: 'unavailable'});
-      }
-    } catch {
-      setError({code: 'unavailable'});
-    } finally {
-      setPending(false);
-    }
-  }
-
-  const historical = scope.source === 'civil_comments';
-
-  return (
-    <section id="topic-research" className={styles.workspace} aria-labelledby="topic-research-heading">
-      <header className="product-section-head">
-        <div>{scope.source === 'lemmy_fixture' && <span className="product-tag">{product('simulation')}</span>}
-          {preset ? <h1 id="topic-research-heading">{product(preset === 'trends' ? 'trendTitle' : 'simTitle')}</h1> :
-            <h2 id="topic-research-heading">{product('controls')}</h2>}
-          <p>{product(preset === 'trends' ? 'trendShort' : preset === 'simulation' ? 'simIntro' : 'controlIntro')}</p></div>
-        {hasResult && <a className="product-text-link" href="#workspace-results">{product('resultJump')} ↓</a>}
-      </header>
-      <div className={styles.grid}>
-        <form onSubmit={submit} className={styles.panel} autoComplete="off">
-          <fieldset className={styles.fields} disabled={!enabled || pending || undefined}>
-            <legend>{t('modeLegend')}</legend>
-            <div className={styles.mode}>
-              {(['topic', 'event'] as const).map(mode => (
-                <label key={mode}>
-                  <input name="research-mode" type="radio" value={mode} checked={scope.mode === mode} disabled={scope.source === 'wikimedia' && mode === 'event'}
-                    onChange={() => setScope({...scope, mode})} />
-                  {t(mode)}
-                </label>
-              ))}
-            </div>
-            <label className={styles.field}>{t('query')}
-              <input required type="text" minLength={2} maxLength={120} value={scope.query} autoComplete="off" readOnly={scope.source === 'wikimedia' || scope.source === 'polis'}
-                placeholder={t(scope.mode === 'topic' ? 'topicPlaceholder' : 'eventPlaceholder')}
-                onChange={event => setScope({...scope, query: event.target.value})} />
-            </label>
-            <p className={styles.hint}>{t(queryingTrends ? 'officialTrends.termHelp' : importingTrends ? 'importedTrends.linkScopeHelp' : scope.source === 'wikimedia' ? 'wikiScopeHelp' : scope.source === 'lemmy'
-              ? 'lemmyQueryHelp' : scope.source === 'lemmy_fixture' ? 'lemmyFixtureHelp' : isPolis ? 'opinion.scope' : historical ? 'civilScopeHelp' : scope.mode === 'topic' ? 'topicHelp' : 'eventHelp')}</p>
-            <div className={styles.pair}>
-              <label className={styles.field}>{t(queryingTrends ? 'officialTrends.start' : 'start')}
-                <input key={queryingTrends ? 'start-month' : 'start-date'} type={queryingTrends ? 'month' : 'date'} required
-                  min={queryingTrends ? '2000-01' : historical ? civilDates.first : '2000-01-01'}
-                  max={queryingTrends ? previousMonth(1) : historical ? civilDates.last : undefined}
-                  value={queryingTrends ? scope.start_date.slice(0, 7) : scope.start_date}
-                  onChange={event => setScope({...scope, start_date: queryingTrends && event.target.value ? event.target.value + '-01' : event.target.value})} />
-              </label>
-              <label className={styles.field}>{t(queryingTrends ? 'officialTrends.end' : 'end')}
-                <input key={queryingTrends ? 'end-month' : 'end-date'} type={queryingTrends ? 'month' : 'date'} required
-                  min={queryingTrends ? scope.start_date.slice(0, 7) || '2000-01' : scope.start_date || (historical ? civilDates.first : '2000-01-01')}
-                  max={queryingTrends ? previousMonth(1) : historical ? civilDates.last : undefined}
-                  value={queryingTrends ? scope.end_date.slice(0, 7) : scope.end_date}
-                  onChange={event => setScope({...scope, end_date: queryingTrends && event.target.value ? event.target.value + '-01' : event.target.value})} />
-              </label>
-            </div>
-            <p className={styles.hint}>{t(queryingTrends ? 'officialTrends.dateHelp' : importingTrends ? 'importedTrends.dateHelp' :
-              scope.source === 'wikimedia' ? 'wikiDates' : isPolis ? 'opinion.dateHelp' : historical ? 'civilDates' : 'dateHelp')}</p>
-            <div className={styles.pair}>
-              <label className={styles.field}>{t('sourceLabel')}
-                <select value={scope.source} onChange={event => chooseSource(event.target.value as ResearchSource)}>
-                  {Object.entries(localSources).map(([group, sources]) => <optgroup key={group} label={presentation(group as keyof typeof localSources)}>
-                    {sources.map(source => <option key={source} value={source}>{t(source)}</option>)}
-                  </optgroup>)}
-                  <optgroup label={presentation('liveSources')}>{researchSources.filter(source => !localSourceIds.includes(source))
-                    .map(source => <option key={source} value={source}>{t(source)}</option>)}</optgroup>
-                </select>
-              </label>
-              {queryingTrends && <label className={styles.field}>{t('officialTrends.geography')}
-                <select value={scope.geography ?? 'TR'} onChange={event => setScope({...scope, geography: event.target.value as TrendsCountry})}>
-                  {trendsCountries.map(country => <option key={country} value={country}>
-                    {new Intl.DisplayNames(locale, {type: 'region'}).of(country)}
-                  </option>)}
-                </select>
-              </label>}
-              {!isTrends && <label className={styles.field}>{t('language')}
-                <select value={scope.language ?? ''} disabled={scope.source === 'lemmy' || scope.source === 'lemmy_fixture' || scope.source === 'wikimedia' || historical || isPolis}
-                  onChange={event => setScope({...scope, language: (event.target.value || null) as ResearchScope['language']})}>
-                  <option value="">{t('allLanguages')}</option>
-                  <option value="en">{t('english')}</option>
-                  <option value="tr">{t('turkish')}</option>
-                </select>
-              </label>}
-            </div>
-            {scope.source === 'lemmy_fixture' && <p className={styles.hint}>{presentation('fixtureScope')}</p>}
-            {importingTrends && <>
-              <label className={styles.field}>{t('importedTrends.link')}
-                <input type="url" required value={exploreLink} maxLength={2048}
-                  onChange={event => applyExploreLink(event.target.value)} />
-              </label>
-              <label className={styles.field}>{t('importedTrends.file')}
-                <input type="file" accept=".csv,text/csv" required onChange={event => {
-                  setTrendsFile(event.target.files?.[0] ?? null);
-                  setSameChart(false);
-                }} />
-              </label>
-              <p className={styles.hint}>{t('importedTrends.help')}</p>
-              <label className={styles.analysisChoice}>
-                <input type="checkbox" required checked={sameChart} onChange={event => setSameChart(event.target.checked)} />
-                {' '}{t('importedTrends.sameChart')}
-              </label>
-            </>}
-            {(scope.source === 'lemmy' || scope.source === 'lemmy_fixture') && <label className={styles.field}>{t('contentLabel')}
-              <select value={scope.content ?? 'posts'} onChange={event => setScope({...scope,
-                content: scope.source === 'lemmy' && event.target.value === 'posts' ? undefined : event.target.value as 'posts' | 'comments' | 'mixed'})}>
-                <option value="posts">{t('posts')}</option>
-                <option value="comments">{t('comments')}</option>
-                {scope.source === 'lemmy_fixture' && <option value="mixed">{t('postsAndComments')}</option>}
-              </select>
-            </label>}
-            {scope.source === 'fictional' && <label className={styles.analysisChoice}>
-              <input type="checkbox" checked={Boolean(scope.analyze_discussion)} onChange={event =>
-                setScope({...scope, analyze_discussion: event.target.checked ? true : undefined})} /> {t('analyzeDiscussion')}
-            </label>}
-          </fieldset>
-          <div className={styles.actions}>
-            <button className={styles.submit} type="submit" disabled={!enabled || pending}>
-              {t(importingTrends ? (pending ? 'importedTrends.reading' : 'importedTrends.submit') : pending ? 'searching' : 'submit')}
-              {' '}<span aria-hidden="true">→</span>
-            </button>
-            {enabled && <div className={styles.examples}>
-              <button type="button" disabled={pending} onClick={() => chooseExample('topic')}>{t('exampleTopic')}</button>
-              <button type="button" disabled={pending} onClick={() => chooseExample('event')}>{t('exampleEvent')}</button>
-              <button type="button" disabled={pending} onClick={chooseDiscussion}>{t('discussionExample')}</button>
-              <button type="button" disabled={pending} onClick={chooseLongDiscussion}>{t('documentEvidence.example')}</button>
-            </div>}
-          </div>
-          {!enabled && <p className={styles.hint}>{product('localDisabled')}</p>}
-        </form>
-        <aside className={styles.panel} aria-labelledby="topic-source-heading">
-          <h2 id="topic-source-heading">{product('workbenchGuide')}</h2>
-          <ol className="product-steps">{(product.raw('steps') as string[]).map(step => <li key={step}>{step}</li>)}</ol>
-          <p className="product-source-links"><Link href="/?source=trends#topic-research">{product('importCsv')}</Link>
-            <Link href="/cases">{product('openCases')}</Link><Link href="/?source=simulation#topic-research">{product('openSimulation')}</Link></p>
-          <details className="product-disclosure"><summary>{product('otherSources')}</summary><p>{product('otherHelp')}</p></details>
-        </aside>
-      </div>
-      <div aria-live="polite" role="status">
-        {pending && <p className={styles.feedback}>{t(importingTrends ? 'importedTrends.reading' : 'searching')}</p>}
-        {error && <div className={styles.feedback} role="alert">
-          <p>{error.code === 'approval_required' || error.code === 'analysis_permission_unverified'
-            ? product(scope.source === 'polis' ? 'polisFallback' : 'fallback') : t(`errors.${error.code}`)} {error.upstream && t('upstreamStatus', {status: error.upstream})}</p>
-          {(error.code === 'approval_required' || error.code === 'analysis_permission_unverified') && <p className="product-source-links">
-            <Link href="/?source=trends#topic-research">{product('importCsv')}</Link><Link href={scope.source === 'polis' ? '/cases/polis' : '/cases'}>{product('openCases')}</Link>
-            <Link href="/?source=simulation#topic-research">{product('openSimulation')}</Link></p>}
-        </div>}
-        {importingTrends && trendsError && <p className={styles.feedback}>{t(`importedTrends.errors.${trendsError}`)}</p>}
-        {result && <p className={styles.visuallyHidden}>{t('resultAnnouncement', {count: result.records.length})}</p>}
-      </div>
-      {hasResult && <section id="workspace-results" ref={resultAnchor} tabIndex={-1} className="product-section" aria-label={product('results')}>
-        <a className="product-text-link" href="#topic-research-heading">↑ {presentation('back')}</a>
-        {officialResult && <><TrendsOfficialResult data={officialResult} />{evidence?.status === 'exploratory' && ai}</>}
-        {trendsResult && <TrendsCsvResults key={trendsResult.sha256} {...trendsResult} />}
-        {result && (result.records.length ? <ResearchResults result={result} interpretation={ai} /> :
-          <section className={styles.panel} data-testid="research-no-matches">
-            <ResultLead id="topic-results-heading" question={presentation('discussionQuestion', {query: result.scope.query})}
-              answer={presentation('noMatchesQuery', {query: result.scope.query})}
-              badge={result.evidence_package?.fictional ? product('simulation') : undefined} />
-            {result.evidence_package?.fictional && <p>{presentation('emptyFixture')}</p>}
-            <div className={styles.examples}>
-              <button type="button" onClick={() => {
-                chooseSource('lemmy_fixture');
-                document.querySelector<HTMLInputElement>('#topic-research input[type=text]')?.focus();
-              }}>{presentation('loadSimulation')}</button>
-            </div>
-            <p className="product-source-links"><Link href="/?source=trends#topic-research">{product('importCsv')}</Link>
-              <Link href="/cases/polis">{product('openCases')}</Link></p>
-          </section>)}
-        {isPolis && polisResult && <PolisResults result={polisResult} interpretation={ai} />}
-      </section>}
-    </section>
-  );
-}
-
 function ResearchResults({result, interpretation}: {result: ResearchResult; interpretation?: ReactNode}) {
   const t = useTranslations('TopicResearch');
   const product = useTranslations('Product');
@@ -424,14 +69,12 @@ function ResearchResults({result, interpretation}: {result: ResearchResult; inte
   const distinct = (field: 'article_id' | 'publication_id') =>
     new Set(archiveRecords.map(record => record[field]).filter(value => value !== null)).size;
   return (
-    <section className={`${styles.results} result-research-flow`} aria-labelledby="topic-results-heading">
-      <ResultLead id="topic-results-heading"
-        question={community ? presentation('simulationQuestion') : presentation('discussionQuestion', {query: scope.query})}
-        scope={`${t(scope.source)} · ${formatDay(publicDays[0])} – ${formatDay(publicDays[publicDays.length - 1])} UTC`}
-        badge={simulated ? product('simulation') : undefined}
-        answer={presentation('discussionAnswer', {total: records.length, posts: records.length - commentCount,
-          comments: commentCount, first: formatDay(publicDays[0]), last: formatDay(publicDays[publicDays.length - 1])})} />
-      {interpretation}
+    <ResearchResultLayout className={styles.results} interpretation={interpretation} lead={{id: 'topic-results-heading',
+      question: community ? presentation('simulationQuestion') : presentation('discussionQuestion', {query: scope.query}),
+      scope: `${t(scope.source)} · ${formatDay(publicDays[0])} – ${formatDay(publicDays[publicDays.length - 1])} UTC`,
+      badge: simulated ? product('simulation') : undefined,
+      answer: presentation('discussionAnswer', {total: records.length, posts: records.length - commentCount,
+        comments: commentCount, first: formatDay(publicDays[0]), last: formatDay(publicDays[publicDays.length - 1])})}}>
       <div className={styles.grid}>
         <section className={styles.panel} aria-labelledby="topic-timeline-heading">
           <h3 id="topic-timeline-heading">{t('timeline')}</h3>
@@ -556,7 +199,7 @@ function ResearchResults({result, interpretation}: {result: ResearchResult; inte
           <p>{t(dataset ? 'civilMethodology' : scope.source === 'wikimedia' ? 'wikiMethodology' : scope.source === 'lemmy_fixture' ? 'ai.contemporaryLimits' : analysis ? 'methodologyFictional' : 'futureHelp')}</p>
         </section>
       </details>
-    </section>
+    </ResearchResultLayout>
   );
 }
 

@@ -61,6 +61,27 @@ try {
     return result.result.value;
   };
   await call('Network.enable'); await call('Page.enable'); await call('Runtime.enable');
+  async function expectUnsupported(selector, language) {
+    const button = JSON.stringify(selector + ' button');
+    const alert = JSON.stringify(selector + ' [role=alert]');
+    const labels = JSON.parse(readFileSync(new URL(`../messages/${language}.json`, import.meta.url), 'utf8'));
+    const message = labels.TopicResearch.ai.errors.interpretation_not_supported;
+    await waitFor(() => evaluate(`(()=>{const el=document.querySelector(${button});return el&&Object.keys(el).some(key=>key.startsWith('__reactProps$')&&typeof el[key].onClick==='function');})()`), 'hydrated unsupported AI action');
+    const before = responses.length;
+    await evaluate(`document.querySelector(${button}).click()`);
+    await waitFor(() => evaluate(`document.querySelector(${alert})?.textContent===${JSON.stringify(message)}`), 'localized unsupported interpretation');
+    const inference = responses.slice(before).filter(entry => new URL(entry.response.url).pathname === '/api/research-interpretation');
+    assert.equal(inference.length, 1);
+    assert.equal(inference[0].response.status, 422);
+    assert.deepEqual(JSON.parse((await call('Network.getResponseBody', {requestId: inference[0].requestId})).body),
+      {code: 'interpretation_not_supported'});
+    assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(selector + ' [data-testid=ai-generated-result]')})`), false);
+    assert.equal(await evaluate(`document.querySelector(${button}).disabled`), true);
+    const evidence = JSON.stringify(selector + ' details summary');
+    await evaluate(`document.querySelector(${evidence}).click()`);
+    assert.ok(await evaluate(`!!document.querySelector(${JSON.stringify(selector + ' details[open] ol li')})`));
+    console.log(`PASS unsupported interpretation (${language}) preserves inspectable evidence`);
+  }
   if (process.env.HISSIYAT_ACCEPTANCE_WORKSPACE === '1') {
     const screens = process.env.HISSIYAT_ACCEPTANCE_SCREENSHOT_DIR;
     async function shot(name) {
@@ -143,6 +164,11 @@ try {
         await open('/en/cases/comments', 1365, '.product-comments-grid');
         assert.ok(await evaluate('document.querySelector(".product-comments-grid").textContent.includes("2 of 100 comments")'));
         assert.ok(await evaluate('document.querySelector(".product-comments-grid").textContent.includes("1 of 76 comments")'));
+        await expectUnsupported('#case-ai-wages', 'en');
+        assert.ok(await evaluate('document.querySelector(".product-comments-grid").textContent.includes("2 of 100 comments")'));
+        assert.ok(await evaluate(`!!document.querySelector('a[href$="#historical-methods"]')`));
+        await open('/tr/cases/comments', 390, '.product-comments-grid');
+        await expectUnsupported('#case-ai-wages', 'tr');
         await open('/en/methods', 430, '#historical-methods');
         assert.equal(await evaluate('document.querySelector("#historical-methods").open'), false);
         await open('/en?source=simulation', 390, '#topic-research form');
@@ -177,28 +203,39 @@ try {
     }
 
     const csvPath = process.env.HISSIYAT_ACCEPTANCE_CSV_PATH;
-    if (csvPath) {
-      assert.ok(existsSync(csvPath));
+    if (csvPath || process.env.HISSIYAT_ACCEPTANCE_FICTIONAL_CSV === '1') {
+      const supplied = Boolean(csvPath);
+      const filePath = supplied ? csvPath : realpathSync(new URL('./fixtures/fictional-trends-turkish.csv', import.meta.url));
+      assert.ok(existsSync(filePath));
       await open('/tr?source=trends', 1365, '#topic-research input[type=file]');
       await waitFor(() => evaluate('(()=>{const el=document.querySelector("#topic-research input[type=file]");return !!el&&Object.keys(el).some(key=>key.startsWith("__reactProps$")&&typeof el[key].onChange==="function");})()'), 'CSV file picker');
+      if (!supplied) {
+        const link = 'https://trends.google.com/trends/explore?date=2025-01-05%202025-02-16&geo=TR&q=kurgusal%20ara%C5%9Ft%C4%B1rma';
+        await evaluate(`(()=>{const el=document.querySelector('#topic-research input[type=url]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(link)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+      }
       const doc = await call('DOM.getDocument');
       const file = await call('DOM.querySelector', {nodeId: doc.root.nodeId, selector: '#topic-research input[type=file]'});
-      await call('DOM.setFileInputFiles', {nodeId: file.nodeId, files: [csvPath]});
+      await call('DOM.setFileInputFiles', {nodeId: file.nodeId, files: [filePath]});
       await waitFor(() => evaluate('document.querySelector("#topic-research input[type=file]").files.length===1'), 'selected CSV');
       await evaluate('requestAnimationFrame(()=>{const check=document.querySelector("#topic-research input[type=checkbox]");if(!check.checked)check.click()})');
       await waitFor(() => evaluate('document.querySelector("#topic-research form").checkValidity()'), 'valid import form');
       await evaluate('document.querySelector("#topic-research form").requestSubmit()');
-      await waitFor(() => evaluate('!!document.querySelector(".trend-plot svg") && !!document.querySelector("#trends-import-result")'), 'actual Explore chart');
-      assert.ok(await evaluate('document.querySelector("#trends-import-result").textContent.includes("yapay zeka")'));
+      const csvState = await waitFor(() => evaluate(`(() => {
+        if (document.querySelector('.trend-plot svg') && document.querySelector('#trends-import-result')) return 'chart';
+        const error = document.querySelector('#topic-research [role=status] [class*=feedback]');
+        return error && !document.querySelector('#topic-research button[type=submit]').disabled ? 'import_error' : null;
+      })()`), 'actual Explore chart');
+      assert.equal(csvState, 'chart');
+      assert.ok(await evaluate(`document.querySelector('#trends-import-result').textContent.includes(${JSON.stringify(supplied ? 'yapay zeka' : 'kurgusal araştırma')})`));
       assert.ok(await evaluate('document.querySelector("#trends-interpretation").textContent.includes("veri boşlukları")'));
-      assert.ok(await evaluate('document.querySelector("#trends-import-result").closest("header").textContent.includes("8 Eyl")'));
+      if (supplied) assert.ok(await evaluate('document.querySelector("#trends-import-result").closest("header").textContent.includes("8 Eyl")'));
       await evaluate('document.querySelector("#trends-import-chart").scrollIntoView({block:"start"})');
       await shot('hissiyat-results-trends-chart-tr');
       const csv = await generate('#csv-ai-TR', 'tr', 'google_trends_csv');
       assert.equal(csv.result.scope.geography, 'TR');
-      assert.equal(csv.result.scope.start_date, '2026-09-01');
-      assert.equal(csv.result.scope.end_date, '2026-10-31');
-      assert.equal(csv.evidence_package.facts.find(fact => fact.metric === 'csv_coverage').values.observations, 61);
+      assert.equal(csv.result.scope.start_date, supplied ? '2026-09-01' : '2025-01-05');
+      assert.equal(csv.result.scope.end_date, supplied ? '2026-10-31' : '2025-02-16');
+      assert.equal(csv.evidence_package.facts.find(fact => fact.metric === 'csv_coverage').values.observations, supplied ? 61 : 5);
       await shot('hissiyat-results-trends-ai-tr');
     }
   } else if (process.env.HISSIYAT_ACCEPTANCE_POLIS === '1') {
@@ -239,6 +276,10 @@ try {
         console.log('PASS empty Pol.is scope omits the chart and interpretation action');
         continue;
       }
+      if (!real) {
+        await expectUnsupported('#ai-research-interpretation', language);
+        continue;
+      }
       const started = Date.now();
       await evaluate('document.querySelector("#ai-research-interpretation button").click()');
       await waitFor(() => evaluate('!!document.querySelector("#ai-research-interpretation [data-testid=ai-generated-result], #ai-research-interpretation [role=alert]")'), 'local Polis interpretation', 180000);
@@ -248,9 +289,10 @@ try {
       assert.equal(inference.response.status, 200);
       const report = JSON.parse((await call('Network.getResponseBody', {requestId: inference.requestId})).body);
       assert.equal(report.model, 'hissiyat-qwen3-1.7b');
+      assert.equal(report.prompt_version, 'research_interpretation_v2');
       assert.equal(report.result.language, language);
       assert.equal(report.package_id, result.evidence_package.package_id);
-      assert.equal(report.result.status, insufficient ? 'insufficient' : 'exploratory');
+      assert.equal(report.result.status, 'exploratory');
       assert.ok(report.result.findings.every(finding => result.evidence_package.facts.some(fact =>
         fact.id === finding.evidence_id && fact.metric === (insufficient ? 'polis_limits' : 'polis_votes'))));
       if (real) {
@@ -373,9 +415,7 @@ try {
     for(const [question,language] of (process.env.HISSIYAT_ACCEPTANCE_HISTORICAL_TR==='1' ? [['wages','tr']] : [['wages','en'],['job_opportunities','en']])){
       await call('Page.navigate', {url: baseUrl + '/' + language + '/cases/comments'});
       await waitFor(() => evaluate('!!document.querySelector('+JSON.stringify('#case-ai-'+question+' button')+')'), 'historical case AI');
-      const data=await generate('#case-ai-'+question,'historical '+question,language);
-      assert.equal(data.result.scope.start_date,'2015-01-01');assert.equal(data.result.scope.geography,'UNKNOWN');
-      assert.equal(data.evidence_package.fictional,false);assert.equal(data.result.findings.length,3);
+      await expectUnsupported('#case-ai-'+question, language);
     }
     if(process.env.HISSIYAT_ACCEPTANCE_HISTORICAL_TR!=='1') {
     const messages=await navigate('en');
@@ -384,9 +424,7 @@ try {
     await inputValue('#topic-research input[type=text]','printing');
     await evaluate('document.querySelector("#topic-research button[type=submit]").click()');
     await waitFor(()=>evaluate('!!document.querySelector("#ai-research-interpretation button")'),'insufficient sample');
-    const weak=await generate('#ai-research-interpretation','fictional insufficient evidence','en');
-    assert.equal(weak.result.status,'insufficient');assert.equal(weak.evidence_package.fictional,true);
-    assert.ok(!weak.result.findings.some(f=>f.kind==='exploratory'));
+    await expectUnsupported('#ai-research-interpretation', 'en');
     }
   } else {
   for (const [language, query, expected, status] of [['tr', 'community services', 16, 'exploratory'], ['en', 'printing', 2, 'insufficient']]) {
@@ -410,25 +448,8 @@ try {
     assert.equal(evidence.scope.analyzed_documents, expected);
     assert.equal(evidence.fictional, true);
     assert.equal(evidence.status, status);
-    const started = Date.now();
-    await evaluate('document.querySelector("#ai-research-interpretation button").click()');
-    await waitFor(() => evaluate('!!document.querySelector("[data-testid=ai-generated-result]") || !!document.querySelector("#ai-research-interpretation [role=alert]")'), 'real local model result', 180000);
-    const error = await evaluate('document.querySelector("#ai-research-interpretation [role=alert]")?.textContent');
-    assert.ok(!error, error);
-    const inference = responses.filter(entry => new URL(entry.response.url).pathname === '/api/research-interpretation').at(-1);
-    assert.equal(inference.response.status, 200);
-    const generated = JSON.parse((await call('Network.getResponseBody', {requestId: inference.requestId})).body);
-    assert.equal(generated.model, 'hissiyat-qwen3-1.7b');
-    assert.equal(generated.package_id, evidence.package_id);
-    assert.equal(generated.result.language, language);
-    assert.equal(generated.result.status, status);
-    assert.equal(generated.result.scope.analyzed_documents, expected);
-    assert.ok(generated.result.findings.every(finding => evidence.facts.some(fact => fact.id === finding.evidence_id && fact.kind === finding.kind)));
-    assert.ok(await evaluate('Array.from(document.querySelectorAll("[data-testid=ai-generated-result] a")).every(link=>!!document.getElementById(link.hash.slice(1)))'));
-    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'));
-    assert.ok(!await evaluate('document.body.textContent.includes("MISSING_MESSAGE")'));
-    console.log('PASS ' + JSON.stringify({language, mode: generated.result.scope.mode, documents: expected, status,
-      realModel: generated.model, seconds: Math.round((Date.now() - started) / 1000), overview: generated.result.overview.text}));
+    assert.equal(evidence.scope.source, 'fictional');
+    await expectUnsupported('#ai-research-interpretation', language);
   }
   }
   if (productionUrl) {

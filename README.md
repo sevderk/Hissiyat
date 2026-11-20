@@ -22,12 +22,34 @@ before opening the workspace. Missing dependencies and incompatible listeners
 produce a specific error. Existing default development services can stay running
 on ports 3000 and 8000. Use `-WebPort`, `-ApiPort` or `-ModelPort` to choose other
 free loopback ports and `-NoOpenBrowser` for checks without opening a window.
+Use `-WithoutModel` to disable Qwen for the workspace, including when a model
+is already listening locally. Results, evidence and NMF remain available. To
+switch modes, restart that workspace or choose free `-WebPort` and `-ApiPort`
+values. Different web ports use separate Next.js development outputs.
 
-Choose **Cases** for the preserved Pol.is and Civil Comments findings. Under
-**Research**, select the Explore CSV example, provide your original export and
-confirm that it matches the Explore link. Use the clearly labeled simulation
-for interactive posts and comments. Select **Interpret with AI** on a supported
-result. **Methods** holds the model comparisons and detailed validation.
+Choose **Choose a research question** to see which sources can answer it.
+**Sources** includes the prepared Pol.is and Civil Comments cases and the
+official Google Trends API readiness status. For **Search interest**, select
+**Import CSV**, provide the original export and confirm that it matches the
+Explore link. A saved draft and a finished result can be reopened in the same
+browser session. **Results** lists previous runs, with scope and evidence kept
+in local server memory for up to 24 hours. **Simulation lab** runs fictional
+posts and comments through the same result history and contains the optional
+local text analysis tool. **Methods** holds the model comparisons and detailed
+validation. Select **Interpret with AI** on an eligible result when Qwen is ready.
+
+The automatic Trends path supports scope validation and requires a reviewed
+measurement and display profile plus a single-use owner-approved scope.
+Live enablement awaits clarification and authorized acceptance. See
+[B2 workspace behavior and test setup](docs/research-workspace.md).
+
+For the current discovery-flow browser check, run
+`node scripts/verify-research-entry.mjs` from `frontend` against a standard
+loopback workspace. Set `FRONTEND_BASE_URL` for a different port. The script uses
+a fictional CSV export and checks existing B0 restrictions. Set
+`HISSIYAT_B1_VERIFY_MODEL=1` to include the existing local Qwen in the test.
+See the [B3 route and interaction matrix](docs/research-workspace.md#b3-chrome-acceptance)
+for the expanded stabilization and real-model checks.
 
 The launcher grants no live-provider permissions, configures the workspace
 backend independently of the project's `.env`, and works without Docker or PostgreSQL. It starts

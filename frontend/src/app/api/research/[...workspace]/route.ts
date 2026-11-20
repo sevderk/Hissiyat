@@ -1,0 +1,123 @@
+import {createHash} from 'node:crypto';
+import {NextResponse, type NextRequest} from 'next/server';
+import {isLocalCatalogRequest} from '@/lib/research-catalog-server';
+import {parseCsvStudy} from '@/lib/imported-evidence';
+import {readExploreLink, TrendsCsvError} from '@/lib/trends-csv';
+import {interpretationVersion, projectAIInterpretation, projectEvidencePackage} from '@/lib/research-interpretation';
+
+const noStore = {'Cache-Control': 'no-store'};
+const sessionCookie = 'hissiyat_research_session';
+const sessionHeader = 'X-Hissiyat-Workspace-Session';
+const id = '[a-f0-9]{32}';
+const routes: Record<string, RegExp> = {
+  GET: new RegExp(`^(runs|runs/${id}|drafts/${id}|cases/polis|capabilities)$`),
+  POST: new RegExp(`^(drafts|runs|runs/${id}/(cancel|interpretation)|cases/polis/interpretation)$`),
+  PATCH: new RegExp(`^drafts/${id}$`),
+  DELETE: new RegExp(`^runs/${id}$`),
+};
+const fail = (status: number, code: string) => NextResponse.json({code}, {status, headers: noStore});
+const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+async function readBody(request: NextRequest, limit: number) {
+  if (!request.body || request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
+      || request.headers.has('content-encoding')) throw new Error('invalid_input');
+  const chunks = [];
+  let size = 0;
+  let timeout = false;
+  const reader = request.body.getReader();
+  const timer = setTimeout(() => {timeout = true; void reader.cancel().catch(() => {});}, 8000);
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) {
+        void reader.cancel().catch(() => {});
+        throw new Error('too_large');
+      }
+      chunks.push(value);
+    }
+    if (timeout) throw new Error('invalid_input');
+    const result: unknown = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks)));
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('invalid_input');
+    return result as Record<string, unknown>;
+  } finally {
+    clearTimeout(timer);
+    reader.releaseLock();
+  }
+}
+
+async function workspace(request: NextRequest, {params}: {params: Promise<{workspace: string[]}>}) {
+  const path = (await params).workspace.join('/');
+  const method = request.method;
+  if (!isLocalCatalogRequest(request.headers) || request.nextUrl.search || !routes[method]?.test(path)) return fail(404, 'not_found');
+  if (method !== 'GET' && request.headers.get('origin') !== `http://${request.headers.get('host')}`) return fail(403, 'forbidden');
+  const port = process.env.HISSIYAT_LOCAL_RESEARCH_PORT ?? process.env.HISSIYAT_LOCAL_ANALYSIS_PORT ?? '8000';
+  if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return fail(503, 'backend_unavailable');
+  const localApi = `http://127.0.0.1:${port}/api/v1/local`;
+  const incoming = request.cookies.get(sessionCookie)?.value;
+  const headers: Record<string, string> = {'X-Hissiyat-Local-Research': '1'};
+  if (incoming && new RegExp(`^${id}$`).test(incoming)) headers[sessionHeader] = incoming;
+  let body;
+  try {
+    if (method === 'PATCH' || (method === 'POST' && !path.endsWith('/cancel'))) {
+      body = await readBody(request, path === 'runs' ? 400 * 1024 : 4096);
+      headers['Content-Type'] = 'application/json';
+    }
+    if (method === 'PATCH' && body?.scope && typeof body.scope === 'object' && 'source' in body.scope && body.scope.source === 'explore') {
+      const scope = body.scope;
+      if (!('url' in scope) || typeof scope.url !== 'string' || !('sha256' in scope)
+          || typeof scope.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(scope.sha256)
+          || Object.keys(scope).length !== 3) return fail(400, 'invalid_input');
+      body.scope = {source: 'explore', ...readExploreLink(scope.url), sha256: scope.sha256};
+    }
+    if (path === 'runs' && method === 'POST') {
+      if (!body || Object.keys(body).some(key => !['draft_id', 'version', 'permission', 'csv_base64', 'url'].includes(key))) return fail(400, 'invalid_input');
+      if (body.permission !== true) return fail(400, 'permission_required');
+      const {url, csv_base64, ...submission} = body;
+      if (typeof csv_base64 === 'string' && typeof url === 'string') body = {...submission, csv: parseCsvStudy(csv_base64, url, sha)};
+      else if (url !== undefined || csv_base64 !== undefined) return fail(400, 'invalid_input');
+    }
+  } catch (error) {
+    const code = error instanceof TrendsCsvError ? `csv_${error.code}`
+      : error instanceof Error && error.message === 'too_large' ? 'too_large'
+      : error instanceof Error && error.message === 'file' ? 'csv_file' : 'invalid_input';
+    return fail(code === 'too_large' ? 413 : 400, code);
+  }
+  try {
+    if (path.endsWith('/interpretation')) {
+      if (!body || !/^[a-f0-9]{32}$/.test(String(body.package_id)) || (body.language !== 'en' && body.language !== 'tr')) return fail(400, 'invalid_input');
+      const capability = await fetch(`${localApi}/interpretation/status`, {
+        method: 'HEAD', headers: {'X-Hissiyat-Local-Research': '1'}, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(2500),
+      });
+      if (!capability.ok || capability.headers.get('X-Hissiyat-Interpretation-Version') !== interpretationVersion) return fail(503, 'setup_required');
+    }
+    const upstream = await fetch(`${localApi}/workspace/${path}`, {
+      method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
+      signal: AbortSignal.timeout(path.endsWith('/interpretation') ? 160000 : 10000),
+    });
+    const value = await upstream.json();
+    let output = value;
+    if (upstream.ok && path.endsWith('/interpretation')) {
+      const evidence = projectEvidencePackage(value?.evidence_package);
+      const language = body?.language;
+      const interpretation = evidence && evidence.package_id === body?.package_id && (language === 'tr' || language === 'en')
+        && projectAIInterpretation(value, evidence, language);
+      if (!interpretation) return fail(422, 'invalid_model_output');
+      output = {...interpretation, evidence_package: evidence};
+    }
+    const response = NextResponse.json(output, {status: upstream.status, headers: noStore});
+    const token = upstream.headers.get(sessionHeader);
+    if (upstream.status === 201 && path === 'drafts' && token && token !== incoming && new RegExp(`^${id}$`).test(token)) {
+      response.cookies.set(sessionCookie, token, {httpOnly: true, sameSite: 'strict', path: '/', maxAge: 86400});
+    }
+    return response;
+  } catch {
+    return fail(503, 'backend_unavailable');
+  }
+}
+
+export const GET = workspace;
+export const POST = workspace;
+export const PATCH = workspace;
+export const DELETE = workspace;

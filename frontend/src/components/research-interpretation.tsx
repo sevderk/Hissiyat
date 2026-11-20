@@ -3,11 +3,11 @@
 import {useEffect, useRef, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {projectAIInterpretation, projectEvidencePackage, type AIInterpretation, type EvidenceFact, type EvidencePackage} from '@/lib/research-interpretation';
-import type {ImportedEvidenceInput} from '@/lib/imported-evidence';
 import {evidenceLabels} from '@/lib/expression-evidence';
+import {workspaceRequest} from '@/lib/research-workspace';
 import styles from './topic-research.module.css';
 
-const errorCodes = ['model_unavailable', 'model_mismatch', 'backend_unavailable', 'setup_required', 'model_timeout', 'unsupported_claim', 'invalid_model_output', 'evidence_expired', 'busy', 'invalid_input', 'invalid_evidence', 'local_address_required', 'no_matching_evidence'] as const;
+const errorCodes = ['model_disabled', 'model_unavailable', 'model_mismatch', 'backend_unavailable', 'setup_required', 'model_timeout', 'unsupported_claim', 'invalid_model_output', 'evidence_expired', 'busy', 'invalid_input', 'invalid_evidence', 'local_address_required', 'no_matching_evidence', 'interpretation_not_supported'] as const;
 type ErrorCode = typeof errorCodes[number];
 
 async function failureCode(response: Response, fallback: ErrorCode): Promise<ErrorCode> {
@@ -77,92 +77,91 @@ function FactObservation({fact}: {fact: EvidenceFact}) {
   }
 }
 
-export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-research-interpretation'}:
-  {evidence?: EvidencePackage; input?: ImportedEvidenceInput; id?: string}) {
+export function ResearchInterpretationAI({evidence: supplied, runId, caseId, id = 'ai-research-interpretation'}:
+  ({evidence: EvidencePackage; runId: string; caseId?: never} | {caseId: 'polis'; evidence?: never; runId?: never}) & {id?: string}) {
   const t = useTranslations('TopicResearch.ai');
   const locale = useLocale() as 'tr' | 'en';
   const resultText = useTranslations('ResultPresentation');
-  const [report, setReport] = useState<AIInterpretation | null>(null);
+  const [accepted, setReport] = useState<AIInterpretation | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ErrorCode | null>(null);
   const [prepared, setPrepared] = useState<EvidencePackage | null>(null);
   const [connection, setConnection] = useState<'checking' | 'ready' | ErrorCode>('checking');
+  const [statusRequest, setStatusRequest] = useState(0);
   const evidence = supplied ?? prepared;
   const abort = useRef<AbortController | null>(null);
   const catalogue = useRef<HTMLDetailsElement | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/api/research-interpretation/status', {cache: 'no-store', signal: controller.signal})
+    fetch('/api/research-interpretation/status', {cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)])})
       .then(async response => {
         const {status} = await response.json();
         if (!controller.signal.aborted) setConnection(status === 'ready' ? 'ready' :
           errorCodes.find(code => code === status) ?? (location.hostname === '127.0.0.1' ? 'setup_required' : 'local_address_required'));
       }).catch(() => {if (!controller.signal.aborted) setConnection('backend_unavailable');});
     return () => controller.abort();
-  }, []);
+  }, [statusRequest]);
+  useEffect(() => {
+    if (!caseId) return;
+    const controller = new AbortController();
+    workspaceRequest<unknown>(`cases/${caseId}`, {method: 'GET', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])})
+      .then(value => {
+        if (controller.signal.aborted) return;
+        const candidate = projectEvidencePackage(value);
+        if (candidate?.scope.source === caseId && !candidate.fictional) setPrepared(candidate);
+        else setError('invalid_evidence');
+      }).catch(() => {if (!controller.signal.aborted) setError('backend_unavailable');});
+    return () => controller.abort();
+  }, [caseId, statusRequest]);
   const anchor = (id: string) => `ai-evidence-${evidence?.package_id}-${id}`;
   const cite = (id: string) => <a href={`#${anchor(id)}`} onClick={() => { if (catalogue.current) catalogue.current.open = true; }}>{id}</a>;
   async function generate() {
-    if ((!evidence && !input) || pending) return;
-    setError(null); setReport(null); setPending(true);
-    abort.current = new AbortController();
+    if (!evidence || pending || connection !== 'ready') return;
+    setError(null); setPending(true);
+    const controller = new AbortController();
+    abort.current = controller;
     try {
-      let active = evidence;
-      if (input) {
-        const upload = input.source !== 'csv' ? input : {source: 'csv', url: input.url, region: input.region, mode: input.mode,
-          csv_base64: btoa(Array.from(new Uint8Array(await input.file.arrayBuffer()), byte => String.fromCharCode(byte)).join(''))};
-        const response = await fetch('/api/research-evidence', {method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(upload), cache: 'no-store', redirect: 'error', signal: abort.current.signal});
-        if (!response.ok) {setError(await failureCode(response, 'invalid_evidence')); return;}
-        active = projectEvidencePackage(await response.json());
-        if (!active || input.source === 'csv' && (active.scope.source !== 'google_trends_csv' || active.scope.geography !== input.region) ||
-            input.source === 'historical' && (active.scope.source !== 'civil_comments' || active.scope.query !== input.question) ||
-            input.source === 'polis_case' && (active.scope.source !== 'polis' || active.fictional)) {
-          setError('invalid_evidence'); return;
-        }
-        setPrepared(active);
-      }
-      if (!active) {setError('evidence_expired'); return;}
-      const response = await fetch('/api/research-interpretation', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({package_id: active.package_id, language: locale}), cache: 'no-store', redirect: 'error',
-        signal: AbortSignal.any([abort.current.signal, AbortSignal.timeout(165000)])});
+      const endpoint = runId ? `/api/research/runs/${runId}/interpretation`
+        : `/api/research/cases/${caseId}/interpretation`;
+      const response = await fetch(endpoint, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({package_id: evidence.package_id, language: locale}), cache: 'no-store', redirect: 'error',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(165000)])});
       if (!response.ok) {
         setError(await failureCode(response, 'backend_unavailable'));
       } else {
-        const checked = projectAIInterpretation(await response.json(), active, locale);
+        const checked = projectAIInterpretation(await response.json(), evidence, locale);
         if (checked) setReport(checked);
         else setError('invalid_model_output');
       }
     } catch (failure) {
-      if (!abort.current.signal.aborted) setError(failure instanceof DOMException && failure.name === 'TimeoutError' ? 'model_timeout' : 'backend_unavailable');
+      if (!controller.signal.aborted) setError(failure instanceof DOMException && failure.name === 'TimeoutError' ? 'model_timeout' : 'backend_unavailable');
     }
     finally { setPending(false); }
   }
   const displayedError = error ?? (connection !== 'ready' && connection !== 'checking' ? connection : null);
-  const interpretation = report?.result;
-  const clauses = interpretation?.answer ?? (interpretation ? [
-    interpretation.overview, ...interpretation.findings.map(finding => ({evidence_id: finding.evidence_id,
-      text: finding.interpretation.replace(/^(Keşifsel|Exploratory): /u, '')})),
-    ...interpretation.uncertainties,
-  ] : []);
-  const diagnostics = evidence?.facts.find(fact => fact.metric === 'historical_clusters')?.id;
-  const paragraph = [...new Set(clauses.filter(clause => clause.evidence_id !== diagnostics).map(clause => clause.text))].join(' ');
-  return <section id={id} className={`${styles.panel} ${styles.aiPanel}`} aria-labelledby={`${id}-heading`} aria-busy={pending}>
+  const report = accepted && evidence ? projectAIInterpretation(accepted, evidence, locale) : null;
+  const clauses = report?.result.answer ?? [];
+  const paragraph = clauses.map(clause => clause.text).join(' ');
+  return <section id={id} className={`${styles.panel} ${styles.aiPanel}`} aria-labelledby={`${id}-heading`} aria-busy={pending} data-model-status={connection}>
     <div className="result-ai-heading">
-      <h3 id={`${id}-heading`}>{t('title')}{input?.source === 'csv' && (
-        ' · ' + (input.region === 'worldwide' ? t('worldwide') : new Intl.DisplayNames(locale, {type: 'region'}).of(input.region))
-      )}</h3>
-      {(input || evidence) && <button type="button" className={styles.aiGenerate} onClick={generate} disabled={pending}>
-        {t(pending ? 'loading' : 'generate')}
+      <h3 id={`${id}-heading`}>{t('title')}{evidence?.scope.source === 'google_trends_csv' && (' · ' + (evidence.scope.geography === 'worldwide'
+        ? t('worldwide') : new Intl.DisplayNames(locale, {type: 'region'}).of(evidence.scope.geography)))}</h3>
+      {evidence && <button type="button" className={styles.aiGenerate} onClick={generate} disabled={pending || connection !== 'ready' || error === 'interpretation_not_supported'}>
+        {t(pending ? 'loading' : error && connection === 'ready' ? 'retryGeneration' : 'generate')}
       </button>}
     </div>
+    {connection === 'checking' && !pending && <p role="status">{t('checkingModel')}</p>}
     {pending && <p role="status">{t('waiting')}</p>}
-    {displayedError && !pending && <p role="alert">{displayedError === 'no_matching_evidence' ? resultText('noMatches') : t(`errors.${displayedError}`)}</p>}
+    {displayedError && !pending && <p role={displayedError === 'model_disabled' ? 'status' : 'alert'}>
+      {displayedError === 'no_matching_evidence' ? resultText('noMatches') : t(`errors.${displayedError}`)}</p>}
+    {!pending && (connection !== 'ready' && connection !== 'checking' && connection !== 'model_disabled' ||
+      !!caseId && !evidence && !!error) && <button type="button" className="product-secondary" onClick={() => {
+        setConnection('checking'); setError(null); setStatusRequest(value => value + 1);
+      }}>{t('checkModelAgain')}</button>}
     {report && <div data-testid="ai-generated-result" aria-live="polite">
-      {report.result.status === 'insufficient' && <p className={styles.hint}>{t(evidence?.scope.family === 'opinion_votes' ? 'polisInsufficient' : 'insufficient')}</p>}
       <p className="result-prose result-ai-paragraph" data-testid="ai-research-paragraph" lang={locale}>{paragraph}</p>
-      <p className={styles.hint}>{resultText(report.prompt_version === 'research_interpretation_v2' ? 'boundedAi' : 'localAi')}</p>
+      <p className={styles.hint}>{resultText('boundedAi')}</p>
     </div>}
     {evidence && (
       <details ref={catalogue} className={styles.evidenceDetails}>
@@ -170,8 +169,6 @@ export function ResearchInterpretationAI({evidence: supplied, input, id = 'ai-re
         <p className={styles.hint}>{t('observations')}</p>
         {report && <ul className={styles.aiReferences}>{clauses.map((clause, index) =>
           <li key={index} lang={locale}>{clause.text} {cite(clause.evidence_id)}</li>)}</ul>}
-        {!!report?.result.questions.length && <div><h4>{t('questions')}</h4>{report.result.questions.map(note =>
-          <p key={note.evidence_id} lang={locale}>{note.text} {cite(note.evidence_id)}</p>)}</div>}
         <ol className={styles.explorer}>{evidence.facts.map(fact => <li key={fact.id} id={anchor(fact.id)}>
           <strong>{fact.id} · {t(`kinds.${fact.kind}`)}</strong>
           <FactObservation fact={fact} />

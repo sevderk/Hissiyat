@@ -13,6 +13,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--model-port", type=int, default=8091)
+    parser.add_argument("--without-model", action="store_true")
     parser.add_argument("--minilm", type=Path)
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
@@ -20,6 +21,7 @@ def main() -> None:
     settings = Settings(
         _env_file=None, environment="development", local_research="1", local_interpretation="1",
         local_text_analysis="1", local_interpretation_port=args.model_port, local_analysis_model_dir=args.minilm,
+        local_interpretation_model_disabled=args.without_model,
         database_name=None, database_user=None, database_password=None, google_trends_api_key=None,
         google_trends_approved_request=None, google_trends_summary_contract=None,
         civil_approved_request=None, lemmy_approved_request=None,

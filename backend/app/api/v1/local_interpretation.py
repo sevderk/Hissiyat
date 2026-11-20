@@ -6,13 +6,14 @@ from typing import Annotated, Literal
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from app.api.v1.local_research import LOOPBACK, reply
-from app.core.local_interpretation import MODEL_ALIAS, NoRedirect, InterpretationError, generate_interpretation, has_matching_evidence
+from app.core.local_interpretation import (MODEL_ALIAS, PROMPT_VERSION, InterpretationError, NoRedirect,
+                                           generate_interpretation, require_v2_plan)
 from app.core.imported_evidence import CsvSummary, HistoricalInput, PolisCaseInput, csv_evidence, historical_evidence, polis_case_evidence
 
 router = APIRouter()
@@ -34,14 +35,19 @@ def model_status(port: int) -> str:
 
 
 @router.get("/local/interpretation/status", include_in_schema=False)
+@router.head("/local/interpretation/status", include_in_schema=False)
 async def interpretation_status(request: Request):
     headers = request.headers
     if (request.client is None or request.client.host != "127.0.0.1" or request.url.query
             or not LOOPBACK.fullmatch(headers.get("host", "")) or headers.get("x-hissiyat-local-research") != "1"
             or any(name in headers for name in ("origin", "sec-fetch-site", "forwarded", "x-forwarded-for", "x-real-ip"))):
         return reply(404, {"code": "not_found"})
-    status = await run_in_threadpool(model_status, request.app.state.settings.local_interpretation_port)
-    return reply(200, {"status": status})
+    if request.method == "HEAD":
+        return Response(headers={"Cache-Control": "no-store", "X-Hissiyat-Interpretation-Version": PROMPT_VERSION})
+    settings = request.app.state.settings
+    status = ("model_disabled" if settings.local_interpretation_model_disabled
+              else await run_in_threadpool(model_status, settings.local_interpretation_port))
+    return reply(200, {"status": status, "prompt_version": PROMPT_VERSION})
 
 
 @router.post("/local/evidence", include_in_schema=False)
@@ -107,17 +113,24 @@ async def interpret(request: Request):
     package = retained
     if submission.package_id != package.package_id:
         return reply(409, {"code": "evidence_expired"})
-    if not has_matching_evidence(package):
-        return reply(422, {"code": "no_matching_evidence"})
+    try:
+        require_v2_plan(package, submission.language)
+    except InterpretationError as error:
+        return reply(422, {"code": error.code})
+    if request.app.state.settings.local_interpretation_model_disabled:
+        return reply(503, {"code": "model_disabled"})
     if getattr(request.app.state, "text_analysis_busy", False):
         return reply(429, {"code": "busy"})
     request.app.state.text_analysis_busy = True
     try:
         result = await run_in_threadpool(generate_interpretation, package, submission.language,
                                          request.app.state.settings.local_interpretation_port)
+        if result.get("prompt_version") != PROMPT_VERSION or result.get("verification") != "evidence_bound_clause_allowlist":
+            return reply(422, {"code": "invalid_model_output"})
         return reply(200, {**result, "evidence_package": package.model_dump()})
     except InterpretationError as error:
-        status = 504 if error.code == "model_timeout" else 422 if error.code in ("unsupported_claim", "invalid_model_output") else 503
+        status = 504 if error.code == "model_timeout" else 422 if error.code in (
+            "unsupported_claim", "invalid_model_output", "interpretation_not_supported", "no_matching_evidence") else 503
         return reply(status, {"code": error.code})
     except Exception:
         return reply(503, {"code": "model_unavailable"})

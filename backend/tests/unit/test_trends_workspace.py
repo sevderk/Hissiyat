@@ -154,3 +154,32 @@ def test_installed_sdk_uses_exact_guide_arguments_with_fictional_discovery(monke
     assert {name: query[name][0] for name in params} == dict(zip(params, ("career", "TR", "2026-09", "2026-10")))
     assert session.mount.call_args.args[1].max_retries.total == 0
     assert KEY not in caplog.text and "fixture-graph" not in caplog.text
+
+
+def test_catalog_status_is_read_only_and_reports_configuration_without_scope_or_key(graph):
+    path = ENDPOINT + "/catalog-status"
+    with client() as local:
+        assert local.get(path).status_code == 404
+        assert local.get(path, headers={**HEADERS, "Origin": "https://external.invalid"}).status_code == 404
+        assert local.get(path + "?term=career", headers=HEADERS).status_code == 404
+        response = local.get(path, headers=HEADERS)
+        assert response.json() == {"credential_configured": True, "scope_armed": True}
+        assert response.headers["cache-control"] == "no-store"
+        assert KEY not in response.text and "career" not in response.text
+        graph.assert_not_called()
+        assert local.post(ENDPOINT, headers=HEADERS, json=SCOPE).status_code == 200
+        assert local.get(path, headers=HEADERS).json() == {"credential_configured": True, "scope_armed": False}
+        graph.assert_called_once()
+
+
+@pytest.mark.parametrize("overrides, expected", [
+    ({"environment": "production"}, 404), ({"local_research": "0"}, 404),
+    ({"google_trends_api_key": None, "google_trends_approved_request": None}, 200),
+])
+def test_catalog_status_keeps_production_and_default_credential_boundaries(graph, overrides, expected):
+    with client(**overrides) as local:
+        response = local.get(ENDPOINT + "/catalog-status", headers=HEADERS)
+        assert response.status_code == expected
+        if expected == 200:
+            assert response.json() == {"credential_configured": False, "scope_armed": False}
+    graph.assert_not_called()

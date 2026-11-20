@@ -1,7 +1,6 @@
 """Offline acceptance of the adapter's protected analysis path."""
 
 from copy import deepcopy
-from io import BytesIO
 import json
 from unittest.mock import MagicMock
 
@@ -70,23 +69,16 @@ def test_bridge_retains_counts_and_withholds_text_even_with_prompt_injection(mon
 def test_contemporary_verifier_withholds_unsupported_claims(monkeypatch, text):
     request = scope()
     package = build_evidence(request, research.run_research(request))
-    draft = {"overview": "This sample contains 16 analyzed documents.", "findings": [text],
-             "uncertainty": "The demographics of this sample are unknown.",
-             "question": "What evidence would clarify this sample?"}
+    def select(messages, schema, _port):
+        prompt = json.dumps(messages)
+        assert all(marker not in prompt for marker in ("topic_partition", "community services", "discussion.example.invalid"))
+        return {**{key: field["enum"][0] for key, field in schema["properties"].items()}, "answer": text}
 
-    class Response(BytesIO):
-        status = 200
-
-    transport = MagicMock()
-    transport.open.return_value = Response(json.dumps({"model": ai.MODEL_ALIAS, "choices": [
-        {"finish_reason": "stop", "message": {"content": json.dumps(draft)}}]}).encode())
-    monkeypatch.setattr(ai, "build_opener", lambda *_: transport)
+    model = MagicMock(side_effect=select)
+    monkeypatch.setattr(ai, "request_model", model)
     with pytest.raises(ai.InterpretationError, match="unsupported_claim"):
         ai.generate_interpretation(package, "en", 8091)
-    prompt = transport.open.call_args.args[0].data
-    assert b"topic_partition" not in prompt and b"community services" not in prompt
-    assert b"discussion.example.invalid" not in prompt
-    assert transport.open.call_count == 1
+    model.assert_called_once()
 
 
 def test_single_comment_sample_abstains_from_themes():

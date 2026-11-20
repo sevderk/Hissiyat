@@ -2,7 +2,6 @@
 from copy import deepcopy
 import json
 from unittest.mock import MagicMock
-from io import BytesIO
 
 from fastapi.testclient import TestClient
 import pytest
@@ -10,7 +9,6 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.imported_evidence import CsvSummary, csv_evidence, historical_evidence, polis_case_evidence
-from app.core.local_interpretation import InterpretationError, check_numbers
 from app.core import local_interpretation as ai
 from app.main import create_app
 
@@ -72,18 +70,36 @@ def test_pinned_historical_report_preserves_policy_denominators_and_weak_cluster
     expressions = next(f for f in package.facts if f.metric == 'historical_expressions')
     assert expressions.values['updated'] == hits and expressions.values['paired_updated'] == 0
     assert any(f.metric == 'topic_validity' and f.kind == 'insufficient' for f in package.facts)
-    check_numbers(f'The rules matched {hits} of {new} documents.', expressions)
-    with pytest.raises(InterpretationError):
-        check_numbers(f'The rules matched {new} of {hits} documents.', expressions)
     serialized = package.model_dump_json()
     assert 'author_id' not in serialized and '"text"' not in serialized
 
 
-def test_index_units_cannot_be_reported_as_search_counts():
-    fact = next(f for f in csv_evidence(parse(summary())).facts if f.metric == 'csv_extremes')
-    check_numbers('The peak index is 10.', fact)
-    with pytest.raises(InterpretationError): check_numbers('The peak is 10 searches.', fact)
-    with pytest.raises(InterpretationError): check_numbers('The peak is 10%.', fact)
+@pytest.mark.parametrize("replacement", ["10 searches", "10%", "10 index points on September 1, 2026"])
+def test_csv_v2_rejects_wrong_unit_or_date(monkeypatch, replacement):
+    package = csv_evidence(parse(summary()))
+
+    def select(_messages, schema, _port):
+        chosen = {key: field["enum"][0] for key, field in schema["properties"].items()}
+        chosen["extremes"] = f"The highest observed value was {replacement}."
+        return chosen
+
+    monkeypatch.setattr(ai, "request_model", select)
+    with pytest.raises(ai.InterpretationError, match="^unsupported_claim$"):
+        ai.generate_interpretation(package, "en", 8091)
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_eligible_csv_uses_v2_bound_to_imported_evidence(monkeypatch, language):
+    package = csv_evidence(parse(summary()))
+    model = MagicMock(side_effect=lambda _, schema, _port: {
+        key: field["enum"][0] for key, field in schema["properties"].items()})
+    monkeypatch.setattr(ai, "request_model", model)
+    result = ai.generate_interpretation(package, language, 8091)
+    assert result["prompt_version"] == ai.PROMPT_VERSION
+    report = result["result"]
+    assert report["language"] == language and report["scope"]["geography"] == "TR"
+    assert [part["evidence_id"] for part in report["answer"]] == ["E03", "E02", "E01", "E05"]
+    model.assert_called_once()
 
 
 def test_published_polis_case_does_not_require_the_private_export():
@@ -107,12 +123,19 @@ def test_model_status_is_development_loopback_only_and_never_generates(monkeypat
     headers = {'X-Hissiyat-Local-Research': '1'}
     with TestClient(create_app(settings), base_url='http://127.0.0.1:8064', client=('127.0.0.1', 50000)) as client:
         assert client.get(path).status_code == 404
-        assert client.get(path, headers=headers).json() == {'status': 'ready'}
+        assert client.head(path).status_code == 404
+        response = client.head(path, headers=headers)
+        assert response.status_code == 200 and response.content == b''
+        assert response.headers['x-hissiyat-interpretation-version'] == ai.PROMPT_VERSION
+        assert response.headers['cache-control'] == 'no-store'
+        status.assert_not_called()
+        assert client.get(path, headers=headers).json() == {'status': 'ready', 'prompt_version': ai.PROMPT_VERSION}
         assert client.post('/api/v1/local/evidence', json={'source': 'polis_case', 'agree': 999}, headers=headers).status_code == 400
         assert client.post('/api/v1/local/evidence', json={'source': 'polis_case'}, headers=headers).status_code == 200
     status.assert_called_once_with(settings.local_interpretation_port)
     with TestClient(create_app(settings.model_copy(update={'environment': 'production'}))) as client:
         assert client.get(path, headers=headers).status_code == 404
+        assert client.head(path, headers=headers).status_code == 404
 
 
 def test_local_evidence_route_reuses_existing_authorization_and_never_accepts_historical_numbers(monkeypatch):
@@ -136,34 +159,19 @@ def test_local_evidence_route_reuses_existing_authorization_and_never_accepts_hi
         assert client.post('/api/v1/local/evidence',json=body).status_code==404
 
 
-@pytest.mark.parametrize('problem', ['none', 'wrong_keys', 'swapped_counts'])
-def test_historical_named_model_fields_bind_facts_without_order_or_metadata_trust(monkeypatch, problem):
-    class TransportReply(BytesIO):
-        status=200
-    package=historical_evidence('wages')
-    draft={'overview':'The historical samples contain 65 legacy and 100 updated documents.',
-        'findings':{
-            'historical_clusters':'Exploratory: Updated ARI is -0.002; thematic validity is unverified.',
-            'historical_expressions':'Exploratory: Wording rules matched 2 of 100 updated documents.',
-            'historical_coverage':'The legacy sample contains 65 and the updated sample 100 documents.'},
-        'uncertainty':'Thematic validity has no independent assessment.',
-        'question':'What independent evidence could assess thematic validity?'}
-    if problem=='wrong_keys':draft['findings']['forged_metric']=draft['findings'].pop('historical_clusters')
-    if problem=='swapped_counts':draft['findings']['historical_expressions']='Exploratory: Wording rules matched 100 of 2 documents.'
-    transport=MagicMock()
-    transport.open.return_value=TransportReply(json.dumps({'model':ai.MODEL_ALIAS,'choices':[{
-        'finish_reason':'stop','message':{'content':json.dumps(draft)}}]}).encode())
-    monkeypatch.setattr(ai,'build_opener',lambda *_:transport)
-    if problem!='none':
-        with pytest.raises(InterpretationError):ai.generate_interpretation(package,'en',8091)
-    else:
-        result=ai.generate_interpretation(package,'en',8091)
-        assert [f['evidence_id'] for f in result['result']['findings']]==['E02','E03','E04']
-        assert result['result']['overview']['evidence_id']=='E02'
-        payload=result['result']
-        payload['findings'][2]['interpretation']='Exploratory: Reliable themes are established.'
-        with pytest.raises(InterpretationError):ai.validate_interpretation(payload,package,'en')
-        payload['findings'][2]['interpretation']='Exploratory: Updated ARI is -0.002 and validity is unverified.'
-        payload['findings'][1]['interpretation']='Exploratory: These rule matches demonstrate widespread emotions.'
-        with pytest.raises(InterpretationError):ai.validate_interpretation(payload,package,'en')
-    assert transport.open.call_count==1
+@pytest.mark.parametrize("language", ["tr", "en"])
+def test_prepared_historical_evidence_remains_readable_without_v1(monkeypatch, language):
+    settings = Settings(_env_file=None, environment="development", local_research="1", local_interpretation="1",
+                        database_name=None, database_user=None, database_password=None)
+    model = MagicMock()
+    monkeypatch.setattr(ai, "request_model", model)
+    headers = {"X-Hissiyat-Local-Research": "1"}
+    with TestClient(create_app(settings), base_url="http://127.0.0.1:8064", client=("127.0.0.1", 50000)) as client:
+        prepared = client.post("/api/v1/local/evidence", json={"source": "historical", "question": "wages"}, headers=headers)
+        assert prepared.status_code == 200
+        package = prepared.json()
+        assert package["scope"]["source"] == "civil_comments" and package["scope"]["geography"] == "UNKNOWN"
+        response = client.post("/api/v1/local/interpretation", headers=headers,
+                               json={"package_id": package["package_id"], "language": language})
+        assert response.status_code == 422 and response.json() == {"code": "interpretation_not_supported"}
+    model.assert_not_called()

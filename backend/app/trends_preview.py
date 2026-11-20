@@ -140,9 +140,9 @@ def shape_summary(payload):
             "point_count": len(points) if isinstance(points, list) else None}
 
 
-def run_workspace_trends(scope, key, contract):
+def run_workspace_trends(scope, key, contract, *, graph=None):
     start_month, end_month = scope.start_date.isoformat()[:7], scope.end_date.isoformat()[:7]
-    payload, report = single_graph(key.get_secret_value(), terms=scope.query,
+    payload, report = (graph or single_graph)(key.get_secret_value(), terms=scope.query,
                                    restrictions_geo=scope.geography,
                                    restrictions_startDate=start_month, restrictions_endDate=end_month)
     if payload is None:

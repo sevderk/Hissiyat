@@ -1,4 +1,5 @@
 import {type TrendPoint, cadences} from './trends-research.ts';
+import {isExploreCountry} from './explore-geography.ts';
 
 export const maxTrendsCsvBytes = 256 * 1024;
 type Cadence = typeof cadences[number];
@@ -27,19 +28,12 @@ const layouts = [
   {category: 'Kategori: Tüm kategoriler', periods: {Gün: 'daily', Hafta: 'weekly', Ay: 'monthly', Yıl: 'yearly'},
     names: new Intl.DisplayNames('tr', {type: 'region', fallback: 'none'}), worldwide: 'Dünya geneli'},
 ] as const satisfies {category: string; periods: Record<string, Cadence>; names: Intl.DisplayNames; worldwide: string}[];
-const countryNames = new Intl.DisplayNames('en-US', {type: 'region', fallback: 'none'});
-const notCountry = new Set(['AC', 'CP', 'DG', 'EA', 'EU', 'EZ', 'IC', 'QO', 'TA', 'UN', 'XA', 'XB', 'XK', 'ZZ']);
 const allowedParams = new Set(['date', 'geo', 'q', 'hl', 'cat', 'gprop']);
 
 function canonicalDate(value: string): string | null {
   if (!/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const parsed = new Date(value + 'T00:00:00Z');
   return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === value ? value : null;
-}
-
-function validCountry(code: string) {
-  return /^[A-Z]{2}$/.test(code) && !notCountry.has(code) &&
-    new Intl.Locale('und-' + code).region === code && countryNames.of(code) !== undefined;
 }
 
 export function readExploreLink(input: string, today = new Date().toISOString().slice(0, 10)): ExportScope {
@@ -67,7 +61,7 @@ export function readExploreLink(input: string, today = new Date().toISOString().
 
   const regions = (params.get('geo') ?? '').split(',').map(code => code || 'worldwide');
   if (regions.length !== terms.length || new Set(regions).size !== regions.length ||
-      regions.some(code => !validCountry(code) && !(regions.length === 1 && code === 'worldwide'))) throw new TrendsCsvError('scope');
+      regions.some(code => !isExploreCountry(code) && !(regions.length === 1 && code === 'worldwide'))) throw new TrendsCsvError('scope');
 
   const dates = (params.get('date') ?? '').split(',');
   const [start, end, ...extra] = dates[0].split(' ');

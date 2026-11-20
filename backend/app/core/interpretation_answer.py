@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date
 
+from app.core.polis import SOURCE as POLIS_SOURCE
 from app.core.research_evidence import EvidenceFact, EvidencePackage
 
 
@@ -150,12 +151,16 @@ def answer_clauses(package: EvidencePackage, language: str, labels) -> dict[str,
         return None
     facts = {fact.metric: fact for fact in package.facts}
     tr = language == 'tr'
-    if package.scope.source == 'polis':
+    source = (package.scope.source, package.scope.family, package.fictional)
+    if source == ('polis', 'opinion_votes', False) and package.source_reference == POLIS_SOURCE and 'polis_limits' in facts:
         votes = [fact for fact in package.facts if fact.metric == 'polis_votes']
-        if len(votes) == 1 and votes[0].values == {'statement': 92, 'agree': 224, 'disagree': 54, 'pass': 37, 'responses': 315}:
+        if (len(votes) == 1 and votes[0].kind == 'observed' and votes[0].unit == 'responses' and votes[0].denominator == 315 and
+                votes[0].values == {'statement': 92, 'agree': 224, 'disagree': 54, 'pass': 37, 'responses': 315}):
             return _polis(votes[0], facts['polis_limits'], tr)
-    if package.scope.source == 'google_trends_csv' and {'csv_extremes', 'csv_change'} <= facts.keys():
+    if source == ('google_trends_csv', 'search_interest', False) and {
+            'csv_coverage', 'csv_extremes', 'csv_change', 'csv_limits'} <= facts.keys():
         return _csv(facts, tr)
-    if package.scope.source == 'lemmy_fixture' and 'coverage' in facts:
+    if (source == ('lemmy_fixture', 'discussion', True) and package.scope.geography == 'UNKNOWN'
+            and package.source_reference is None and {'coverage', 'discussion_coverage', 'context'} <= facts.keys()):
         return _discussion(package, facts, tr, labels)
     return None

@@ -1,0 +1,63 @@
+import {headers} from 'next/headers';
+import {notFound} from 'next/navigation';
+import {hasLocale, NextIntlClientProvider} from 'next-intl';
+import {getMessages, setRequestLocale} from 'next-intl/server';
+import {Link} from '@/i18n/navigation';
+import {routing} from '@/i18n/routing';
+import {SourceCards} from '@/components/research-catalog';
+import {ResearchTopicFinder} from '@/components/research-topic-finder';
+import {ResearchWorkspaceForm} from '@/components/research-workspace-form';
+import {questions} from '@/lib/research-catalog';
+import {getResearchCatalog, isLocalCatalogRequest} from '@/lib/research-catalog-server';
+import {researchCopy} from '@/lib/research-copy';
+import {workspaceCopy} from '@/lib/research-workspace';
+
+export default async function ResearchPage({params, searchParams}: {
+  params: Promise<{locale: string}>;
+  searchParams: Promise<{question?: string | string[]; preset?: string | string[]}>;
+}) {
+  const {locale} = await params;
+  if (!hasLocale(routing.locales, locale)) notFound();
+  setRequestLocale(locale);
+  const {question, preset} = await searchParams;
+  const copy = researchCopy[locale];
+  const requestHeaders = await headers();
+  if (preset === 'explore' || preset === 'trends') {
+    const local = isLocalCatalogRequest(requestHeaders);
+    const {TopicResearch: topic, Product, ResultPresentation} = await getMessages();
+    return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
+      <Link className="entry-link entry-back" href="/research?question=interest">← {copy.research.importCrumb}</Link>
+      {local ? <NextIntlClientProvider messages={{TopicResearch: topic, Product, ResultPresentation}}>
+        <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]} />
+      </NextIntlClientProvider> : <header className="entry-title"><h1>{copy.sources[preset].title}</h1><p>{copy.research.readOnly}</p></header>}
+    </main>;
+  }
+
+  const active = questions.find(item => item === question);
+  const manifest = await getResearchCatalog(requestHeaders);
+  const sources = manifest.sources.filter(source => source.question === active && source.tier !== 'candidate' && source.tier !== 'simulation');
+  const simulations = manifest.sources.filter(source => source.question === active && source.tier === 'simulation' && source.next);
+  return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
+    <header className="entry-title"><h1>{copy.research.title}</h1><p>{copy.research.intro}</p></header>
+    {manifest.mode === 'read_only' && <p className="entry-note">{copy.research.readOnly}</p>}
+    <section id="questions" aria-labelledby="question-list-title">
+      <h2 id="question-list-title" className="entry-section-title">{copy.research.select}</h2>
+      <ul className="entry-questions">{questions.map(item => <li key={item}>
+        <Link href={{pathname: '/research', query: {question: item}, hash: '#compatible-sources'}}
+          aria-current={active === item ? 'true' : undefined}>
+          <span className="entry-meta">{copy.questions[item].label}</span>
+          <strong>{copy.questions[item].title}</strong><span>{copy.questions[item].body}</span>
+        </Link>
+      </li>)}</ul>
+    </section>
+    {active && <section id="compatible-sources" aria-labelledby="compatible-sources-title">
+      <div className="entry-section-head"><h2 id="compatible-sources-title">{copy.research.sources}</h2>
+        {active === 'interest' && manifest.mode === 'local' && <p>{copy.research.apiPriority}</p>}
+      </div>
+      <SourceCards sources={sources} copy={copy} />
+      {simulations.length > 0 && <><h3 className="entry-section-title">{copy.research.simulation}</h3>
+        <SourceCards sources={simulations} copy={copy} /></>}
+    </section>}
+    <ResearchTopicFinder copy={copy.research} topics={copy.questions} local={manifest.mode === 'local'} />
+  </main>;
+}

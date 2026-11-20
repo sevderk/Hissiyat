@@ -30,14 +30,31 @@ def reply(status: int, payload: dict) -> JSONResponse:
     return JSONResponse(payload, status_code=status, headers={"Cache-Control": "no-store"})
 
 
+def is_local_research_request(request: Request) -> bool:
+    headers = request.headers
+    return (request.client is not None and request.client.host == "127.0.0.1"
+            and bool(LOOPBACK.fullmatch(headers.get("host", "")))
+            and headers.get("x-hissiyat-local-research") == "1"
+            and not any(header in headers for header in ("origin", "sec-fetch-site", "forwarded", "x-forwarded-for", "x-real-ip")))
+
+
+@router.get("/local/research/catalog-status", include_in_schema=False)
+async def catalog_status(request: Request):
+    if not is_local_research_request(request) or request.url.query:
+        return reply(404, {"code": "not_found"})
+    key = request.app.state.settings.google_trends_api_key
+    approved = request.app.state.approved_research
+    return reply(200, {
+        "credential_configured": key is not None and valid_key(key.get_secret_value()),
+        "scope_armed": approved is not None and approved.source == "google_trends",
+    })
+
+
 @router.post("/local/research", include_in_schema=False)
 async def local_research(request: Request):
-    headers = request.headers
-    if (request.client is None or request.client.host != "127.0.0.1"
-            or not LOOPBACK.fullmatch(headers.get("host", ""))
-            or headers.get("x-hissiyat-local-research") != "1"
-            or any(header in headers for header in ("origin", "sec-fetch-site", "forwarded", "x-forwarded-for", "x-real-ip"))):
+    if not is_local_research_request(request):
         return reply(404, {"code": "not_found"})
+    headers = request.headers
     if (request.url.query or headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json"
             or "content-encoding" in headers):
         return reply(400, {"code": "invalid_input"})

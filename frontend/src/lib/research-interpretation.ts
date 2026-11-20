@@ -1,3 +1,5 @@
+import {isExploreCountry} from './explore-geography.ts';
+
 export type FactKind = 'observed' | 'exploratory' | 'insufficient';
 export type EvidenceFact = {id: string; metric: string; unit: 'documents' | 'days' | 'score' | 'periods' | 'metadata' | 'interest_index' | 'responses'; kind: FactKind; values: Record<string, string | number | null>; denominator: number | null; method: string};
 export type EvidenceScope = {
@@ -9,13 +11,14 @@ export type EvidencePackage = {
   package_id: string; version: 'research_evidence_v1'; created_at: string; scope: EvidenceScope; fictional: boolean;
   status: 'exploratory' | 'insufficient'; source_reference: string | null; facts: EvidenceFact[];
 };
+export const interpretationVersion = 'research_interpretation_v2';
 export type AIInterpretation = {
-  package_id: string; model: 'hissiyat-qwen3-1.7b'; prompt_version: 'research_interpretation_v1' | 'research_interpretation_v2';
-  verification: 'scope_ids_framing_and_numeric_text_checks' | 'evidence_bound_clause_allowlist';
-  result: {language: 'tr' | 'en'; scope: EvidenceScope; status: 'exploratory' | 'insufficient'; overview: {evidence_id: string; text: string};
+  package_id: string; model: 'hissiyat-qwen3-1.7b'; prompt_version: typeof interpretationVersion;
+  verification: 'evidence_bound_clause_allowlist';
+  result: {language: 'tr' | 'en'; scope: EvidenceScope; status: 'exploratory'; overview: {evidence_id: string; text: string};
     findings: {evidence_id: string; kind: FactKind; interpretation: string}[];
-    uncertainties: {evidence_id: string; text: string}[]; questions: {evidence_id: string; text: string}[];
-    answer?: {evidence_id: string; text: string}[]};
+    uncertainties: {evidence_id: string; text: string}[]; questions: [];
+    answer: {evidence_id: string; text: string}[]};
 };
 
 const fields: Record<string, string[]> = {
@@ -71,8 +74,9 @@ export function projectEvidencePackage(value: unknown): EvidencePackage | null {
       s.family !== (polis ? 'opinion_votes' : s.source === 'google_trends' || csv ? 'search_interest' : 'discussion') ||
       s.mode !== 'topic' && s.mode !== 'event' || !text(s.query, 120) || s.query.length < 2 ||
       s.date_unit !== (s.source === 'google_trends' ? 'month' : 'day') || !period(s.start_date, s.date_unit) ||
-      !period(s.end_date, s.date_unit) || s.start_date > s.end_date || !['UNKNOWN', 'TR', 'US', 'GB', ...(csv ? ['worldwide'] : [])].includes(String(s.geography)) ||
-      s.requested_geography !== null && !['TR', 'US', 'GB', ...(csv ? ['worldwide'] : [])].includes(String(s.requested_geography)) ||
+      !period(s.end_date, s.date_unit) || s.start_date > s.end_date ||
+      !(csv ? s.geography === 'worldwide' || isExploreCountry(String(s.geography)) : ['UNKNOWN', 'TR', 'US', 'GB'].includes(String(s.geography))) ||
+      s.requested_geography !== null && !(csv ? s.requested_geography === s.geography : ['TR', 'US', 'GB'].includes(String(s.requested_geography))) ||
       s.language_filter !== null && s.language_filter !== 'en' && s.language_filter !== 'tr' ||
       s.content !== null && !['posts', 'comments', 'mixed'].includes(String(s.content)) || !count(s.analyzed_documents, 100) ||
       s.family !== 'search_interest' && s.geography !== 'UNKNOWN' || (s.source === 'fictional' || s.source === 'lemmy_fixture') && !value.fictional) return null;
@@ -139,9 +143,8 @@ export function projectEvidencePackage(value: unknown): EvidencePackage | null {
 
 export function projectAIInterpretation(value: unknown, evidence: EvidencePackage, language: 'tr' | 'en'): AIInterpretation | null {
   if (!object(value) || value.package_id !== evidence.package_id || value.model !== 'hissiyat-qwen3-1.7b' || !object(value.result)) return null;
-  const paragraph = value.prompt_version === 'research_interpretation_v2' && value.verification === 'evidence_bound_clause_allowlist';
-  const legacy = value.prompt_version === 'research_interpretation_v1' && value.verification === 'scope_ids_framing_and_numeric_text_checks';
-  if (!paragraph && !legacy) return null;
+  if (value.prompt_version !== interpretationVersion || value.verification !== 'evidence_bound_clause_allowlist' ||
+      evidence.status !== 'exploratory' || !['google_trends_csv', 'polis', 'lemmy_fixture'].includes(evidence.scope.source)) return null;
   const result = value.result;
   if (result.language !== language || result.status !== evidence.status || !object(result.scope) ||
       Object.entries(evidence.scope).some(([key, entry]) => (result.scope as Record<string, unknown>)[key] !== entry) ||
@@ -162,24 +165,23 @@ export function projectAIInterpretation(value: unknown, evidence: EvidencePackag
       evidence.facts.some(fact => fact.id === item.evidence_id && fact.kind === 'insufficient') ? [{evidence_id: item.evidence_id, text: item.text}] : null;
   }
   const uncertainties = notes(result.uncertainties);
-  const questions = paragraph && Array.isArray(result.questions) && result.questions.length === 0 ? [] : notes(result.questions);
-  if (!uncertainties || !questions || (paragraph ? questions.length !== 0 : !questions[0]?.text.endsWith('?'))) return null;
+  if (!uncertainties || !Array.isArray(result.questions) || result.questions.length !== 0 ||
+      !Array.isArray(result.answer) || result.answer.length < 3 || result.answer.length > 5) return null;
   const overview = {evidence_id: result.overview.evidence_id, text: result.overview.text};
-  const answer: NonNullable<AIInterpretation['result']['answer']> = [];
-  if (paragraph) {
-    if (evidence.status !== 'exploratory' || !Array.isArray(result.answer) || result.answer.length < 3 || result.answer.length > 5) return null;
-    for (const clause of result.answer) {
-      if (!object(clause) || !text(clause.text, 200) || !text(clause.evidence_id, 3) ||
-          !evidence.facts.some(fact => fact.id === clause.evidence_id) || /[\r\n]/.test(clause.text)) return null;
-      answer.push({evidence_id: clause.evidence_id, text: clause.text});
-    }
-    const same = (a: typeof overview, b: typeof overview) => a.evidence_id === b.evidence_id && a.text === b.text;
-    if (!same(answer[0], overview) || !same(answer[answer.length - 1], uncertainties[0]) ||
-        findings.some(finding => !answer.slice(1, -1).some(clause => same(clause, {...finding, text: finding.interpretation})))) return null;
+  const answer: AIInterpretation['result']['answer'] = [];
+  for (const clause of result.answer) {
+    if (!object(clause) || !text(clause.text, 200) || clause.text.length < 10 || !text(clause.evidence_id, 3) ||
+        !evidence.facts.some(fact => fact.id === clause.evidence_id) || /[\r\n]/.test(clause.text)) return null;
+    answer.push({evidence_id: clause.evidence_id, text: clause.text});
   }
+  const same = (a: typeof overview, b: typeof overview) => a.evidence_id === b.evidence_id && a.text === b.text;
+  const body = answer.slice(1, -1);
+  if (!same(answer[0], overview) || !same(answer[answer.length - 1], uncertainties[0]) ||
+      findings.some(finding => !body.some(clause => same(clause, {...finding, text: finding.interpretation}))) ||
+      body.some(clause => clause.evidence_id !== overview.evidence_id &&
+        !findings.some(finding => same(clause, {...finding, text: finding.interpretation})))) return null;
   return {package_id: evidence.package_id, model: value.model,
-    prompt_version: paragraph ? 'research_interpretation_v2' : 'research_interpretation_v1',
-    verification: paragraph ? 'evidence_bound_clause_allowlist' : 'scope_ids_framing_and_numeric_text_checks',
-    result: {language, scope: evidence.scope, status: evidence.status,
-      overview, findings, uncertainties, questions, ...(paragraph ? {answer} : {})}};
+    prompt_version: interpretationVersion, verification: 'evidence_bound_clause_allowlist',
+    result: {language, scope: evidence.scope, status: 'exploratory',
+      overview, findings, uncertainties, questions: [], answer}};
 }
