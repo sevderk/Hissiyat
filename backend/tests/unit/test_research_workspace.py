@@ -2,8 +2,9 @@ import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from datetime import date, timedelta
 from threading import Event
-from time import sleep
+from time import monotonic, sleep
 from unittest.mock import Mock
 
 import pytest
@@ -78,7 +79,8 @@ def test_an_idle_session_is_removed_from_memory_without_another_request(monkeypa
 
 
 def wait(local, run, headers):
-    for _ in range(100):
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
         data = read(local, run, headers).json()
         if data["status"] != "running":
             return data
@@ -132,6 +134,73 @@ def test_csv_runs_reopen_without_replacing_evidence_and_require_ownership(monkey
         assert local.delete(f"{ROOT}/runs/{result['id']}", headers=owner).status_code == 200
         assert read(local, result, owner).status_code == 404
         assert start(local, first, owner, csv=sample).status_code == 404
+
+
+def test_insights_bind_to_a_run_and_reload_without_repeating_inference(monkeypatch):
+    model = Mock(return_value={"priority": "context", "alternative": "recurrence"})
+    monkeypatch.setattr("app.core.research_insights.request_model", model)
+    with client() as local:
+        scope, sample = csv_input("career", "b")
+        points = sample["series"][0]["points"]
+        points[1].update(status="observed", value=65)
+        points[2]["value"] = 35
+        summary = sample["summaries"][0]
+        summary.update(observed=3, suppressed=0, peak={"date": points[1]["date"], "value": 65, "periods": 1},
+                       last={"date": points[2]["date"], "value": 35, "periods": 1}, change=15)
+        current, owner = draft(local, scope)
+        run = wait(local, start(local, current, owner, csv=sample).json(), owner)
+        package = run["evidence"][0]["package_id"]
+        path = f"{ROOT}/runs/{run['id']}/insights/{package}"
+        report = local.get(path, headers=owner).json()
+        assert report["priorities"] is None and report["claims"][0]["changes"] == [45, -30]
+        assert local.get(path, headers=LOCAL).status_code == 404
+        assert local.get(path.replace(package, "0" * 32), headers=owner).status_code == 409
+        assert local.post(path + "/interpretation", headers=owner,
+                          json={"package_id": "0" * 32, "language": "tr"}).status_code == 409
+        model.assert_not_called()
+        result = local.post(path + "/interpretation", headers=owner, json={"package_id": package, "language": "tr"})
+        assert result.status_code == 200 and result.json()["priorities"] == ["context", "recurrence"]
+        assert local.get(path, headers=owner).json()["priorities"] == result.json()["priorities"]
+        assert local.post(path + "/interpretation", headers=owner,
+                          json={"package_id": package, "language": "en"}).json()["language"] == "en"
+        model.assert_called_once()
+        assert local.delete(f"{ROOT}/runs/{run['id']}", headers=owner).status_code == 200
+        assert local.get(path, headers=owner).status_code == 404
+        assert local.app.state.research_workspace.sessions[owner[HEADER]].insight_priorities == {}
+
+
+def test_robustness_caches_only_an_evidence_bound_plan_and_keeps_verified_analysis(monkeypatch):
+    chosen = {"focus": "halves", "counterweight": "movement", "test": "exclude_peak"}
+    model = Mock(side_effect=[{**chosen, "cause": "fictional unsafe explanation"}, chosen])
+    monkeypatch.setattr("app.core.research_robustness.request_model", model)
+    with client() as local:
+        scope, sample = csv_input("career", "b")
+        points = [{"date": (date(2026, 9, 1) + timedelta(days=i)).isoformat(), "value": value, "status": "observed"}
+                  for i, value in enumerate([20] * 30 + [100, 20, 20])]
+        sample["series"][0]["points"] = points
+        summary = sample["summaries"][0]
+        first = {"date": points[0]["date"], "value": 20, "periods": 32}
+        last = {**first, "date": points[-1]["date"]}
+        peak = {"date": points[30]["date"], "value": 100, "periods": 1}
+        summary.update(observations=33, observed=33, suppressed=0, first=first, last=last, peak=peak,
+                       trough=first, last_period=last["date"], change=0)
+        current, owner = draft(local, scope)
+        run = wait(local, start(local, current, owner, csv=sample).json(), owner)
+        package = run["evidence"][0]["package_id"]
+        path = f"{ROOT}/runs/{run['id']}/insights/{package}/robustness"
+        assert local.get(path, headers=LOCAL).status_code == 404
+        assert local.get(path, headers=owner).json()["status"] == "sensitive"
+        assert local.post(path + "/interpretation", headers=owner,
+                          json={"package_id": "0" * 32, "language": "en"}).status_code == 409
+        model.assert_not_called()
+        for status in [422, 200, 200]:
+            result = local.post(path + "/interpretation", headers=owner, json={"package_id": package, "language": "tr"})
+            assert result.status_code == status
+        assert result.json()["plan"] == chosen and model.call_count == 2
+        assert local.get(path, headers=owner).json()["plan"] == chosen
+        assert local.delete(f"{ROOT}/runs/{run['id']}", headers=owner).status_code == 200
+        assert local.get(path, headers=owner).status_code == 404
+        assert local.app.state.research_workspace.sessions[owner[HEADER]].robustness_plans == {}
 
 
 def test_model_disabled_is_explicit_and_never_contacts_a_running_model(monkeypatch):

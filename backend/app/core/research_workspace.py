@@ -168,10 +168,14 @@ class Session:
     expires_at: float
     drafts: dict = field(default_factory=dict)
     runs: dict = field(default_factory=dict)
+    insight_priorities: dict = field(default_factory=dict)
+    robustness_plans: dict = field(default_factory=dict)
     tasks: set = field(default_factory=set)
 
     def completed_bytes(self):
-        return sum(len(json.dumps(item, ensure_ascii=False).encode()) for item in self.runs.values())
+        return (sum(len(json.dumps(item, ensure_ascii=False).encode()) for item in self.runs.values())
+                + (len(json.dumps(self.insight_priorities).encode()) if self.insight_priorities else 0)
+                + (len(json.dumps(self.robustness_plans).encode()) if self.robustness_plans else 0))
 
 
 class Workspace:
@@ -229,6 +233,8 @@ def timestamp(value):
 
 def retire_run(session, run_id):
     run = session.runs.pop(run_id)
+    session.insight_priorities.pop(run_id, None)
+    session.robustness_plans.pop(run_id, None)
     draft = session.drafts.get(run["draft_id"])
     if draft and draft["version"] == run["version"]:
         session.drafts.pop(run["draft_id"])

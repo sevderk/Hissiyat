@@ -4,14 +4,16 @@ import {isLocalCatalogRequest} from '@/lib/research-catalog-server';
 import {parseCsvStudy} from '@/lib/imported-evidence';
 import {readExploreLink, TrendsCsvError} from '@/lib/trends-csv';
 import {interpretationVersion, projectAIInterpretation, projectEvidencePackage} from '@/lib/research-interpretation';
+import {projectInsightPlan} from '@/lib/research-insights';
+import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionCookie = 'hissiyat_research_session';
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
 const id = '[a-f0-9]{32}';
 const routes: Record<string, RegExp> = {
-  GET: new RegExp(`^(runs|runs/${id}|drafts/${id}|cases/polis|capabilities)$`),
-  POST: new RegExp(`^(drafts|runs|runs/${id}/(cancel|interpretation)|cases/polis/interpretation)$`),
+  GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities)$`),
+  POST: new RegExp(`^(drafts|runs|runs/${id}/(cancel|interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation)$`),
   PATCH: new RegExp(`^drafts/${id}$`),
   DELETE: new RegExp(`^runs/${id}$`),
 };
@@ -99,6 +101,18 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     const value = await upstream.json();
     let output = value;
     if (upstream.ok && path.endsWith('/interpretation')) {
+      const robustness = path.match(new RegExp(`^runs/(${id})/insights/(${id})/robustness/interpretation$`));
+      if (robustness) {
+        const plan = projectRobustnessPlan(value, robustness[1], robustness[2]);
+        if (!plan || body?.package_id !== robustness[2]) return fail(422, 'invalid_model_output');
+        return NextResponse.json(plan, {headers: noStore});
+      }
+      const insight = path.match(new RegExp(`^runs/(${id})/insights/(${id})/interpretation$`));
+      if (insight) {
+        const plan = projectInsightPlan(value, insight[1], insight[2], String(body?.language));
+        if (!plan || body?.package_id !== insight[2]) return fail(422, 'invalid_model_output');
+        return NextResponse.json(plan, {headers: noStore});
+      }
       const evidence = projectEvidencePackage(value?.evidence_package);
       const language = body?.language;
       const interpretation = evidence && evidence.package_id === body?.package_id && (language === 'tr' || language === 'en')

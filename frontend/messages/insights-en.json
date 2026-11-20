@@ -1,0 +1,38 @@
+{
+  "title": "Additional findings",
+  "worldwide": "Worldwide",
+  "loading": "Checking the series for supported patterns…",
+  "unavailable": "The findings could not be verified. The original chart is still available.",
+  "insufficient": "The selected series did not meet the coverage and change thresholds for a window comparison or reversal.",
+  "evidence": "Evidence and method",
+  "originalEvidence": "View export coverage and source attribution",
+  "period": "Index {value} · {n} periods used",
+  "limits": "Coverage and limitations",
+  "coverage": "{usable} of {total} periods had a positive numeric value. The analysis excludes {zero} zeros of uncertain meaning, {missing} missing periods and {suppressed} values below the reporting threshold.",
+  "measurement": "Index points are relative to this Explore export. They give neither search counts nor public opinion. These exploratory patterns do not establish a cause or statistical significance.",
+  "rank": "Ask local AI to prioritize follow-up tests",
+  "working": "Prioritizing follow-up tests…",
+  "retry": "Retry AI prioritization",
+  "rejected": "The AI plan could not be verified. The findings and evidence remain available.",
+  "checking": "Checking local model availability…",
+  "disabled": "Qwen is disabled in this workspace. The analysis above is available.",
+  "modelUnavailable": "The local model is unavailable. The analysis above is available.",
+  "hypotheses": "Possible interpretations and follow-up questions",
+  "hypothesesNote": "Local AI prioritized these two unverified hypotheses from the available tests. No external context has been verified.",
+  "edge_windows": {
+    "title": "Early and late windows differ",
+    "finding": "The last window averages {a} index points relative to the first window.",
+    "method": "Mean of the first three versus the last three consecutive usable periods at the edges of the export. The windows do not overlap. Absolute differences below ten points are omitted. The intervening periods can follow a different pattern."
+  },
+  "adjacent_reversal": {
+    "title": "A reversal across consecutive periods",
+    "finding": "The index first changed by {a} points, then changed by {b} points in the opposite direction.",
+    "method": "Three consecutive periods with two opposite changes of at least ten points each. Among ties the earliest is reported. Missing periods and zeros interrupt the sequence."
+  },
+  "options": {
+    "persist": {"hypothesis": "The difference may extend beyond the edge windows.", "question": "Does the direction hold in other equal windows?", "test": "Compare other nonoverlapping windows in the same export and record where the direction changes."},
+    "boundary": {"hypothesis": "The selected boundaries may drive the difference.", "question": "Does the difference shrink or reverse when the windows move?", "test": "Shift both windows by one usable period where possible and report how the difference changes."},
+    "recurrence": {"hypothesis": "The reversal may be part of recurring variation.", "question": "Are there similar reversals in other complete windows?", "test": "Apply the same rule to nonoverlapping windows. Use enough consecutive usable periods to assess recurrence."},
+    "context": {"hypothesis": "The reversal may be isolated or may coincide with a documented change in context.", "question": "Is there independently verified context for the same date and geography?", "test": "Find an attributable record, verify its date and geography, and compare comparable windows without that context. A coincidence cannot establish causation."}
+  }
+}

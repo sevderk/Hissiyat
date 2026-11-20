@@ -219,6 +219,15 @@ a:focus-visible {
 .study-history h2 { font-weight: 750; margin-block: .25rem; overflow-wrap: anywhere; }
 .study-run-content { min-width: 0; overflow-wrap: anywhere; }
 .study-result { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+.study-insight-claim, .study-hypotheses { margin-top: 1rem; }
+.study-insights h4 { color: #214836; font-weight: 750; }
+.study-insights ul, .study-hypotheses ol { margin-top: .55rem; padding-inline-start: 1.2rem; list-style: disc; }
+.study-hypotheses ol { list-style: decimal; }
+.study-hypotheses li + li { margin-top: .7rem; }
+.study-hypotheses li > p { margin-top: .18rem; }
+.study-robustness-table { max-width: 100%; }
+.study-robustness-table table { width: 100%; border-collapse: collapse; text-align: start; }
+.study-robustness-table :is(th, td) { padding: .45rem; border-bottom: 1px solid #d8e4db; text-align: start; overflow-wrap: anywhere; }
 @media (max-width: 480px) {
   .product-header > :last-child a[lang] { padding-inline: .65rem; }
   .study-months, .study-preview { grid-template-columns: minmax(0, 1fr); }

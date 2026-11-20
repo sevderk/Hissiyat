@@ -11,9 +11,11 @@ from starlette.requests import ClientDisconnect
 
 from app.api.v1.local_interpretation import InterpretationInput
 from app.api.v1.local_research import is_local_research_request, reply
-from app.core.local_interpretation import InterpretationError, PROMPT_VERSION, generate_interpretation, require_v2_plan
+from app.core.local_interpretation import InterpretationError, MODEL_ALIAS, PROMPT_VERSION, generate_interpretation, require_v2_plan
 from app.core.research import ResearchError, run_research
 from app.core.research_evidence import EvidencePackage, build_evidence
+from app.core.research_insights import analyze_export, prioritize_insights
+from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
     MAX_DRAFTS, MAX_REQUEST_BYTES, MAX_RESULT_BYTES, MAX_RUNS, ExploreScope,
     OfficialScope, SimulationScope, StartDraft, StartRun, UpdateDraft, retire_run, timestamp,
@@ -297,6 +299,128 @@ async def interpret_run(request: Request, run_id: str):
         return problem(409, "evidence_expired")
     return await interpret_package(request, EvidencePackage.model_validate(stored), selection.language,
                                    lambda: access(request)[1] is session and session.runs.get(run_id) is run)
+
+
+def insight_evidence(session, run_id, package_id, analyze=analyze_export):
+    run = session.runs.get(run_id) if session else None
+    if run is None:
+        return None, problem(404, "not_found")
+    if run["source"] != "explore":
+        return run, problem(422, "interpretation_not_supported")
+    stored = next((item for item in run.get("evidence", ()) if item["package_id"] == package_id), None)
+    if stored is None:
+        return run, problem(409, "evidence_expired")
+    try:
+        return run, analyze(run, EvidencePackage.model_validate(stored))
+    except InterpretationError as error:
+        return run, problem(409, error.code)
+
+
+@router.get("/runs/{run_id}/insights/{package_id}")
+async def read_insights(request: Request, run_id: str, package_id: str):
+    _, session = access(request)
+    _, report = insight_evidence(session, run_id, package_id)
+    if not isinstance(report, dict):
+        return report
+    return reply(200, {**report, "priorities": session.insight_priorities.get(run_id, {}).get(package_id)})
+
+
+@router.post("/runs/{run_id}/insights/{package_id}/interpretation")
+async def interpret_insights(request: Request, run_id: str, package_id: str):
+    _, session = access(request)
+    settings = request.app.state.settings
+    if settings.local_interpretation != "1":
+        return problem(404, "not_found")
+    try:
+        selection = await read_input(request, InterpretationInput, 512)
+    except ValueError as error:
+        return invalid(error)
+    if selection.package_id != package_id or access(request)[1] is not session:
+        return problem(409, "evidence_expired")
+    run, report = insight_evidence(session, run_id, package_id)
+    if not isinstance(report, dict):
+        return report
+    priorities = session.insight_priorities.get(run_id, {}).get(package_id)
+    if priorities:
+        return reply(200, {key: report[key] for key in ("version", "run_id", "package_id")}
+                     | {"priorities": priorities, "model": MODEL_ALIAS, "language": selection.language})
+    if len(report["candidates"]) < 2:
+        return problem(422, "no_matching_evidence")
+    if settings.local_interpretation_model_disabled:
+        return problem(503, "model_disabled")
+    if getattr(request.app.state, "text_analysis_busy", False):
+        return problem(429, "busy")
+    request.app.state.text_analysis_busy = True
+    try:
+        result = await asyncio.to_thread(prioritize_insights, report, selection.language, settings.local_interpretation_port)
+        if access(request)[1] is not session or session.runs.get(run_id) is not run:
+            return problem(409, "evidence_expired")
+        saved = session.insight_priorities.setdefault(run_id, {})
+        saved[package_id] = result["priorities"]
+        if session.completed_bytes() > MAX_RESULT_BYTES:
+            saved.pop(package_id)
+            if not saved:
+                session.insight_priorities.pop(run_id)
+            return problem(429, "result_limit")
+        return reply(200, result)
+    except InterpretationError as error:
+        status = 422 if error.code in {"unsupported_claim", "invalid_model_output"} else 503
+        return problem(504 if error.code == "model_timeout" else status, error.code)
+    finally:
+        request.app.state.text_analysis_busy = False
+
+
+@router.get("/runs/{run_id}/insights/{package_id}/robustness")
+async def read_robustness(request: Request, run_id: str, package_id: str):
+    _, session = access(request)
+    _, report = insight_evidence(session, run_id, package_id, analyze_robustness)
+    if not isinstance(report, dict):
+        return report
+    return reply(200, {**report, "plan": session.robustness_plans.get(run_id, {}).get(package_id)})
+
+
+@router.post("/runs/{run_id}/insights/{package_id}/robustness/interpretation")
+async def interpret_robustness(request: Request, run_id: str, package_id: str):
+    _, session = access(request)
+    settings = request.app.state.settings
+    if settings.local_interpretation != "1":
+        return problem(404, "not_found")
+    try:
+        selection = await read_input(request, InterpretationInput, 512)
+    except ValueError as error:
+        return invalid(error)
+    if selection.package_id != package_id or access(request)[1] is not session:
+        return problem(409, "evidence_expired")
+    run, report = insight_evidence(session, run_id, package_id, analyze_robustness)
+    if not isinstance(report, dict):
+        return report
+    previous = session.robustness_plans.get(run_id, {}).get(package_id)
+    if previous:
+        return reply(200, model_result(report, previous))
+    if len(report["allowed"]) < 2 or report["status"] == "insufficient":
+        return problem(422, "no_matching_evidence")
+    if settings.local_interpretation_model_disabled:
+        return problem(503, "model_disabled")
+    if getattr(request.app.state, "text_analysis_busy", False):
+        return problem(429, "busy")
+    request.app.state.text_analysis_busy = True
+    try:
+        plan = await asyncio.to_thread(synthesize, report, settings.local_interpretation_port)
+        if access(request)[1] is not session or session.runs.get(run_id) is not run:
+            return problem(409, "evidence_expired")
+        saved = session.robustness_plans.setdefault(run_id, {})
+        saved[package_id] = plan
+        if session.completed_bytes() > MAX_RESULT_BYTES:
+            saved.pop(package_id)
+            if not saved:
+                session.robustness_plans.pop(run_id)
+            return problem(429, "result_limit")
+        return reply(200, model_result(report, plan))
+    except InterpretationError as error:
+        status = 422 if error.code in {"unsupported_claim", "invalid_model_output"} else 503
+        return problem(504 if error.code == "model_timeout" else status, error.code)
+    finally:
+        request.app.state.text_analysis_busy = False
 
 
 @router.get("/capabilities")

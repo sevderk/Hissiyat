@@ -1,0 +1,38 @@
+{
+  "title": "Ek analitik bulgular",
+  "worldwide": "Dünya geneli",
+  "loading": "Seri, kanıtla desteklenebilecek örüntüler için inceleniyor…",
+  "unavailable": "Bulgular doğrulanamadı. Özgün grafik erişilebilir.",
+  "insufficient": "Seçili seri, dönem karşılaştırması veya yön değişimi için gereken kapsam ve değişim eşiklerini karşılamadı.",
+  "evidence": "Kanıt ve yöntem",
+  "originalEvidence": "Dışa aktarım kapsamını ve kaynak atfını incele",
+  "period": "Endeks {value} · Kullanılan dönem sayısı {n}",
+  "limits": "Kapsam ve sınırlamalar",
+  "coverage": "{total} dönemin {usable} tanesinde pozitif sayısal değer vardı. Anlamı belirsiz {zero} sıfır, {missing} eksik dönem ve raporlama eşiği altındaki {suppressed} değer analize alınmadı.",
+  "measurement": "Endeks puanları bu Explore dosyasına görelidir. Arama sayısı veya kamuoyu ölçmez. Bu keşifsel örüntüler neden veya istatistiksel anlamlılık göstermez.",
+  "rank": "İzleme testlerini yerel yapay zekâyla önceliklendir",
+  "working": "İzleme testleri önceliklendiriliyor…",
+  "retry": "Önceliklendirmeyi yeniden dene",
+  "rejected": "Yapay zekâ planı doğrulanamadı. Bulgular ve kanıtlar erişilebilir.",
+  "checking": "Yerel modelin durumu kontrol ediliyor…",
+  "disabled": "Bu çalışma alanında Qwen kapalı. Yukarıdaki analiz erişilebilir.",
+  "modelUnavailable": "Yerel model kullanılamıyor. Yukarıdaki analiz erişilebilir.",
+  "hypotheses": "Olası yorumlar ve izleme soruları",
+  "hypothesesNote": "Yerel yapay zekâ, kullanılabilir testlerden bu iki doğrulanmamış hipotezi önceliklendirdi. Dış bağlam doğrulanmadı.",
+  "edge_windows": {
+    "title": "İlk ve son dönem ortalamaları farklı",
+    "finding": "Son pencerenin ortalaması ilk pencereye göre {a} endeks puanı değişti.",
+    "method": "Dışa aktarımın başındaki ve sonundaki üçer ardışık uygun dönem ortalaması alınır. Pencereler çakışmaz. Mutlak farkı on puanın altında olan sonuçlar gösterilmez. Aradaki dönemlerde farklı bir örüntü olabilir."
+  },
+  "adjacent_reversal": {
+    "title": "Ardışık dönemlerde yön değişimi",
+    "finding": "Endeks önce {a} puan, ardından ters yönde {b} puan değişti.",
+    "method": "Üç ardışık dönemde zıt yönlü iki değişimin her biri en az on puandır. Eşitlikte en erken örnek gösterilir. Eksik dönemler ve sıfırlar diziyi keser."
+  },
+  "options": {
+    "persist": {"hypothesis": "Fark, başlangıç ve bitiş pencerelerinin dışında da sürebilir.", "question": "Aynı yön, eşit uzunluktaki diğer pencerelerde de görülüyor mu?", "test": "Aynı dosyada çakışmayan başka pencereleri karşılaştır ve yönün nerede değiştiğini kaydet."},
+    "boundary": {"hypothesis": "Fark, seçilen pencere sınırlarına bağlı olabilir.", "question": "Pencereler kaydırılınca fark küçülüyor veya yön değiştiriyor mu?", "test": "Mümkünse iki pencereyi de bir uygun dönem kaydırıp farkın nasıl değiştiğini raporla."},
+    "recurrence": {"hypothesis": "Yön değişimi, tekrarlanan dalgalanmanın parçası olabilir.", "question": "Başka tam pencerelerde benzer yön değişimleri var mı?", "test": "Aynı kuralı çakışmayan pencerelere uygula. Tekrarı değerlendirmek için yeterli ardışık dönem kullan."},
+    "context": {"hypothesis": "Yön değişimi tekil olabilir veya belgelenmiş bir bağlam değişikliğiyle aynı zamana denk gelebilir.", "question": "Aynı tarih ve coğrafyaya ait bağımsız doğrulanmış bağlam var mı?", "test": "Atfedilebilir bir kayıt bul, tarih ve coğrafyasını doğrula, bu bağlamın bulunmadığı uyumlu pencerelerle karşılaştır. Zamansal çakışma nedensellik kurmaz."}
+  }
+}

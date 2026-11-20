@@ -7,6 +7,8 @@ import {compareInterest, summarizeInterest, type TrendsExport} from '@/lib/trend
 import type {TrendPoint} from '@/lib/trends-research';
 import styles from './topic-research.module.css';
 import {ResearchInterpretationAI} from './research-interpretation';
+import {ResearchInsights} from './research-insights';
+import {ResearchRobustness} from './research-robustness';
 import {ResearchResultLayout} from './research-result-layout';
 import type {EvidencePackage} from '@/lib/research-interpretation';
 
@@ -30,13 +32,15 @@ export function TrendsCsvResults({data, sha256, runId, evidence}: {data: TrendsE
   const {first, last, peak, trough, observed} = primary.summary;
   const regionLabels = data.series.map(line => region(line.region)).join(' / ');
   const tableStart = Math.max(0, Math.min(active - 3, points.length - 7));
-  const interpretation = summaries.filter(line => line.summary.observed >= 2).map(line => {
+  const matchedEvidence = summaries.map(line => {
     const id = `csv-ai-${line.region}`;
     const item = evidence.find(item => item.scope.source === 'google_trends_csv' && item.scope.geography === line.region
       && item.scope.query === data.term && item.scope.start_date === data.start && item.scope.end_date === data.end
       && item.source_reference === data.url && item.facts.some(fact => fact.metric === 'csv_origin' && fact.values.sha256 === sha256));
-    return item && <ResearchInterpretationAI key={id} id={id} evidence={item} runId={runId} />;
+    return {id, item, supported: line.summary.observed >= 2};
   });
+  const interpretation = matchedEvidence.map(({id, item, supported}) => item && supported &&
+    <ResearchInterpretationAI key={id} id={id} evidence={item} runId={runId} />);
 
   return (
     <ResearchResultLayout className={styles.results} interpretation={interpretation} lead={{id: 'trends-import-result', question: r('trendQuestion', {term: data.term}),
@@ -112,6 +116,13 @@ export function TrendsCsvResults({data, sha256, runId, evidence}: {data: TrendsE
           <p><a href={data.url} target="_blank" rel="noopener noreferrer">{t('original')}</a></p>
         </details>
       </section>
+      {matchedEvidence.map(({item}) => item && <div key={item.package_id}>
+        <ResearchRobustness runId={runId} evidence={item} data={data} />
+        <details className="product-disclosure" data-testid="previous-insights">
+          <summary>{locale === 'tr' ? 'Önceki R1 kontrolleri ve takip seçenekleri' : 'Earlier R1 checks and follow-up options'}</summary>
+          <ResearchInsights runId={runId} evidence={item} data={data} />
+        </details>
+      </div>)}
     </ResearchResultLayout>
   );
 }
