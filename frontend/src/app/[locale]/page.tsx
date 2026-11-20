@@ -4,9 +4,9 @@ import {notFound} from 'next/navigation';
 import {headers} from 'next/headers';
 import {Link, redirect} from '@/i18n/navigation';
 import {routing} from '@/i18n/routing';
-import {VoteChart} from '@/components/vote-chart';
 import {researchCopy} from '@/lib/research-copy';
 import {isLocalCatalogRequest} from '@/lib/research-catalog-server';
+import {loadCivilArchive} from '@/lib/civil-archive-server';
 
 export default async function HomePage({params, searchParams}: {
   params: Promise<{locale: string}>; searchParams: Promise<{source?: string | string[]}>;
@@ -21,34 +21,34 @@ export default async function HomePage({params, searchParams}: {
   const local = isLocalCatalogRequest(await headers());
   const copy = researchCopy[locale];
   const t = copy.home;
+  const p = copy.p1;
+  const savedPilot = local && Boolean(await loadCivilArchive());
   const paths = [
-    {href: '/catalog?view=cases', title: t.caseTitle, body: t.caseBody},
-    {href: '/research?question=interest', title: t.interestTitle, body: t.interestBody},
-    {href: local ? '/lab?preset=community' : '/catalog/simulation', title: local ? t.labTitle : copy.lab.title, body: local ? t.labBody : copy.research.readOnly},
+    {href: '/research?question=text', title: p.textTitle, body: p.textBody},
+    {href: '/research?question=interest', title: t.interestTitle, body: p.interestBody},
+    {href: '/catalog?view=cases', title: p.caseTitle, body: p.caseBody},
   ];
   return <main id="main-content" tabIndex={-1} className="product-shell entry-home">
     <section className="entry-hero" aria-labelledby="product-title">
       <div className="entry-hero-copy">
-        <h1 id="product-title">{t.title}</h1><p>{t.intro}</p>
+        <h1 id="product-title">{p.title}</h1><p>{p.intro}</p>
         <div className="entry-hero-actions">
-          <Link className="product-primary" href="/research">{t.start} <span aria-hidden="true">→</span></Link>
-          <Link href="/catalog" className="entry-link">{t.browse}</Link>
+          <Link className="product-primary" href="/research">{t.start}</Link>
+          <Link href="/catalog" className="entry-link">{p.browse}</Link>
         </div>
       </div>
-      <aside className="entry-preview" aria-labelledby="entry-preview-title">
-        <p className="entry-meta">{copy.kind.historical}</p>
-        <h2 id="entry-preview-title">{copy.sources.polis.title}</h2>
-        <p>{copy.sources.polis.coverage}</p>
-        <VoteChart compact />
-        <Link className="entry-link" href="/cases/polis">{copy.actions.polis} <span aria-hidden="true">↗</span></Link>
-      </aside>
     </section>
     <section className="entry-paths" aria-labelledby="entry-paths-heading" id="topic-research">
-      <h2 id="entry-paths-heading">{t.paths}</h2>
+      <h2 id="entry-paths-heading">{p.now}</h2>
       <ul>{paths.map(({href, title, body}) => <li key={href}><Link href={href}>
-        <div><h3>{title}</h3><p>{body}</p></div><span aria-hidden="true">↗</span>
+        <div><h3>{title}</h3><p>{body}</p></div>
       </Link></li>)}</ul>
     </section>
     <p className="entry-boundary">{t.boundary}</p>
+    {savedPilot && <aside className="product-result-card entry-pilot-callout">
+      <h2>{p.archiveTitle}</h2><p>{p.archiveBody}</p>
+      <Link className="entry-link" href="/research/civil-pilot">{p.archiveAction}</Link>
+    </aside>}
+    <p className="entry-boundary"><Link className="entry-link" href={local ? '/lab?preset=community' : '/catalog/simulation'}>{p.simulations}</Link> · {p.labBody}</p>
   </main>;
 }

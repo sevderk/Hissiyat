@@ -2,7 +2,7 @@
   "ResultPresentation": {
     "question": "Research question",
     "answer": "Research answer",
-    "details": "Evidence and methods",
+    "details": "Research details",
     "back": "Back to research",
     "observations": "Key observations",
     "noMatches": "The selected source has no matching observations for this search and date range.",
@@ -42,7 +42,23 @@
     "commentsQuestion": "What do historical comments about wages and job opportunities tell us about explicitly stated experiences?",
     "commentsAnswer": "In both historical samples, wording rules matched only a handful of comments. They matched 2 of 100 comments about wages and 1 of 76 about job opportunities. The matches are too sparse to describe the distribution of feelings or opinions, and the grouping methods produced different clusters. The findings apply to these two selected samples from the 2015–2017 archive.",
     "boundedAi": "Local Qwen composed this paragraph from verified sentence choices.",
-    "localAi": "Local Qwen interpretation · Evidence links below."
+    "localAi": "Local Qwen interpretation · Evidence links below.",
+    "limitations": "What this can tell us",
+    "continue": "Explore further",
+    "optionalAI": "Optional local AI interpretation",
+    "termMeaning": "These counts show where the tracked wording appeared. Context, intent and experiences require other evidence.",
+    "topicMeaning": "The groups depend on covered words and starting settings. They describe possible wording patterns within this sample.",
+    "trendsLimit": "The index is relative to this export. It shows neither search counts nor why interest changed. A different time window can change the pattern.",
+    "trendSensitivity": "Check other time windows",
+    "trendsMore": "Import data for another question",
+    "polisShort": "{agree} of {total} recorded responses agreed with the pest-control statement.",
+    "polisLimit": "This was one 2019 exercise with self-selected participants. The votes cannot explain why people voted this way or represent a wider population.",
+    "commentsShort": "The same wording rules found only a few matches in the two historical samples.",
+    "commentsCaution": "The samples were selected separately. Matches indicate wording only. They do not identify experiences, emotions or broader views.",
+    "exploreText": "Study a collection of texts",
+    "exploreCases": "Browse completed studies",
+    "trendEndpoints": "In {region}, the first recorded index was {first} and the last was {last}. The highest value first occurred on {date}.",
+    "trendsGaps": "The chart distinguishes reported zero, missing periods and values below 1. A reported zero can reflect low search volume."
   },
   "Product": {
     "polisStatement": "Statement 92 describes poison use for pest control as necessary until a better option is available. Paraphrased from the case report.",

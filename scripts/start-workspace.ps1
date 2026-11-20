@@ -3,6 +3,7 @@ param(
     [ValidateRange(1024, 65535)][int]$ApiPort = 8064,
     [ValidateRange(1024, 65535)][int]$ModelPort = 8091,
     [string]$MiniLmDirectory,
+    [string]$CivilEvidencePath,
     [switch]$WithoutModel,
     [switch]$NoOpenBrowser
 )
@@ -14,6 +15,14 @@ if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
 $root = Split-Path -Parent $PSScriptRoot
 $backend = Join-Path $root 'backend'
 $frontend = Join-Path $root 'frontend'
+$civilFile = ''
+if ($CivilEvidencePath) {
+    if (!(Test-Path -LiteralPath $CivilEvidencePath -PathType Leaf)) { throw 'The saved B4B aggregate file is unavailable.' }
+    $civilFile = (Get-Item -LiteralPath $CivilEvidencePath).FullName
+    if ($civilFile.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Keep the saved B4B aggregate file outside the project checkout.'
+    }
+}
 $python = Join-Path $backend '.venv\Scripts\python.exe'
 $next = Join-Path $frontend 'node_modules\next\dist\bin\next'
 $node = Get-Command node.exe -ErrorAction SilentlyContinue
@@ -48,6 +57,10 @@ function Wait-Local([string]$name, [scriptblock]$check, $process) {
         Start-Sleep -Milliseconds 300
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "$name did not become ready. Check the port, existing dependencies and logs under $logs."
+}
+
+if ($civilFile -and (Test-Listening $WebPort)) {
+    throw 'The frontend is already running. Use a free web port to open the saved B4B aggregate.'
 }
 
 $modelOrigin = "http://127.0.0.1:$ModelPort"
@@ -108,7 +121,13 @@ if (Test-Listening $WebPort) {
     $env:HISSIYAT_LOCAL_TEXT_ANALYSIS = '1'
     $env:HISSIYAT_RESEARCH_PREVIEW = '1'
     $env:HISSIYAT_DEMO_API_ORIGIN = $apiOrigin
-    $webProcess = Start-LocalProcess 'web' $node.Source @(('"' + $next + '"'),'dev','--hostname','127.0.0.1','--port',$WebPort) $frontend
+    $previousCivilFile = $env:HISSIYAT_CIVIL_AGGREGATE_FILE
+    try {
+        $env:HISSIYAT_CIVIL_AGGREGATE_FILE = $civilFile
+        $webProcess = Start-LocalProcess 'web' $node.Source @(('"' + $next + '"'),'dev','--hostname','127.0.0.1','--port',$WebPort) $frontend
+    } finally {
+        $env:HISSIYAT_CIVIL_AGGREGATE_FILE = $previousCivilFile
+    }
     Wait-Local 'Workspace' $webStatus $webProcess
 }
 

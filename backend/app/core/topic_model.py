@@ -21,11 +21,11 @@ def fit_tfidf(texts, *, max_features=None):
     return matrix, vectorizer.get_feature_names_out()
 
 
-def fit_nmf(matrix, topic_count):
+def fit_nmf(matrix, topic_count, *, seed=SEED, init="nndsvda"):
     import numpy as np
     from sklearn.decomposition import NMF
 
-    model = NMF(n_components=topic_count, init="nndsvda", random_state=SEED, max_iter=NMF_MAX_ITER)
+    model = NMF(n_components=topic_count, init=init, random_state=seed, max_iter=NMF_MAX_ITER)
     scores = model.fit_transform(matrix)
     labels = scores.argmax(axis=1)
     labels[np.isclose(scores.sum(axis=1), 0)] = -1

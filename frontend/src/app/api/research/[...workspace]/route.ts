@@ -12,8 +12,8 @@ const sessionCookie = 'hissiyat_research_session';
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
 const id = '[a-f0-9]{32}';
 const routes: Record<string, RegExp> = {
-  GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities)$`),
-  POST: new RegExp(`^(drafts|runs|runs/${id}/(cancel|interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation)$`),
+  GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
+  POST: new RegExp(`^(drafts|drafts/${id}/text-preview|runs|runs/${id}/(cancel|interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
   PATCH: new RegExp(`^drafts/${id}$`),
   DELETE: new RegExp(`^runs/${id}$`),
 };
@@ -63,7 +63,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
   let body;
   try {
     if (method === 'PATCH' || (method === 'POST' && !path.endsWith('/cancel'))) {
-      body = await readBody(request, path === 'runs' ? 400 * 1024 : 4096);
+      body = await readBody(request, path === 'runs' || path.endsWith('/text-preview') ? 964 * 1024 : 4096);
       headers['Content-Type'] = 'application/json';
     }
     if (method === 'PATCH' && body?.scope && typeof body.scope === 'object' && 'source' in body.scope && body.scope.source === 'explore') {
@@ -74,10 +74,11 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       body.scope = {source: 'explore', ...readExploreLink(scope.url), sha256: scope.sha256};
     }
     if (path === 'runs' && method === 'POST') {
-      if (!body || Object.keys(body).some(key => !['draft_id', 'version', 'permission', 'csv_base64', 'url'].includes(key))) return fail(400, 'invalid_input');
+      if (!body || Object.keys(body).some(key => !['draft_id', 'version', 'permission', 'csv_base64', 'url', 'text_base64'].includes(key))) return fail(400, 'invalid_input');
       if (body.permission !== true) return fail(400, 'permission_required');
+      if (!Object.hasOwn(body, 'text_base64') && Buffer.byteLength(JSON.stringify(body)) > 400 * 1024) return fail(413, 'too_large');
       const {url, csv_base64, ...submission} = body;
-      if (typeof csv_base64 === 'string' && typeof url === 'string') body = {...submission, csv: parseCsvStudy(csv_base64, url, sha)};
+      if (typeof csv_base64 === 'string' && typeof url === 'string' && !Object.hasOwn(submission, 'text_base64')) body = {...submission, csv: parseCsvStudy(csv_base64, url, sha)};
       else if (url !== undefined || csv_base64 !== undefined) return fail(400, 'invalid_input');
     }
   } catch (error) {
@@ -96,7 +97,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     }
     const upstream = await fetch(`${localApi}/workspace/${path}`, {
       method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
-      signal: AbortSignal.timeout(path.endsWith('/interpretation') ? 160000 : 10000),
+      signal: AbortSignal.timeout(path.endsWith('/interpretation') ? 160000 : path.endsWith('/text-preview') ? 20000 : 10000),
     });
     const value = await upstream.json();
     let output = value;

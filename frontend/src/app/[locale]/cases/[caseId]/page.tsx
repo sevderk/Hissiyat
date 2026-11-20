@@ -21,11 +21,9 @@ export default async function CasePage({params}: {params: Promise<{locale: strin
       <Link href="/catalog?view=cases" className="product-text-link">← {t('cases')}</Link>
       <Link href="/research" className="product-text-link">{r('back')}</Link>
     </nav>
-    <header className="product-page-title"><span className="product-tag">{t('historical')}</span>
-      <h1>{t(`${caseId}Title`)}</h1><p>{t(`${caseId}Subtitle`)}</p></header>
+    <header className="entry-title result-page-title"><h1>{t(`${caseId}Title`)}</h1></header>
     <NextIntlClientProvider messages={{TopicResearch, Product, ResultPresentation}}>
       {caseId === 'polis' ? <PolisCase interactive={interactive} /> : <CommentsCase />}
     </NextIntlClientProvider>
-    {!interactive && <p className="product-note">{t('localDisabled')}</p>}
   </main>;
 }

@@ -13,7 +13,7 @@
     "paths": "How would you like to begin?",
     "caseTitle": "Explore a real case",
     "caseBody": "Inspect historical Pol.is votes and Civil Comments findings alongside their sources.",
-    "interestTitle": "Research search interest",
+    "interestTitle": "Explore search interest",
     "interestBody": "Import an Explore CSV for your own scope. The official Google API awaits measurement and usage confirmation.",
     "labTitle": "Try a simulation",
     "labBody": "Try the research method on fictional discussions. This does not provide real-world findings.",
@@ -49,8 +49,8 @@
       "label": "Search interest"
     },
     "text": {
-      "title": "What wording matched in historical comments?",
-      "body": "Inspect observable expression patterns in samples about wages and job opportunities.",
+      "title": "What patterns recur in a collection of texts?",
+      "body": "Find recurring expressions in your own collection or read a completed historical text study.",
       "label": "Text patterns"
     }
   },
@@ -89,6 +89,7 @@
   "actions": {
     "polis": "Open Pol.is case",
     "civil": "Open Civil Comments case",
+    "text": "Check a local text collection",
     "explore": "Import CSV",
     "simulation": "Open the lab"
   },
@@ -125,6 +126,15 @@
       "inputs": "Prepared case. No file or account required.",
       "access": "Published CC BY 4.0 aggregate and source attribution.",
       "limits": "Self-selected participants responding to this statement. It measures neither population opinion nor reasons for voting."
+    },
+    "text": {
+      "title": "Local text collection",
+      "description": "Ask a research question of an eligible text CSV you supply.",
+      "measure": "Document frequencies for supported labels and exploratory English topic groups.",
+      "coverage": "Your selected file, declared language, record type and optional dates.",
+      "inputs": "A UTF-8 CSV and a documented rights and privacy decision.",
+      "access": "Local research only. Source permission is declared by the uploader.",
+      "limits": "Only aggregate findings. No retained text or provider calls."
     },
     "civil": {
       "title": "Civil Comments · Wages and jobs",
@@ -189,5 +199,37 @@
       "access": "Limited to eligible contributions on the approved page. CC BY-SA 4.0 attribution applies.",
       "limits": "One talk page does not provide evidence of contemporary AI experiences or general online opinion."
     }
+  },
+  "p1": {
+    "now": "What you can investigate",
+    "textTitle": "Find patterns in your own texts",
+    "textBody": "Use a collection you have permission to analyze. See recurring words and, for English, explore possible topics.",
+    "interestBody": "Bring an Explore CSV and its chart link to see how search interest changed within your chosen place and dates.",
+    "caseTitle": "Read a completed study",
+    "caseBody": "See how people voted in one Pol.is exercise or which expressions appeared in historical news comments.",
+    "labBody": "Practice with fictional discussions.",
+    "title": "Investigate online patterns with evidence.",
+    "intro": "Study search interest, patterns in a collection of texts, or responses to a statement. Choose a question and see which evidence you can use.",
+    "browse": "Browse sources",
+    "archiveTitle": "Reopen the Civil Comments pilot",
+    "archiveBody": "Explore the saved results from 360 screened historical news comments. No file upload or new collection is needed.",
+    "archiveAction": "Open the verified pilot",
+    "simulations": "Fictional practice",
+    "changeQuestion": "Choose a different question",
+    "available": "Choose evidence",
+    "optionalSources": "Source availability and fictional practice",
+    "apiNotice": "Explore CSV is available now. Direct Google API research requires verified measurement and display permissions.",
+    "archiveUnavailable": "The saved pilot is unavailable in this local workspace. You can still read the published Civil Comments study or use your own file.",
+    "archiveBack": "Back to text research",
+    "archiveScope": "Historical news comments, 2015–2017",
+    "archivePageHelp": "Saved findings about wording and possible topics.",
+    "archiveTerms": "Recurring expressions",
+    "archiveTopics": "Possible topics",
+    "archiveChange": "The apparent groups changed substantially when the starting settings changed.",
+    "archiveYears": "The sampled publications differed substantially between 2016 and 2017. The study withheld a period comparison.",
+    "archiveOpenPrepared": "Open a separately prepared sample",
+    "archivePreparedHelp": "If the owner has already prepared an approved local sample, enter its one-use code in the text workspace.",
+    "archiveRepeated": "The counts were identical under both ways of removing repeated texts.",
+    "archiveResultTitle": "Civil Comments findings"
   }
 }

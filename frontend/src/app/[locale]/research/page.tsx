@@ -11,53 +11,72 @@ import {questions} from '@/lib/research-catalog';
 import {getResearchCatalog, isLocalCatalogRequest} from '@/lib/research-catalog-server';
 import {researchCopy} from '@/lib/research-copy';
 import {workspaceCopy} from '@/lib/research-workspace';
+import {loadCivilArchive} from '@/lib/civil-archive-server';
 
 export default async function ResearchPage({params, searchParams}: {
   params: Promise<{locale: string}>;
-  searchParams: Promise<{question?: string | string[]; preset?: string | string[]}>;
+  searchParams: Promise<{question?: string | string[]; preset?: string | string[]; collection?: string | string[]}>;
 }) {
   const {locale} = await params;
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
-  const {question, preset} = await searchParams;
+  const {question, preset, collection} = await searchParams;
   const copy = researchCopy[locale];
   const requestHeaders = await headers();
-  if (preset === 'explore' || preset === 'trends') {
+  if (preset === 'explore' || preset === 'trends' || preset === 'text') {
     const local = isLocalCatalogRequest(requestHeaders);
     const {TopicResearch: topic, Product, ResultPresentation} = await getMessages();
     return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
-      <Link className="entry-link entry-back" href="/research?question=interest">← {copy.research.importCrumb}</Link>
+      <Link className="entry-link entry-back" href={preset === 'text' ? '/research?question=text' : '/research?question=interest'}>
+        ← {preset === 'text' ? copy.questions.text.label : copy.research.importCrumb}
+      </Link>
       {local ? <NextIntlClientProvider messages={{TopicResearch: topic, Product, ResultPresentation}}>
-        <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]} />
+        <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]}
+          preparedCivil={preset === 'text' && collection === 'civil'} />
       </NextIntlClientProvider> : <header className="entry-title"><h1>{copy.sources[preset].title}</h1><p>{copy.research.readOnly}</p></header>}
     </main>;
   }
 
   const active = questions.find(item => item === question);
   const manifest = await getResearchCatalog(requestHeaders);
-  const sources = manifest.sources.filter(source => source.question === active && source.tier !== 'candidate' && source.tier !== 'simulation');
+  const sources = manifest.sources.filter(source => source.question === active && (source.tier === 'available' || source.tier === 'file'))
+    .sort((first, second) => Number(second.tier === 'file') - Number(first.tier === 'file'));
   const simulations = manifest.sources.filter(source => source.question === active && source.tier === 'simulation' && source.next);
+  const trends = manifest.sources.filter(source => source.id === 'trends' && active === 'interest');
+  const savedPilot = active === 'text' && manifest.mode === 'local' && Boolean(await loadCivilArchive());
   return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
-    <header className="entry-title"><h1>{copy.research.title}</h1><p>{copy.research.intro}</p></header>
+    <header className="entry-title">
+      <h1>{active ? copy.questions[active].title : copy.research.title}</h1>
+      <p>{active ? copy.questions[active].body : copy.research.intro}</p>
+      {active && <Link className="entry-link" href="/research">{copy.p1.changeQuestion}</Link>}
+    </header>
     {manifest.mode === 'read_only' && <p className="entry-note">{copy.research.readOnly}</p>}
-    <section id="questions" aria-labelledby="question-list-title">
-      <h2 id="question-list-title" className="entry-section-title">{copy.research.select}</h2>
-      <ul className="entry-questions">{questions.map(item => <li key={item}>
-        <Link href={{pathname: '/research', query: {question: item}, hash: '#compatible-sources'}}
-          aria-current={active === item ? 'true' : undefined}>
-          <span className="entry-meta">{copy.questions[item].label}</span>
-          <strong>{copy.questions[item].title}</strong><span>{copy.questions[item].body}</span>
-        </Link>
-      </li>)}</ul>
-    </section>
     {active && <section id="compatible-sources" aria-labelledby="compatible-sources-title">
-      <div className="entry-section-head"><h2 id="compatible-sources-title">{copy.research.sources}</h2>
-        {active === 'interest' && manifest.mode === 'local' && <p>{copy.research.apiPriority}</p>}
-      </div>
+      <div className="entry-section-head"><h2 id="compatible-sources-title">{copy.p1.available}</h2></div>
       <SourceCards sources={sources} copy={copy} />
-      {simulations.length > 0 && <><h3 className="entry-section-title">{copy.research.simulation}</h3>
-        <SourceCards sources={simulations} copy={copy} /></>}
+      {savedPilot && <aside className="product-result-card entry-pilot-callout">
+        <h3>{copy.p1.archiveTitle}</h3><p>{copy.p1.archiveBody}</p>
+        <Link className="entry-link" href="/research/civil-pilot">{copy.p1.archiveAction}</Link>
+      </aside>}
+      {active === 'text' && manifest.mode === 'local' && <p className="entry-boundary">
+        <Link className="entry-link" href="/research?preset=text&collection=civil">{copy.p1.archiveOpenPrepared}</Link> · {copy.p1.archivePreparedHelp}
+      </p>}
+      {(simulations.length > 0 || trends.length > 0) && <details className="product-disclosure">
+        <summary>{copy.p1.optionalSources}</summary>
+        {trends.length > 0 && <p>{copy.p1.apiNotice}</p>}
+        <SourceCards sources={[...trends, ...simulations]} copy={copy} />
+      </details>}
     </section>}
-    <ResearchTopicFinder copy={copy.research} topics={copy.questions} local={manifest.mode === 'local'} />
+    {!active && <>
+      <section id="questions" aria-labelledby="question-list-title">
+        <h2 id="question-list-title" className="entry-section-title">{copy.research.select}</h2>
+        <ul className="entry-questions">{questions.map(item => <li key={item}>
+          <Link href={{pathname: '/research', query: {question: item}, hash: '#compatible-sources'}}>
+            <strong>{copy.questions[item].title}</strong><span>{copy.questions[item].body}</span>
+          </Link>
+        </li>)}</ul>
+      </section>
+      <ResearchTopicFinder copy={copy.research} topics={copy.questions} local={manifest.mode === 'local'} />
+    </>}
   </main>;
 }

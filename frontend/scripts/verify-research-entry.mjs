@@ -202,9 +202,10 @@ try {
   await evaluate("document.querySelector('.vote-disagree').focus()");
   await key('Enter', 13);
   assert.ok(await evaluate("document.querySelector('.vote-readout').textContent.includes('54/315')"));
-  await click('.product-result-card details > summary');
-  assert.ok(await evaluate("!!document.querySelector('.product-result-card details[open] a[href*=creativecommons]')"));
+  await click('main .result-details > summary');
+  assert.ok(await evaluate("!!document.querySelector('main .result-details[open] a[href*=creativecommons]')"));
   if (process.env.HISSIYAT_B1_VERIFY_MODEL === '1') {
+    await click('main .result-ai > summary');
     await hydrated('#ai-research-interpretation button');
     await waitFor(() => evaluate('document.querySelector("#ai-research-interpretation [type=button]").disabled===false'), 'model and evidence ready');
     await click('#ai-research-interpretation button');
@@ -246,7 +247,7 @@ try {
   })()`), 'CSV controls permitted');
   await click('#topic-research form button[type=submit]');
   await waitFor(() => evaluate('!!document.querySelector("#trends-import-result") && !!document.querySelector(".trend-plot svg")'), 'CSV result');
-  assert.ok(await evaluate('document.querySelector("#trends-import-result").textContent.includes("kurgusal araştırma")'));
+  assert.ok(await evaluate('document.querySelector("#trends-import-result").closest("header").textContent.includes("kurgusal araştırma")'));
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'));
   await open(baseUrl, '/en/lab?preset=community', 390);
   assert.ok(await evaluate('document.querySelector("main").textContent.includes("fictional") && !document.querySelector("#topic-research select option[value=google_trends]")'));

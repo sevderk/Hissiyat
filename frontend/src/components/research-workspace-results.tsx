@@ -4,19 +4,23 @@ import {useEffect, useState} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {ResearchResultLayout} from './research-result-layout';
+import {researchCopy} from '@/lib/research-copy';
 import {TrendsCsvResults} from './trends-csv-results';
 import {DiscussionResearchResult} from './topic-research';
 import {ResearchInterpretationAI} from './research-interpretation';
 import {projectResearchResult} from '@/lib/topic-research';
 import {projectEvidencePackage, type EvidencePackage} from '@/lib/research-interpretation';
 import {workspaceMessage, workspaceRequest, type Draft, type Run, type RunItem, type WorkspaceCopy} from '@/lib/research-workspace';
+import {TextStudyResult} from './text-study';
+import {textCopy} from '@/lib/text-study';
 
 function formatDate(value: string, locale: string, dateStyle: 'short' | 'medium' = 'medium') {
   return new Intl.DateTimeFormat(locale, {dateStyle, timeZone: 'UTC'}).format(new Date(value));
 }
 
-export function ResearchRunList({copy}: {copy: WorkspaceCopy}) {
+export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy; savedPilot?: boolean}) {
   const locale = useLocale();
+  const pilot = researchCopy[locale === 'tr' ? 'tr' : 'en'].p1;
   const [items, setItems] = useState<RunItem[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -28,14 +32,19 @@ export function ResearchRunList({copy}: {copy: WorkspaceCopy}) {
   }, []);
   return <>
     <header className="entry-title"><h1>{copy.listTitle}</h1><p>{copy.listBody}</p></header>
-    <Link className="entry-action" href="/research?question=interest">{copy.start} →</Link>
+    <Link className="entry-action" href="/research">{copy.start}</Link>
+    {savedPilot && <aside className="product-result-card entry-pilot-callout">
+      <h2>{pilot.archiveTitle}</h2><p>{pilot.archiveBody}</p>
+      <Link className="entry-link" href="/research/civil-pilot">{pilot.archiveAction}</Link>
+    </aside>}
     {problem ? <p className="study-error" role="alert">{workspaceMessage(copy, problem)}</p>
       : !items ? <p role="status">{copy.opening}</p>
       : !items.length ? <p className="entry-note">{copy.empty}</p>
       : <ul className="entry-source-list study-history">{items.map(item => <li className="entry-source" key={item.id}>
         <div className="entry-source-copy">
-          <p className="entry-meta">{item.source === 'explore' ? 'Explore CSV' : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
-          <h2><Link className="entry-link" href={'/results/' + item.id}>{item.term}</Link></h2>
+          <p className="entry-meta">{item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV' : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
+          <h2><Link className="entry-link" href={'/results/' + item.id}>{item.source === 'text'
+            ? textCopy[locale === 'tr' ? 'tr' : 'en'].questions[item.term === 'topics' ? 'topics' : 'terms'] : item.term}</Link></h2>
           <p>{formatDate(item.created_at, locale)}</p>
         </div>
       </li>)}</ul>}
@@ -59,18 +68,15 @@ function ApiResult({run, copy}: {run: Run; copy: WorkspaceCopy}) {
     .replace('{missing}', String(summary.missing)).replace('{suppressed}', String(summary.suppressed));
   return <ResearchResultLayout lead={{id: 'official-trends-result', question: copy.question.replace('{term}', () => data.term),
     answer: direction[summary.direction], badge: fictional ? copy.fixtureLabel : copy.apiLabel,
-    scope: `${copy.scope} · ${region} · ${data.start_month} – ${data.end_month}`}}>
+    scope: `${copy.scope} · ${region} · ${data.start_month} – ${data.end_month}`}}
+    caution={<p>{copy.limits}</p>}
+    details={<><p>{copy.measurement}</p><p>{availability}</p><p>{profile}</p></>}>
     {fictional && <p className="entry-note">{copy.fixtureHelp}</p>}
     <section className="product-result-card study-panel">
       <h2>{copy.observed}</h2>
       <p>{formatDate(summary.first_period, locale)} – {formatDate(summary.last_period, locale)} · {cadence}</p>
-      <p>{availability}</p>
       {summary.peak_period && <p>{copy.peak.replace('{date}', formatDate(summary.peak_period, locale))}</p>}
     </section>
-    <details className="product-disclosure">
-      <summary>{copy.method}</summary>
-      <p>{copy.measurement}</p><p>{copy.limits}</p><p>{profile}</p>
-    </details>
   </ResearchResultLayout>;
 }
 
@@ -145,7 +151,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     && item.facts.find(fact => fact.metric === 'sample')?.values.selected === localSimulation.records.length);
   return <>
     <Link className="entry-link entry-back" href="/results">← {copy.backResults}</Link>
-    <header className="entry-title"><h1>{copy.requestTitle}</h1>
+    <header className="entry-title result-page-title"><h1>{copy.requestTitle}</h1>
       {run && <p>{copy.expires.replace('{date}', new Intl.DateTimeFormat(locale, {dateStyle: 'short', timeStyle: 'short'}).format(new Date(run.expires_at)))}</p>}
     </header>
     {error && <p className="study-error" role="alert">{workspaceMessage(copy, error)}</p>}
@@ -158,6 +164,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
         <TrendsCsvResults data={{...run.result.data, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100'}}
           sha256={run.scope.sha256} runId={run.id} evidence={evidence} />}
       {run.result.kind === 'trends' && <ApiResult run={run} copy={copy} />}
+      {run.result.kind === 'text' && run.scope.source === 'text' && <TextStudyResult scope={run.scope} result={run.result.data} />}
       {run.result.kind === 'simulation' && (localSimulation && simulationEvidence
         ? <div id="workspace-results"><DiscussionResearchResult result={localSimulation} interpretation={simulationEvidence.status === 'exploratory' &&
             <ResearchInterpretationAI evidence={simulationEvidence} runId={run.id} />} /></div>

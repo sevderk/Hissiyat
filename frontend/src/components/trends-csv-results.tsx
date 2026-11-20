@@ -2,6 +2,7 @@
 
 import {useState} from 'react';
 import {useFormatter, useLocale, useTranslations} from 'next-intl';
+import {Link} from '@/i18n/navigation';
 import {TrendPlot} from '@/components/trend-plot';
 import {compareInterest, summarizeInterest, type TrendsExport} from '@/lib/trends-csv';
 import type {TrendPoint} from '@/lib/trends-research';
@@ -29,7 +30,7 @@ export function TrendsCsvResults({data, sha256, runId, evidence}: {data: TrendsE
   const comparison = compareInterest(data);
   const summaries = data.series.map(line => ({...line, summary: summarizeInterest(line.points)}));
   const primary = summaries.find(line => line.summary.observed >= 2) ?? summaries[0];
-  const {first, last, peak, trough, observed} = primary.summary;
+  const {first, last, peak, observed} = primary.summary;
   const regionLabels = data.series.map(line => region(line.region)).join(' / ');
   const tableStart = Math.max(0, Math.min(active - 3, points.length - 7));
   const matchedEvidence = summaries.map(line => {
@@ -39,16 +40,52 @@ export function TrendsCsvResults({data, sha256, runId, evidence}: {data: TrendsE
       && item.source_reference === data.url && item.facts.some(fact => fact.metric === 'csv_origin' && fact.values.sha256 === sha256));
     return {id, item, supported: line.summary.observed >= 2};
   });
-  const interpretation = matchedEvidence.map(({id, item, supported}) => item && supported &&
-    <ResearchInterpretationAI key={id} id={id} evidence={item} runId={runId} />);
+  const interpretation = matchedEvidence.flatMap(({id, item, supported}) => item && supported
+    ? [<ResearchInterpretationAI key={id} id={id} evidence={item} runId={runId} />] : []);
 
   return (
-    <ResearchResultLayout className={styles.results} interpretation={interpretation} lead={{id: 'trends-import-result', question: r('trendQuestion', {term: data.term}),
+    <ResearchResultLayout className={styles.results} interpretation={interpretation.length ? interpretation : undefined}
+      lead={{id: 'trends-import-result', question: r('trendQuestion', {term: data.term}),
       scope: r('trendScope', {regions: regionLabels, first: date(points[0].date), last: date(points.at(-1)!.date)}),
-      badge: t('source'), answer: observed >= 2 && first && last && peak && trough ? r('trendAnswer', {
-          region: region(primary.region), first: number(first.value), last: number(last.value), peak: number(peak.value), trough: number(trough.value),
-          peakDate: date(peak.date), troughDate: date(trough.date),
-      }) : r(observed ? 'onePoint' : 'allZero')}}>
+      badge: t('source'), answer: observed >= 2 && first && last && peak ? r('trendEndpoints', {
+        region: region(primary.region), first: number(first.value), last: number(last.value), date: date(peak.date),
+      }) : r(observed ? 'onePoint' : 'allZero')}}
+      caution={<><p>{r('trendsLimit')}</p>
+        {summaries.some(({points}) => points.some(point => point.value === null || point.value === 0)) &&
+          <p>{r('trendsGaps')}</p>}
+        {comparison && <p>{t('sharedScale')}</p>}
+      </>}
+      next={<Link className="entry-link" href="/research?question=interest">{r('trendsMore')}</Link>}
+      details={<section id="trends-interpretation" aria-labelledby="trends-coverage-label">
+        <h3 id="trends-coverage-label">{r('trendCompleteness')}</h3>
+        {summaries.map(({region: code, summary}) => <p key={code}>
+          {summaries.length > 1 && <strong>{region(code)} · </strong>}
+          {r('trendCoverage', {observed: summary.observed, total: points.length, missing: summary.missing, suppressed: summary.suppressed})}
+        </p>)}
+        {comparison && <p>{comparison.aligned ? t('compare', {...comparison, first: region(data.series[0].region),
+          second: region(data.series[1].region), total: points.length}) : t('noComparison')}</p>}
+        {summaries.map(({region: code, summary}) => <div key={code}>
+          {summaries.length > 1 && <h4>{region(code)}</h4>}
+          {summary.peak && summary.trough ? <>
+            <p>{t('extremes', {peak: number(summary.peak.value), peakDate: date(summary.peak.date), peaks: summary.peak.periods,
+              trough: number(summary.trough.value), troughDate: date(summary.trough.date), troughs: summary.trough.periods})}</p>
+            {summary.first && summary.last && summary.change !== null && <p>{t(
+              summary.change > 0 ? 'increase' : summary.change < 0 ? 'decrease' : 'unchanged',
+              {from: number(summary.first.value), fromDate: date(summary.first.date), to: number(summary.last.value),
+                toDate: date(summary.last.date), delta: number(Math.abs(summary.change))})}</p>}
+          </> : <p>{t('noObserved')}</p>}
+        </div>)}
+        <p>{t('requestedRange', {start: date(data.start), end: date(data.end)})}</p>
+        <p>{t('actualRange', {start: date(points[0].date), end: date(points.at(-1)!.date), count: points.length})}</p>
+        <p>{t(comparison ? 'sharedScale' : 'singleScale')}</p>
+        <p>{t('limits')}</p><p>{t('separate')}</p><p>{t('provenanceNote')}</p>
+        <p className={styles.trendsHash}>SHA-256 <code>{sha256}</code></p>
+        <p><a className="entry-link" href={data.url} target="_blank" rel="noopener noreferrer">{t('original')}</a></p>
+        {matchedEvidence.map(({item}) => item && <details className="product-disclosure" data-testid="previous-insights" key={item.package_id}>
+          <summary>{locale === 'tr' ? 'Önceki R1 kontrolleri ve takip seçenekleri' : 'Earlier R1 checks and follow-up options'}</summary>
+          <ResearchInsights runId={runId} evidence={item} data={data} />
+        </details>)}
+      </section>}>
       <section className={styles.panel} aria-labelledby="trends-import-chart">
         <h3 id="trends-import-chart">{t('chart')}</h3>
         <figure className="trend-figure">
@@ -83,46 +120,7 @@ export function TrendsCsvResults({data, sha256, runId, evidence}: {data: TrendsE
           ))}</tbody>
         </table></details>
       </section>
-      <section className={styles.panel} aria-labelledby="trends-interpretation">
-        <h3 id="trends-interpretation">{r('trendCompleteness')}</h3>
-        {summaries.map(({region: code, summary}) => <p key={code}>
-          {summaries.length > 1 && <strong>{region(code)} · </strong>}
-          {r('trendCoverage', {observed: summary.observed, total: points.length, missing: summary.missing, suppressed: summary.suppressed})}
-        </p>)}
-        {comparison && <p>{comparison.aligned ? t('compare', {...comparison, first: region(data.series[0].region),
-          second: region(data.series[1].region), total: points.length}) : t('noComparison')}</p>}
-        <details className="product-disclosure">
-          <summary>{r('details')}</summary>
-          {summaries.map(({region: code, summary}) => (
-            <div key={code}>
-              {summaries.length > 1 && <h4>{region(code)}</h4>}
-              {summary.peak && summary.trough ? <>
-                <p>{t('extremes', {peak: number(summary.peak.value), peakDate: date(summary.peak.date), peaks: summary.peak.periods,
-                  trough: number(summary.trough.value), troughDate: date(summary.trough.date), troughs: summary.trough.periods})}</p>
-                {summary.first && summary.last && summary.change !== null && <p>{t(
-                  summary.change > 0 ? 'increase' : summary.change < 0 ? 'decrease' : 'unchanged',
-                  {from: number(summary.first.value), fromDate: date(summary.first.date), to: number(summary.last.value),
-                    toDate: date(summary.last.date), delta: number(Math.abs(summary.change))}
-                )}</p>}
-              </> : <p>{t('noObserved')}</p>}
-            </div>
-          ))}
-          <p>{t('requestedRange', {start: date(data.start), end: date(data.end)})}</p>
-          <p>{t('actualRange', {start: date(points[0].date), end: date(points.at(-1)!.date), count: points.length})}</p>
-          <p>{t(comparison ? 'sharedScale' : 'singleScale')}</p>
-          <p>{t('limits')}</p><p>{t('separate')}</p>
-          <p>{t('provenanceNote')}</p>
-          <p className={styles.trendsHash}>SHA-256 <code>{sha256}</code></p>
-          <p><a href={data.url} target="_blank" rel="noopener noreferrer">{t('original')}</a></p>
-        </details>
-      </section>
-      {matchedEvidence.map(({item}) => item && <div key={item.package_id}>
-        <ResearchRobustness runId={runId} evidence={item} data={data} />
-        <details className="product-disclosure" data-testid="previous-insights">
-          <summary>{locale === 'tr' ? 'Önceki R1 kontrolleri ve takip seçenekleri' : 'Earlier R1 checks and follow-up options'}</summary>
-          <ResearchInsights runId={runId} evidence={item} data={data} />
-        </details>
-      </div>)}
+      {matchedEvidence.map(({item}) => item && <ResearchRobustness key={item.package_id} runId={runId} evidence={item} data={data} />)}
     </ResearchResultLayout>
   );
 }

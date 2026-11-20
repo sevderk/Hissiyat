@@ -1,4 +1,4 @@
-// Real Chrome acceptance of B2 using the loopback fictional backend.
+// Real Chrome acceptance of the local research workspace.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
@@ -76,7 +76,8 @@ try {
     await call('Emulation.setDeviceMetricsOverride', {width, height: 940, deviceScaleFactor: 1, mobile: false});
     await call('Page.navigate', {url: origin + path});
     const target = new URL(origin + path);
-    await waitFor(() => evaluate(`location.href.split('#')[0] === ${JSON.stringify(target.href.split('#')[0])} && !!document.querySelector('main h1')`), path);
+    await waitFor(() => evaluate(`location.href.split('#')[0] === ${JSON.stringify(target.href.split('#')[0])}
+      && document.readyState === 'complete' && !!document.querySelector('main h1')`), path);
     await checkWidth(path);
   }
   const hydrated = selector => waitFor(() => evaluate(`(() => {
@@ -112,12 +113,12 @@ try {
       return el[key].value === ${JSON.stringify(value)};
     })()`), 'captured controlled input');
   }
-  async function selectFixture(name) {
-    await hydrated('#study-file');
+  async function selectFixture(name, selector = '#study-file') {
+    await hydrated(selector);
     const doc = await call('DOM.getDocument');
-    const el = await call('DOM.querySelector', {nodeId: doc.root.nodeId, selector: '#study-file'});
+    const el = await call('DOM.querySelector', {nodeId: doc.root.nodeId, selector});
     await call('DOM.setFileInputFiles', {nodeId: el.nodeId, files: [realpathSync(new URL('./fixtures/' + name, import.meta.url))]});
-    await waitFor(() => evaluate('document.querySelector("#study-file").files.length === 1'), 'fictional file selected');
+    await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(selector)}).files.length === 1`), 'fictional file selected');
   }
   const tableTr = 'fictional-trends-turkish.csv';
   const tableCompare = 'fictional-trends-comparison.csv';
@@ -202,7 +203,7 @@ try {
     await selectFixture(tableTr);
     const first = await confirmAndRun();
     await chart();
-    assert.ok(await evaluate('document.querySelector("#trends-import-result").textContent.includes("kurgusal araştırma")'));
+    assert.ok(await evaluate('document.querySelector("#trends-import-result").closest("header").textContent.includes("kurgusal araştırma")'));
     await evaluate('document.querySelector("main input[type=range]").focus()');
     await key('ArrowRight', 39);
     await waitFor(() => evaluate('document.querySelector("main input[type=range]").valueAsNumber === 1'), 'keyboard selects the next period');
@@ -249,7 +250,7 @@ try {
     const second = await confirmAndRun();
     assert.notEqual(firstEn, second);
     await chart();
-    assert.ok(await evaluate('document.querySelector("#trends-import-result").textContent.includes("career planning")'));
+    assert.ok(await evaluate('document.querySelector("#trends-import-result").closest("header").textContent.includes("career planning")'));
     assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'));
 
     const runId = firstEn.split('/').at(-1);
@@ -264,7 +265,7 @@ try {
     await waitFor(() => evaluate('document.querySelectorAll(".study-history .entry-source").length === 3'), 'multiple recorded runs');
     await click(`.study-history a[href$="/${runId}"]`);
     await chart();
-    assert.ok(await evaluate('document.querySelector("#trends-import-result").textContent.includes("kurgusal araştırma")'));
+    assert.ok(await evaluate('document.querySelector("#trends-import-result").closest("header").textContent.includes("kurgusal araştırma")'));
     await waitFor(() => evaluate('!!document.querySelector("#csv-ai-TR details")'), 'evidence visible without model');
     await click('main > .product-actions button:first-child');
     await waitFor(() => evaluate('!!document.querySelector(".study-preview") && location.pathname.startsWith("/en/research/")'), 'copy old scope into new draft');
@@ -331,7 +332,278 @@ try {
     }
   }
 
-  if (process.env.HISSIYAT_B2_PROVIDER_CHECK) await rejectedProvider(process.env.HISSIYAT_B2_PROVIDER_CHECK);
+  async function choose(selector, value) {
+    await hydrated(selector);
+    await evaluate(`(() => {
+      const select = document.querySelector(${JSON.stringify(selector)});
+      select.value = ${JSON.stringify(value)};
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    })()`);
+    await waitFor(() => evaluate(`(() => {
+      const select = document.querySelector(${JSON.stringify(selector)});
+      const react = Object.keys(select).find(key => key.startsWith('__reactProps$'));
+      return select[react]?.value === ${JSON.stringify(value)};
+    })()`), selector);
+  }
+  async function textJourneys() {
+    const card = '[data-testid=text-study-result]';
+    const checked = () => waitFor(() => evaluate('!!document.querySelector("[data-testid=text-preview]")'), 'text collection preview');
+    const result = () => waitFor(() => evaluate(`!!document.querySelector('${card}')`), 'text result');
+    const validateFile = async name => {
+      await selectFixture(name, '#text-file');
+      await click('#text-attest');
+      await click('#text-validate');
+    };
+    async function prepareText(lang, method, typeFilter = 'all') {
+      await choose('#text-policy', 'fictional');
+      await type('#text-reference', 'FICTIONAL-01');
+      await type('#text-review', 'REVIEW-001');
+      await choose('#text-language', lang);
+      await choose('#text-content', typeFilter);
+      await choose('#text-question', method);
+    }
+    await open('/tr/research?question=text', 320);
+    await click('[data-source=text] a.entry-action');
+    await waitFor(() => evaluate('!!document.querySelector("#text-policy")'), 'text research linked from discovery');
+    assert.ok(await evaluate('document.querySelector("main > .entry-back").textContent.includes("Metin örüntüleri")'));
+    await prepareText('en', 'terms');
+    await validateFile(tableTr);
+    assert.match(await alert(), /sütun/);
+    await validateFile('fictional-local-text.csv');
+    await checked();
+    assert.ok(await evaluate('document.querySelector("[data-testid=text-preview]").textContent.includes("15")'));
+    assert.ok(await evaluate('!document.querySelector("main").textContent.includes("fictional@example")'));
+    await checkWidth('TR collection preview at 320px');
+    await evaluate('document.querySelector("[data-testid=text-preview]").scrollIntoView({block: "start"})');
+    await shot('b4a-text-preview-tr-320');
+    await evaluate('document.querySelector("#text-run").focus()');
+    await key('Enter', 13);
+    const first = await resultPath();
+    await result();
+    assert.ok(await evaluate(`document.querySelector('${card}').textContent.includes("Kurgusal test")`));
+    const runId = first.split('/').at(-1);
+    const payload = await evaluate(`fetch('/api/research/runs/${runId}').then(reply => reply.json())`, true);
+    assert.equal(payload.result.data.findings.denominator, 15);
+    assert.equal(payload.result.data.findings.alternative_denominator, 14);
+    assert.ok(!JSON.stringify(payload).includes('Library access and learning'));
+    assert.ok(!JSON.stringify(payload).includes('text_base64'));
+    await evaluate(`document.querySelector('${card} details summary').focus()`);
+    await key('Enter', 13);
+    await waitFor(() => evaluate(`!!document.querySelector('${card} details[open]')`), 'keyboard opens provenance');
+    assert.ok(await evaluate(`document.querySelector('${card} details').textContent.includes("REVIEW-001")`));
+    await checkWidth('TR text result at 320px');
+    await shot('b4a-text-terms-tr-320');
+    await click('.product-header a[lang=en]');
+    await waitFor(() => evaluate(`location.pathname === '/en${first.slice(3)}' && !!document.querySelector('${card}')`), 'EN same result');
+    await call('Page.reload');
+    await result();
+    assert.ok(await evaluate(`document.querySelector('${card}').textContent.includes("Fictional test")`));
+    await open('/en/results', 390);
+    await click(`a[href="/en/results/${runId}"]`);
+    await result();
+    await open('/en/research?preset=text', 1440);
+    await prepareText('en', 'topics');
+    await validateFile('fictional-local-text.csv');
+    await checked();
+    await click('#text-run');
+    const topics = await resultPath();
+    await result();
+    assert.notEqual(topics, first);
+    assert.ok(await evaluate(`document.querySelector('${card}').textContent.includes("Exploratory groups")`));
+    await checkWidth('EN topic result at 1440px');
+    await shot('b4a-text-nmf-en-1440');
+    await open('/en/research?preset=text', 390);
+    await prepareText('en', 'topics', 'comment');
+    await validateFile('fictional-local-text.csv');
+    await checked();
+    await click('#text-run');
+    await resultPath();
+    await result();
+    assert.ok(await evaluate(`document.querySelector('${card}').textContent.includes("Insufficient evidence")`));
+    assert.equal((await fetch(baseUrl + '/api/research/runs/' + runId)).status, 404);
+    if (productionUrl) {
+      await open('/en/research?preset=text', 320, productionUrl);
+      assert.ok(await evaluate('!document.querySelector("main form")'));
+      assert.equal((await fetch(productionUrl + '/api/research/runs/' + runId)).status, 404);
+      assert.equal((await fetch(productionUrl + '/api/research/drafts/' + payload.draft_id + '/text-preview',
+        {method: 'POST', headers: {'Content-Type': 'application/json', Origin: productionUrl}, body: '{}'})).status, 404);
+    }
+    console.log('PASS B4A TR/EN validation, keyboard, coverage, terms, NMF, sparse scope, revisit and local-only gates (fictional)');
+  }
+
+  async function civilJourney(code) {
+    assert.ok(/^[a-f0-9]{48}$/.test(code), 'valid one-use test code format');
+    const fixture = process.env.HISSIYAT_B4B_FIXTURE === '1';
+    const card = '[data-testid=text-study-result]';
+    const provenance = '[data-testid=civil-provenance]';
+    async function research(method, width, start, end) {
+      await open('/en/research?preset=text', width);
+      await choose('#text-policy', 'civil_pilot');
+      await waitFor(() => evaluate(`!!document.querySelector('${provenance}')`), 'bound Civil source');
+      await choose('#text-question', method);
+      if (start) {
+        await evaluate('document.querySelector("#text-scope").open = true');
+        await type('#text-start', start, true);
+        await type('#text-end', end, true);
+      }
+      await click('#text-attest');
+      await click('#text-validate');
+      await waitFor(() => evaluate('!!document.querySelector("[data-testid=text-preview]")'), 'Civil preview');
+      await evaluate('document.querySelector("#text-run").focus()');
+      await key('Enter', 13);
+      const path = await resultPath();
+      await waitFor(() => evaluate(`!!document.querySelector('${card}')`), 'Civil report');
+      await checkWidth('Civil result');
+      const id = path.split('/').at(-1);
+      const value = await evaluate(`fetch('/api/research/runs/${id}').then(reply=>reply.json())`, true);
+      const {result} = value;
+      assert.equal(result.kind, 'text');
+      assert.equal(result.data.fictional, fixture);
+      assert.equal(value.scope.policy, 'civil_pilot');
+      assert.equal(value.scope.sha256, result.data.civil.sample_sha256);
+      const serialized = JSON.stringify(result);
+      for (const key of ['comment_text', 'article_id', 'publication_id', 'text_base64', 'records_text', 'assignments']) {
+        assert.ok(!serialized.includes('"' + key + '"'));
+      }
+      return {path, id, data: result.data};
+    }
+    await open('/tr/research?question=text', 320);
+    await click('[data-source=text] a.entry-action');
+    await choose('#text-policy', 'civil_pilot');
+    await type('#civil-code', '0'.repeat(48));
+    await click('#civil-claim');
+    assert.match(await alert(), /Pilot kodu/);
+    await type('#civil-code', code);
+    await click('#civil-claim');
+    await waitFor(() => evaluate(`!!document.querySelector('${provenance}')`), 'authorized Civil source');
+    const terms = await research('terms', 1440);
+    assert.equal(terms.data.status, 'completed');
+    assert.ok(terms.data.findings.denominator <= terms.data.civil.selected);
+    await click('.product-header a[lang=tr]');
+    await waitFor(() => evaluate(`location.pathname === '/tr${terms.path.slice(3)}' &&
+      document.querySelector('${card}')?.textContent.includes(${JSON.stringify(fixture ? 'Kurgusal test' : 'Doğrulanmış tarihsel korpus')})`), 'same verified result in Turkish');
+    await call('Page.reload');
+    await waitFor(() => evaluate(`!!document.querySelector('${card}')`), 'reopened Civil result');
+    await evaluate(`document.querySelector('${card} .result-details').open = true;
+      document.querySelector('${provenance} summary').focus()`);
+    await key('Enter', 13);
+    await waitFor(() => evaluate(`!!document.querySelector('${provenance}[open]')`), 'keyboard provenance');
+    await evaluate(`document.querySelector('${provenance}').scrollIntoView({block:"start"})`);
+    await shot('b4b-civil-evidence-tr');
+    await open('/tr/results', 390);
+    await click(`a[href="/tr/results/${terms.id}"]`);
+    await waitFor(() => evaluate(`!!document.querySelector('${card}')`), 'history item belongs to same session');
+    if (!fixture) {
+      const repeat = await research('terms', 390);
+      assert.notEqual(repeat.id, terms.id);
+      assert.deepEqual(repeat.data.metadata, terms.data.metadata);
+      assert.deepEqual(repeat.data.findings, terms.data.findings);
+    }
+    const topics = await research('topics', 1440);
+    await shot('b4b-civil-topics-en');
+    const empty = await research('topics', 390, '2015-01-01', '2015-01-01');
+    assert.equal(empty.data.status, 'insufficient');
+    assert.equal((await fetch(baseUrl + '/api/research/civil-pilot')).status, 404);
+    assert.equal((await fetch(baseUrl + '/api/research/runs/' + terms.id)).status, 404);
+    if (productionUrl) {
+      assert.equal((await fetch(productionUrl + '/api/research/civil-pilot')).status, 404);
+      assert.equal((await fetch(productionUrl + '/api/research/runs/' + terms.id)).status, 404);
+    }
+    console.log(JSON.stringify({source: terms.data.civil, terms: {metadata: terms.data.metadata, findings: terms.data.findings},
+      topics: {metadata: topics.data.metadata, findings: topics.data.findings}, insufficient: {status: empty.data.status,
+        eligible: empty.data.metadata.counts.eligible}, tr_en: true, keyboard: true, reopened: true, real_repeat: !fixture}));
+    console.log(`PASS B4B ${fixture ? 'explicitly fictional rehearsal' : 'real source'}, bounded scope, privacy, linked results, locale and history`);
+  }
+
+  async function productJourneys() {
+    async function openDetails() {
+      await evaluate('document.querySelector("main .result-details > summary").focus()');
+      await key('Enter', 13);
+      await waitFor(() => evaluate('!!document.querySelector("main .result-details[open]")'), 'keyboard opens research details');
+    }
+    for (const [locale, width, other] of [['en', 1440, 'tr'], ['tr', 390, 'en']]) {
+      await open('/' + locale, width);
+      await shot('after-home-' + locale);
+      assert.equal(await evaluate('document.querySelectorAll(".entry-paths li").length'), 3);
+      await click('.entry-paths a[href*="view=cases"]');
+      await click('[data-source=polis] a.entry-action');
+      await waitFor(() => evaluate('!!document.querySelector("#polis-question")'), 'Pol.is question from home');
+      assert.match(await evaluate('document.querySelector("#polis-question").textContent'), /224/);
+      assert.match(await evaluate('document.querySelector("#polis-question").textContent'), /315/);
+      assert.match(await evaluate('document.querySelector(".result-caution").innerText'), /2019/);
+      assert.ok(await evaluate('!document.querySelector(".result-details[open], .result-ai[open]")'));
+      await checkWidth('Pol.is result');
+      await shot('after-polis-' + locale);
+      await openDetails();
+      assert.ok(await evaluate('!!document.querySelector(".result-details a[href*=creativecommons]")'));
+
+      await open('/' + locale, width);
+      await click('.entry-paths a[href*="question=text"]');
+      await click('#compatible-sources a[href$="/research/civil-pilot"]');
+      await waitFor(() => evaluate('document.querySelector("#text-result")?.textContent.includes("time")'), 'actual saved B4B finding');
+      assert.match(await evaluate('document.querySelector("#text-result").textContent'), /26/);
+      assert.match(await evaluate('document.querySelector("#text-result").textContent'), /360/);
+      assert.ok(await evaluate('!document.querySelector("main form, .result-details[open], .result-ai") && !document.querySelector("main").innerText.includes("SHA-256")'));
+      await checkWidth('Civil terms');
+      await shot('after-civil-terms-' + locale);
+      await openDetails();
+      await evaluate('document.querySelector("[data-testid=civil-provenance] > summary").focus()');
+      await key('Enter', 13);
+      assert.ok(await evaluate('!!document.querySelector("[data-testid=civil-provenance][open] a[href*=creativecommons]")'));
+      await click('.entry-filters a[href*="study=topics"]');
+      await waitFor(() => evaluate('document.querySelector("#text-result")?.textContent.includes("132")'), 'actual saved B4B topic finding');
+      assert.match(await evaluate('document.querySelector("#text-result").textContent'), /360/);
+      assert.match(await evaluate('document.querySelector(".result-caution").innerText'), locale === 'tr' ? /önemli ölçüde değişti/ : /changed substantially/);
+      assert.ok(await evaluate('!document.querySelector("main").innerText.includes("ARI")'));
+      await checkWidth('Civil topics');
+      await shot('after-civil-topics-' + locale);
+      await click(`.product-header a[lang=${other}]`);
+      await waitFor(() => evaluate(`location.pathname === '/${other}/research/civil-pilot' && location.search === '?study=topics'
+        && document.querySelector("#text-result")?.textContent.includes("132")`), 'Civil locale retains selected result');
+      await call('Page.reload');
+      await waitFor(() => evaluate('document.querySelector("#text-result")?.textContent.includes("132")'), 'Civil reload');
+      await click('.product-header a[href$="/results"]');
+      await click('main a[href$="/research/civil-pilot"]');
+      await waitFor(() => evaluate('document.querySelector("#text-result")?.textContent.includes("time")'), 'reopen verified study from Results');
+    }
+    console.log('PASS P1 TR/EN home, historical votes, real B4B archive (terms, topics, provenance, locale, reload, Results)');
+
+    await open('/tr', 390);
+    await click('.entry-paths a[href*="question=interest"]');
+    await click('[data-source=explore] .entry-action');
+    await type('#study-link', 'https://example.invalid/');
+    await click('.study-inline button');
+    assert.ok(await alert());
+    await prepare(csvTr, tableTr);
+    const path = await confirmAndRun();
+    await chart();
+    assert.match(await evaluate('document.querySelector(".result-caution").innerText'), /göreli|dışa aktarıma/);
+    await waitFor(() => evaluate('!!document.querySelector("[data-testid=robustness-status]")'), 'verified window stability status');
+    assert.ok(await evaluate('!document.querySelector("main .result-details[open], main .result-ai[open]")'));
+    await checkWidth('Trends TR mobile');
+    await shot('after-trends-tr-mobile');
+    await openDetails();
+    assert.ok(await evaluate('document.querySelector("#trends-interpretation a[target=_blank]").href.startsWith("https://trends.google.com/")'));
+    await click('.product-header a[lang=en]');
+    await waitFor(() => evaluate(`location.pathname === '/en${path.slice(3)}' && document.documentElement.lang === 'en'`), 'CSV locale retains result');
+    await chart();
+    assert.match(await evaluate('document.querySelector(".result-caution").innerText'), /relative to this export/);
+    await checkWidth('Trends EN mobile');
+    await shot('after-trends-en-mobile');
+    if (productionUrl) {
+      for (const study of ['/en/research/civil-pilot', '/tr/research/civil-pilot?study=topics']) {
+        assert.equal((await fetch(productionUrl + study)).status, 404);
+      }
+      await open('/en', 390, productionUrl);
+      assert.equal(await evaluate('!!document.querySelector("main a[href$=civil-pilot]")'), false);
+    }
+    console.log('PASS P1 Explore browser import and error recovery, relative index, window limits, source link and production gating');
+  }
+
+  if (process.env.HISSIYAT_P1 === '1') await productJourneys();
+  else if (process.env.HISSIYAT_B4B_CLAIM) await civilJourney(process.env.HISSIYAT_B4B_CLAIM);
+  else if (process.env.HISSIYAT_B4A === '1') await textJourneys();
+  else if (process.env.HISSIYAT_B2_PROVIDER_CHECK) await rejectedProvider(process.env.HISSIYAT_B2_PROVIDER_CHECK);
   else await mainJourneys();
   assert.ok(!browserErrors.some(error => /MISSING_MESSAGE|Hydration|ReferenceError|TypeError|Uncaught/.test(error)), browserErrors.join('\n'));
   assert.ok(requests.every(url => !/^https?:/.test(url) || new URL(url).hostname === '127.0.0.1'));

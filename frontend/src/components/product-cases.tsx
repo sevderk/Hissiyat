@@ -6,23 +6,23 @@ import {ResearchResultLayout} from './research-result-layout';
 import {polisCaseStudy, polisLicense} from '@/lib/polis-research';
 import {polisSource} from '@/lib/research-interpretation';
 import comparison from '@/lib/civil-comparison-data.json';
+import votes from '@/lib/polis-case.json';
 
 export function PolisCase({interactive}: {interactive: boolean}) {
   const t = useTranslations('Product');
   const r = useTranslations('ResultPresentation');
-  return <ResearchResultLayout lead={{id: 'polis-question', question: r('polisQuestion'), answer: r('polisAnswer'),
+  return <ResearchResultLayout lead={{id: 'polis-question', question: r('polisQuestion'),
+    answer: r('polisShort', {agree: votes.agree, total: votes.responses}),
     scope: r('archiveDate'), badge: t('verified')}}
+    caution={<p>{r('polisLimit')}</p>}
+    next={<Link className="entry-link" href="/catalog?view=cases">{r('exploreCases')}</Link>}
+    details={<>
+      <p>{t('polisStatement')}</p><p>{t('selection')}</p><p>{t('polisGap')}</p><p>{t('attribution')}</p><p>{r('polisPass')}</p>
+      <p className="product-source-links"><a href={polisSource}>{t('archiveSource')}</a> <a href={polisCaseStudy}>{t('study')}</a>
+        <a href={polisLicense}>CC BY 4.0</a> <Link href="/methods#historical-methods">{t('details')}</Link></p>
+    </>}
     interpretation={interactive && <ResearchInterpretationAI caseId="polis" />}>
-    <section className="product-result-card" aria-label={t('voteLabel')}>
-      <VoteChart />
-      <p>{r('polisPass')}</p>
-      <details className="product-disclosure"><summary>{r('details')}</summary>
-        <p>{t('selection')}</p>
-        <p>{t('polisGap')}</p><p>{t('attribution')}</p>
-        <p>{t('polisLimits')}</p>
-        <p className="product-source-links"><a href={polisSource}>{t('archiveSource')}</a> <a href={polisCaseStudy}>{t('study')}</a> <a href={polisLicense}>CC BY 4.0</a></p>
-      </details>
-    </section>
+    <section className="product-result-card" aria-label={t('voteLabel')}><VoteChart /></section>
   </ResearchResultLayout>;
 }
 
@@ -32,7 +32,15 @@ export function CommentsCase() {
   const labels = useTranslations('TopicResearch.policyComparison');
   const ai = useTranslations('TopicResearch.ai');
   return <ResearchResultLayout lead={{id: 'historic-comments-question', question: r('commentsQuestion'),
-    answer: r('commentsAnswer'), scope: t('commentsSubtitle'), badge: t('historical')}}>
+    answer: r('commentsShort'), scope: t('commentsSubtitle'), badge: t('historical')}}
+    caution={<p>{r('commentsCaution')}</p>}
+    next={<Link className="entry-link" href="/research?question=text">{r('exploreText')}</Link>}
+    details={<>
+      <p>{t('commentsLimit')}</p>
+      <p className="product-source-links"><a href={comparison.dataset.source}>Civil Comments / Jigsaw</a> <a href={comparison.dataset.license_url}>CC0 1.0</a>
+        <Link href="/methods#historical-methods">{t('details')}</Link></p>
+      <p id="civil-ai-status">{ai('errors.interpretation_not_supported')}</p>
+    </>}>
     <div className="product-comments-grid">{(['wages', 'job_opportunities'] as const).map(question => {
       const sample = comparison.questions[question].updated;
       const count = sample.documents_with_expressions;
@@ -45,10 +53,5 @@ export function CommentsCase() {
         </figure>
       </section>;
     })}</div>
-    <details className="product-disclosure"><summary>{r('details')}</summary>
-      <p>{t('commentsLimit')}</p>
-      <p className="product-source-links"><a href={comparison.dataset.source}>Civil Comments / Jigsaw</a> <a href={comparison.dataset.license_url}>CC0 1.0</a> <Link href="/methods#historical-methods">{t('details')}</Link></p>
-    </details>
-    <p id="civil-ai-status" className="entry-note">{ai('errors.interpretation_not_supported')}</p>
   </ResearchResultLayout>;
 }

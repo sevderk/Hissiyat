@@ -20,6 +20,7 @@ export function matchCatalogTopic(topic: string) {
 export const catalog = {
   polis: {question: 'opinion', kind: 'historical', revision: 'hivemind-2019-92', next: '/cases/polis', tier: 'available'},
   civil: {question: 'text', kind: 'historical', revision: 'policy-comparison-v2', next: '/cases/comments', tier: 'available'},
+  text: {question: 'text', kind: 'user_file', revision: 'local-text-study-v1', next: '/research?preset=text', tier: 'file'},
   explore: {question: 'interest', kind: 'user_file', revision: 'explore-interest-over-time', next: '/research?preset=explore', tier: 'file'},
   trends: {question: 'interest', kind: 'official', revision: 'v1beta', next: null, tier: 'pending'},
   simulation: {question: 'text', kind: 'simulated', revision: 'community-services-fixture', next: '/lab?preset=community', tier: 'simulation'},
@@ -59,7 +60,7 @@ export function makeCatalog(local: boolean, state: TrendsLocalStatus) {
 export type ResearchCatalog = ReturnType<typeof makeCatalog>;
 
 const permittedContext = {
-  research: {preset: ['explore', 'trends'], question: questions},
+  research: {preset: ['explore', 'trends', 'text'], question: questions},
   catalog: {view: ['cases']},
   lab: {preset: ['community']},
 } as const;
@@ -72,6 +73,10 @@ export function navigationContext(path: string, search: Pick<URLSearchParams, 'g
     const values = search.getAll(key);
     if (values.length === 1 && (allowed as readonly string[]).includes(values[0])) query[key] = values[0];
   }
+  if (path === '/research' && query.preset === 'text' && search.getAll('collection').length === 1
+      && search.getAll('collection')[0] === 'civil') query.collection = 'civil';
+  if (path === '/research/civil-pilot' && search.getAll('study').length === 1
+      && search.getAll('study')[0] === 'topics') query.study = 'topics';
   const safeHash = path === '/methods' && hash === '#historical-methods'
     || path === '/research' && hash === '#compatible-sources' && Boolean(query.question)
     || (path === '/research' || path === '/lab') && hash === '#topic-research'

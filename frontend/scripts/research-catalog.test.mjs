@@ -47,6 +47,13 @@ test('language navigation keeps only the route-specific context and public ancho
     pathname: '/research', query: {}, hash: undefined,
   });
   assert.equal(navigationContext('/methods', search, '#historical-methods').hash, '#historical-methods');
+  assert.deepEqual(navigationContext('/research/civil-pilot', new URLSearchParams('study=topics&path=private'), ''), {
+    pathname: '/research/civil-pilot', query: {study: 'topics'}, hash: undefined,
+  });
+  assert.deepEqual(navigationContext('/research', new URLSearchParams('preset=text&collection=civil&code=fictional'), ''), {
+    pathname: '/research', query: {preset: 'text', collection: 'civil'}, hash: undefined,
+  });
+  assert.deepEqual(navigationContext('/research', new URLSearchParams('preset=explore&collection=civil'), '').query, {preset: 'explore'});
 });
 
 test('both languages cover every catalog source, capability status and question', () => {

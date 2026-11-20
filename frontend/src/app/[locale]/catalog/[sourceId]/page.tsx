@@ -34,6 +34,8 @@ export default async function SourcePage({params}: {params: Promise<{locale: str
     </header>
     {sourceId === 'trends' && <TrendsReadiness status={manifest.trends} copy={copy.trends} />}
     <SourceFacts id={sourceId} copy={copy} />
-    <p className="entry-revision">{copy.catalog.version} · <code>{source.revision}</code></p>
+    <details className="product-disclosure">
+      <summary>{copy.catalog.version}</summary><p><code>{source.revision}</code></p>
+    </details>
   </main>;
 }

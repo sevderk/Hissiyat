@@ -95,6 +95,7 @@ try {
     }
     async function generate(selector, language, source) {
       await waitFor(() => evaluate(`(()=>{const node=document.querySelector(${JSON.stringify(selector + ' button')});return node&&Object.keys(node).some(key=>key.startsWith('__reactProps$')&&typeof node[key].onClick==='function');})()`), 'hydrated AI action');
+      await evaluate(`(() => {const details=document.querySelector(${JSON.stringify(selector)})?.closest('.result-ai'); if (details) details.open=true;})()`);
       const started = Date.now();
       await evaluate(`document.querySelector(${JSON.stringify(selector + ' button')}).click()`);
       await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-busy')==='true'`), 'visible local generation state');
@@ -226,7 +227,7 @@ try {
         return error && !document.querySelector('#topic-research button[type=submit]').disabled ? 'import_error' : null;
       })()`), 'actual Explore chart');
       assert.equal(csvState, 'chart');
-      assert.ok(await evaluate(`document.querySelector('#trends-import-result').textContent.includes(${JSON.stringify(supplied ? 'yapay zeka' : 'kurgusal araştırma')})`));
+      assert.ok(await evaluate(`document.querySelector('#trends-import-result').closest('header').textContent.includes(${JSON.stringify(supplied ? 'yapay zeka' : 'kurgusal araştırma')})`));
       assert.ok(await evaluate('document.querySelector("#trends-interpretation").textContent.includes("veri boşlukları")'));
       if (supplied) assert.ok(await evaluate('document.querySelector("#trends-import-result").closest("header").textContent.includes("8 Eyl")'));
       await evaluate('document.querySelector("#trends-import-chart").scrollIntoView({block:"start"})');

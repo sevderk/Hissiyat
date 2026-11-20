@@ -6,9 +6,8 @@ export function ResultLead({id, question, answer, scope, badge}: {
   const t = useTranslations('ResultPresentation');
   return <header className="result-lead">
     {badge && <span className="product-tag">{badge}</span>}
-    <p className="result-question-label">{t('question')}</p>
-    <h2 id={id}>{question}</h2>
+    <p className="result-question-label">{question}</p>
+    <h2 id={id}><span className="sr-only">{t('answer')}. </span>{answer}</h2>
     {scope && <p className="result-scope">{scope}</p>}
-    <p className="result-prose"><span className="sr-only">{t('answer')}. </span>{answer}</p>
   </header>;
 }

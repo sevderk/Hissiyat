@@ -4,6 +4,7 @@ import {useEffect, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {decodeTrendsCsv, importTrendsCsv, maxTrendsCsvBytes, readExploreLink, TrendsCsvError} from '@/lib/trends-csv';
+import {TextStudyForm} from './text-study';
 import {
   WorkspaceError, workspaceMessage, workspaceRequest,
   type Draft, type Run, type SimulationDraft, type WorkspaceCopy, type WorkspaceSource,
@@ -13,7 +14,9 @@ type Preview = ReturnType<typeof readExploreLink>;
 type FilePreview = {bytes: Uint8Array; sha256: string};
 const defaultLink = 'https://trends.google.com/trends/explore?date=2026-09-01%202026-10-31&geo=TR&q=yapay%20zeka';
 
-export function ResearchWorkspaceForm({source, draftId, copy}: {source?: WorkspaceSource; draftId?: string; copy: WorkspaceCopy}) {
+export function ResearchWorkspaceForm({source, draftId, copy, preparedCivil = false}: {
+  source?: WorkspaceSource; draftId?: string; copy: WorkspaceCopy; preparedCivil?: boolean;
+}) {
   const t = useTranslations('TopicResearch.importedTrends.errors');
   const locale = useLocale();
   const router = useRouter();
@@ -53,6 +56,7 @@ export function ResearchWorkspaceForm({source, draftId, copy}: {source?: Workspa
   const csv = selected === 'explore';
   const simulation = selected === 'simulation';
   if (!selected) return <p role={error ? 'alert' : 'status'}>{error ? workspaceMessage(copy, error) : copy.opening}</p>;
+  if (selected === 'text') return <TextStudyForm key={draft?.id} initial={draft ?? undefined} preparedCivil={preparedCivil} />;
 
   const lastCompleteMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 0)).toISOString().slice(0, 7);
   function markChanged() {
@@ -91,7 +95,7 @@ export function ResearchWorkspaceForm({source, draftId, copy}: {source?: Workspa
         method: 'PATCH', data: {version: current.version, scope},
       });
       setDraft(updated);
-      if (updated.scope && updated.scope.source !== 'explore') setTerm(updated.scope.term);
+      if (updated.scope?.source === 'trends' || updated.scope?.source === 'simulation') setTerm(updated.scope.term);
       if (input) setPrepared(input);
       if (!execute) return;
       if (updated.access !== 'ready') throw new WorkspaceError(updated.access);

@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from hmac import compare_digest
 import json
 from time import time
 from typing import Literal
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.imported_evidence import CsvSummary, csv_evidence, polis_case_evidence
 from app.core.research import ResearchRequest
+from app.core.text_study import MAX_BASE64, TextScope
 from app.core.trends_research import SummaryContract
 
 TTL = 24 * 60 * 60
@@ -28,7 +30,7 @@ class Input(BaseModel):
 
 
 class StartDraft(Input):
-    source: Literal["explore", "trends", "simulation"]
+    source: Literal["explore", "trends", "simulation", "text"]
 
 
 class ExploreScope(Input):
@@ -81,7 +83,7 @@ class SimulationScope(Input):
 
 class UpdateDraft(Input):
     version: int = Field(ge=1)
-    scope: ExploreScope | OfficialScope | SimulationScope = Field(discriminator="source")
+    scope: ExploreScope | OfficialScope | SimulationScope | TextScope = Field(discriminator="source")
 
 
 class Point(Input):
@@ -142,6 +144,16 @@ class StartRun(Input):
     version: int = Field(ge=1)
     permission: Literal[True]
     csv: ParsedCsv | None = None
+    text_base64: str | None = Field(default=None, max_length=MAX_BASE64)
+
+
+class PreviewText(Input):
+    version: int = Field(ge=1)
+    text_base64: str | None = Field(default=None, max_length=MAX_BASE64)
+
+
+class CivilPilotClaim(Input):
+    code: str = Field(pattern=r"^[a-f0-9]{48}$")
 
 
 @dataclass(frozen=True)
@@ -179,11 +191,23 @@ class Session:
 
 
 class Workspace:
-    def __init__(self, profile=None, fixture_transport=None):
+    def __init__(self, profile=None, fixture_transport=None, civil_pilot=None):
         self.sessions = {}
         self.profile = profile
         self.fixture_transport = fixture_transport
         self._polis_case = None
+        self._civil_pilot, self._civil_code = civil_pilot or (None, None)
+        self._civil_session = None
+
+    def claim_civil(self, token, code):
+        if self._civil_code is None or not compare_digest(code, self._civil_code):
+            return None
+        self._civil_code = None
+        self._civil_session = token
+        return self._civil_pilot
+
+    def civil_for(self, token):
+        return self._civil_pilot if self._civil_session is not None and token == self._civil_session else None
 
     def polis_case(self):
         if self._polis_case is None:
@@ -206,6 +230,9 @@ class Workspace:
         if session:
             for task in session.tasks:
                 task.cancel()
+        if token == self._civil_session:
+            self._civil_session = None
+            self._civil_pilot = None
 
     def expire_run(self, token, run_id):
         session = self.sessions.get(token)

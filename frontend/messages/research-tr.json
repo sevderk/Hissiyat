@@ -13,7 +13,7 @@
     "paths": "Nasıl başlamak istersiniz?",
     "caseTitle": "Gerçek bir vakayı incele",
     "caseBody": "Pol.is oylarını ve Civil Comments’ın tarihsel bulgularını kaynaklarıyla açın.",
-    "interestTitle": "Arama ilgisini araştır",
+    "interestTitle": "Arama ilgisini incele",
     "interestBody": "Explore CSV ile kendi kapsamınızı inceleyin. Resmî Google API için ölçüm ve kullanım koşulları doğrulanmayı bekliyor.",
     "labTitle": "Bir simülasyon çalıştır",
     "labBody": "Araştırma yöntemini kurgusal tartışmalarla deneyin. Gerçek bulgu yerine geçmez.",
@@ -49,8 +49,8 @@
       "label": "Arama ilgisi"
     },
     "text": {
-      "title": "Tarihsel yorumlarda hangi ifadeler eşleşti?",
-      "body": "Ücret ve iş fırsatı örneklemlerindeki gözlenebilir ifade örüntülerini inceleyin.",
+      "title": "Bir metin derlemesinde hangi örüntüler tekrarlanıyor?",
+      "body": "Kendi derlemenizde tekrarlanan ifadeleri bulun veya tamamlanmış bir tarihsel metin çalışmasını okuyun.",
       "label": "Metin örüntüleri"
     }
   },
@@ -89,6 +89,7 @@
   "actions": {
     "polis": "Pol.is vakasını aç",
     "civil": "Civil Comments vakasını aç",
+    "text": "Yerel metin koleksiyonunu kontrol et",
     "explore": "CSV içe aktar",
     "simulation": "Laboratuvarı aç"
   },
@@ -125,6 +126,15 @@
       "inputs": "Hazır vaka. Dosya veya hesap gerekmez.",
       "access": "Yayımlanmış CC BY 4.0 toplulaştırması ve kaynak atfı.",
       "limits": "Kendi seçimiyle katılanların bu ifadeye verdiği yanıtlar. Nüfus görüşü ve oy gerekçesi ölçülmez."
+    },
+    "text": {
+      "title": "Yerel metin koleksiyonu",
+      "description": "Sağladığınız uygun bir metin CSV dosyasıyla araştırma sorusu sorun.",
+      "measure": "Desteklenen etiketlerin belge sıklığı ve keşifsel İngilizce konu grupları.",
+      "coverage": "Seçtiğiniz dosya, beyan edilen dil, kayıt türü ve isteğe bağlı tarihler.",
+      "inputs": "UTF-8 CSV dosyası ve belgelenmiş kullanım ve mahremiyet kararı.",
+      "access": "Yalnızca yerel araştırma. Kaynak iznini yükleyen kişi beyan eder.",
+      "limits": "Yalnızca toplu bulgular. Metin saklanmaz ve sağlayıcı isteği yapılmaz."
     },
     "civil": {
       "title": "Civil Comments · Ücretler ve iş fırsatları",
@@ -189,5 +199,37 @@
       "access": "Belirli sayfa ve uygun katkılarla sınırlı. CC BY-SA 4.0 atıf koşulları geçerli.",
       "limits": "Tek sayfa, çağdaş AI deneyimleri veya genel çevrimiçi görüş kaynağı değildir."
     }
+  },
+  "p1": {
+    "now": "Neleri araştırabilirsiniz?",
+    "textTitle": "Kendi metinlerinizde örüntüleri bulun",
+    "textBody": "İnceleme izniniz olan bir derlemeyi kullanın. Tekrarlanan sözcükleri ve İngilizce metinlerde olası konuları görün.",
+    "interestBody": "Explore CSV dosyanızı ve grafik bağlantısını kullanarak seçtiğiniz yer ve tarihlerde arama ilgisinin nasıl değiştiğini görün.",
+    "caseTitle": "Tamamlanmış bir çalışmayı okuyun",
+    "caseBody": "Bir Pol.is oturumundaki oyları veya geçmiş haber yorumlarında görülen ifadeleri inceleyin.",
+    "labBody": "Kurgusal tartışmalarla alıştırma yapın.",
+    "title": "Çevrimiçi örüntüleri kanıtla inceleyin.",
+    "intro": "Arama ilgisini, bir metin derlemesindeki örüntüleri veya bir ifadeye verilen yanıtları inceleyin. Bir soru seçip hangi kanıtları kullanabileceğinizi görün.",
+    "browse": "Kaynakları incele",
+    "archiveTitle": "Civil Comments pilotunu yeniden aç",
+    "archiveBody": "Tarama sonucu seçilen 360 geçmiş haber yorumunun kayıtlı bulgularını inceleyin. Dosya yüklemek veya yeniden veri toplamak gerekmez.",
+    "archiveAction": "Doğrulanmış pilotu aç",
+    "simulations": "Kurgusal alıştırma",
+    "changeQuestion": "Başka bir soru seç",
+    "available": "Kanıtı seçin",
+    "optionalSources": "Kaynak durumu ve kurgusal alıştırma",
+    "apiNotice": "Explore CSV ile araştırma yapılabilir. Google API üzerinden doğrudan araştırma için ölçüm anlamı ve gösterim izinleri doğrulanmalıdır.",
+    "archiveUnavailable": "Kayıtlı pilot bu yerel çalışma alanında kullanılamıyor. Yayımlanmış Civil Comments çalışmasını okuyabilir veya kendi dosyanızı kullanabilirsiniz.",
+    "archiveBack": "Metin araştırmasına dön",
+    "archiveScope": "Tarihsel haber yorumları, 2015–2017",
+    "archivePageHelp": "Tekrarlanan ifadeler ve olası konulara ilişkin kayıtlı bulgular.",
+    "archiveTerms": "Tekrarlanan ifadeler",
+    "archiveTopics": "Olası konular",
+    "archiveChange": "Başlangıç ayarları değişince görünen gruplar önemli ölçüde değişti.",
+    "archiveYears": "2016 ve 2017 örneklemlerindeki yayın dağılımı önemli ölçüde farklıydı. Dönem karşılaştırması yapılmadı.",
+    "archiveOpenPrepared": "Ayrıca hazırlanmış bir örneklemi aç",
+    "archivePreparedHelp": "Çalışma alanı sahibi onaylı bir yerel örneklemi önceden hazırladıysa tek kullanımlık kodunu metin çalışma alanına girin.",
+    "archiveRepeated": "İki farklı tekrar ayıklama yöntemi de aynı sayımları verdi.",
+    "archiveResultTitle": "Civil Comments bulguları"
   }
 }

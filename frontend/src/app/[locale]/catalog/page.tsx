@@ -17,6 +17,9 @@ export default async function CatalogPage({params, searchParams}: {
   const casesOnly = (await searchParams).view === 'cases';
   const copy = researchCopy[locale];
   const manifest = await getResearchCatalog(await headers());
+  const cases = manifest.sources.filter(source => source.tier === 'available');
+  const files = manifest.sources.filter(source => source.tier === 'file');
+  const optional = manifest.sources.filter(source => source.tier === 'pending' || source.tier === 'simulation');
   return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
     <header className="entry-title"><h1>{copy.catalog[casesOnly ? 'casesTitle' : 'title']}</h1>
       <p>{copy.catalog[casesOnly ? 'casesIntro' : 'intro']}</p></header>
@@ -24,7 +27,16 @@ export default async function CatalogPage({params, searchParams}: {
       <Link href="/catalog" aria-current={!casesOnly ? 'page' : undefined}>{copy.catalog.everything}</Link>
       <Link href="/catalog?view=cases" aria-current={casesOnly ? 'page' : undefined}>{copy.catalog.casesTitle}</Link>
     </nav>
-    <SourceCards copy={copy} sources={manifest.sources.filter(source => casesOnly ? source.tier === 'available' : source.tier !== 'candidate')} />
+    {casesOnly ? <SourceCards copy={copy} sources={cases} /> : <>
+      <div className="entry-section-head"><h2>{copy.kind.user_file}</h2></div>
+      <SourceCards copy={copy} sources={files} />
+      <div className="entry-section-head"><h2>{copy.catalog.casesTitle}</h2></div>
+      <SourceCards copy={copy} sources={cases} />
+      <details className="product-disclosure">
+        <summary>{copy.p1.optionalSources}</summary>
+        <SourceCards copy={copy} sources={optional} />
+      </details>
+    </>}
     {!casesOnly && <details className="product-disclosure">
       <summary>{copy.catalog.candidates}</summary><SourceCards copy={copy} sources={manifest.sources.filter(source => source.tier === 'candidate')} />
     </details>}

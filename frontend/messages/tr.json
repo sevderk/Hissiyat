@@ -2,7 +2,7 @@
   "ResultPresentation": {
     "question": "Araştırma sorusu",
     "answer": "Araştırma cevabı",
-    "details": "Kanıt ve yöntem",
+    "details": "Araştırma ayrıntıları",
     "back": "Araştırmaya dön",
     "observations": "Öne çıkan gözlemler",
     "noMatches": "Seçilen kaynakta bu arama ve tarih aralığı için eşleşen gözlem yok.",
@@ -42,7 +42,23 @@
     "commentsQuestion": "Tarihsel ücret ve iş fırsatı yorumları, insanların açıkça dile getirdiği deneyimler hakkında ne söylüyor?",
     "commentsAnswer": "Her iki tarihsel örneklemde de ifade kuralları az sayıda yorumla eşleşti. Ücretler konusunda 100 yorumun 2’sinde, iş fırsatlarında 76 yorumun 1’inde eşleşme vardı. Bu seyrek işaretler, görüş veya duygu dağılımı çıkarmak için yeterli kanıt sunmuyor. Gruplama yöntemleri de benzer kümeler oluşturmamıştı. Sonuçlar yalnızca 2015–2017 arşivinden seçilen bu iki örneklemle sınırlı.",
     "boundedAi": "Yerel Qwen, doğrulanmış cümle seçeneklerini kullanarak bu paragrafı oluşturdu.",
-    "localAi": "Yerel Qwen yorumu · Kanıt bağlantıları aşağıda."
+    "localAi": "Yerel Qwen yorumu · Kanıt bağlantıları aşağıda.",
+    "limitations": "Bu sonuç neyi gösterir?",
+    "continue": "Araştırmayı sürdür",
+    "optionalAI": "İsteğe bağlı yerel yapay zekâ yorumu",
+    "termMeaning": "Bu sayılar izlenen ifadelerin nerede geçtiğini gösterir. Bağlam, niyet ve deneyimler için başka kanıt gerekir.",
+    "topicMeaning": "Gruplar, sözlüğün kapsadığı sözcüklere ve başlangıç ayarlarına bağlıdır. Bu örneklemdeki olası ifade örüntülerini gösterir.",
+    "trendsLimit": "Endeks bu dışa aktarıma göredir. Arama sayısını veya ilginin neden değiştiğini göstermez. Tarih penceresi değiştiğinde örüntü de değişebilir.",
+    "trendSensitivity": "Başka zaman pencerelerini kontrol et",
+    "trendsMore": "Başka bir soru için veri yükle",
+    "polisShort": "Kayıtlı {total} yanıtın {agree} tanesi zararlı kontrolü ifadesine katıldı.",
+    "polisLimit": "Bu oylar 2019’da gönüllü katılımcılarla yapılan tek bir çalışmaya ait. Oy verme nedenlerini veya daha geniş bir topluluğun görüşünü göstermez.",
+    "commentsShort": "Aynı ifade kuralları iki tarihsel örneklemde de çok az eşleşme buldu.",
+    "commentsCaution": "Örneklemler ayrı ayrı seçildi. Eşleşmeler kullanılan ifadeleri gösterir. Deneyim, duygu ya da daha geniş bir topluluğun görüşünü belirlemez.",
+    "exploreText": "Bir metin derlemesini incele",
+    "exploreCases": "Tamamlanmış çalışmaları gör",
+    "trendEndpoints": "{region} için kaydedilen ilk endeks {first}, son endeks {last}. En yüksek değer ilk kez {date} tarihinde görüldü.",
+    "trendsGaps": "Grafik bildirilen sıfırı, boş dönemleri ve 1’in altındaki değerleri ayrı gösterir. Bildirilen sıfır düşük arama hacmini yansıtabilir."
   },
   "Product": {
     "polisStatement": "92 numaralı ifade, daha iyi bir seçenek bulunana kadar zararlı kontrolünde zehir kullanımını gerekli görüyor. İfade metninin özeti.",

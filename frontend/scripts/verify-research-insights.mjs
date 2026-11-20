@@ -150,6 +150,7 @@ try {
       assert.equal(await evaluate(`document.querySelectorAll('${card} table tbody tr').length`), 6);
     }
     // Open the evidence from the keyboard, including at a mobile width.
+    await evaluate('document.querySelector("[data-testid=robustness-method]").open = true');
     await evaluate(`document.querySelector('${card} .study-hypotheses a').focus()`);
     await call('Input.dispatchKeyEvent', {type:'keyDown', key:'Enter', code:'Enter', windowsVirtualKeyCode:13});
     await call('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter', code:'Enter', windowsVirtualKeyCode:13});
@@ -222,7 +223,7 @@ try {
       deterministic:analysis.baseline, v2Clauses:v2Count, fixed:report.candidates.slice(0,2).map(item=>item.id), qwen:genuine,
       locale_reload_verified:true, keyboard_verified:true, production_checked:Boolean(productionUrl), no_outbound_calls:true}));
   } else {
-  await evaluate('document.querySelector("[data-testid=previous-insights]").open=true');
+  await evaluate('document.querySelector(".result-details").open=true; document.querySelector("[data-testid=previous-insights]").open=true');
   const visibleBefore = await evaluate(`document.querySelector('${panel} .study-insight-claim')?.innerText`);
   if (!realPath) {
     assert.deepEqual(report.claims.map(claim => [claim.id, claim.changes]), [['I1',[110/3]], ['I2',[35,-25]]]);
@@ -274,7 +275,7 @@ try {
   await evaluateUntil(`location.pathname === ${JSON.stringify(english)} && document.querySelector('${panel} h3')?.textContent.includes("Additional findings") && !!document.querySelector('${panel} details')`,'same result in English');
   await call('Page.reload');
   await evaluateUntil('!!document.querySelector("[data-testid=previous-insights]")','earlier insights disclosure');
-  await evaluate('document.querySelector("[data-testid=previous-insights]").open=true');
+  await evaluate('document.querySelector(".result-details").open=true; document.querySelector("[data-testid=previous-insights]").open=true');
   await evaluateUntil(`location.pathname === ${JSON.stringify(english)} && !!document.querySelector('${panel} details')`,'same result after refresh');
   if (available && report.candidates.length) await evaluateUntil(`!!document.querySelector('${result} a')`,'validated priorities survive locale/reload');
   for (const width of [390,1440]) {

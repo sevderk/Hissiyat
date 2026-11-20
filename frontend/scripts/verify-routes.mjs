@@ -49,8 +49,8 @@ for (const [index, locale] of locales.entries()) {
   assert.ok(html.includes(`<html lang="${locale}"`), `${locale}: document language`);
   const {Dashboard: dashboard, LocalAnalysis: local, Research: research, Product: product} = messages[index];
   const entry = entryMessages[index];
-  assert.ok(html.includes(`<h1 id="product-title">${entry.home.title}</h1>`), `${locale}: translated research heading`);
-  assert.ok(html.includes(entry.home.intro) && html.includes(entry.home.start), `${locale}: translated purpose`);
+  assert.ok(html.includes(`<h1 id="product-title">${entry.p1.title}</h1>`), `${locale}: translated research heading`);
+  assert.ok(html.includes(entry.p1.intro) && html.includes(entry.home.start), `${locale}: translated purpose`);
   assert.doesNotMatch(html, /<form\b|<option value=/, `${locale}: landing page has no general source form`);
   assert.doesNotMatch(html, /id="(?:synthetic-demo|civil-policy-comparison|research-findings)"/);
   assert.match(html, /href="\/tr"/);

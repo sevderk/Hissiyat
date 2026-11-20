@@ -1,7 +1,7 @@
 'use client';
 
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {useLocale} from 'next-intl';
+import {useLocale, useTranslations} from 'next-intl';
 import {evidenceFor, projectRobustnessPlan, projectRobustnessReport, type RobustnessReport} from '@/lib/research-robustness';
 import type {EvidencePackage} from '@/lib/research-interpretation';
 import type {TrendsExport} from '@/lib/trends-csv';
@@ -15,6 +15,7 @@ const message = (template: string, values: Record<string, number | string>) =>
 
 export function ResearchRobustness({runId, evidence, data}: {runId: string; evidence: EvidencePackage; data: TrendsExport}) {
   const locale = useLocale() === 'tr' ? 'tr' : 'en';
+  const r = useTranslations('ResultPresentation');
   const copy = locale === 'tr' ? tr : en;
   const path = `runs/${runId}/insights/${evidence.package_id}/robustness`;
   const anchor = (part: string) => `robustness-${evidence.package_id}-${part}`;
@@ -97,6 +98,8 @@ export function ResearchRobustness({runId, evidence, data}: {runId: string; evid
     {!report && <p role={failed ? 'alert' : 'status'}>{failed ? copy.unavailable : copy.loading}</p>}
     {report && <>
       <p data-testid="robustness-status"><strong>{copy[report.status]}</strong></p>
+      <details className="product-disclosure" data-testid="robustness-method">
+      <summary>{r('trendSensitivity')}</summary>
       <p>{message(copy.duration, {first: dates.format(new Date(report.first)), last: dates.format(new Date(report.last)), ...report.coverage})}</p>
       <div id={anchor('windows')}>
         {report.windows.length > 0 && <>
@@ -137,6 +140,9 @@ export function ResearchRobustness({runId, evidence, data}: {runId: string; evid
         <h4 id={anchor('follow')}>{copy.follow}</h4>
         {followUp(report.baseline)}
       </section>}
+      </details>
+      {(canTry || selected) && <details className="product-disclosure result-ai">
+      <summary>{r('optionalAI')}</summary>
       {canTry && <div className="product-actions" aria-busy={pending}>
         <button type="button" className="product-secondary" onClick={() => void ask(report.allowed)} disabled={model !== 'ready' || pending}>
           {pending ? copy.busy : copy.ai}
@@ -149,6 +155,7 @@ export function ResearchRobustness({runId, evidence, data}: {runId: string; evid
         {selected.test === report.baseline ? <p>{copy.same}</p> : followUp(selected.test)}
         <p>{copy.not_tested}</p>
       </section>}
+      </details>}
     </>}
   </section>;
 }

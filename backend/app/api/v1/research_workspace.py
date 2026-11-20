@@ -1,6 +1,7 @@
 """Owner-scoped loopback endpoints for the research workspace."""
 
 import asyncio
+from hashlib import sha256
 import re
 from time import time
 from uuid import uuid4
@@ -17,14 +18,16 @@ from app.core.research_evidence import EvidencePackage, build_evidence
 from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
-    MAX_DRAFTS, MAX_REQUEST_BYTES, MAX_RESULT_BYTES, MAX_RUNS, ExploreScope,
-    OfficialScope, SimulationScope, StartDraft, StartRun, UpdateDraft, retire_run, timestamp,
+    MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, CivilPilotClaim, ExploreScope,
+    OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, UpdateDraft, retire_run, timestamp,
 )
+from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.trends_preview import run_workspace_trends, valid_key
 
 router = APIRouter(prefix="/local/workspace", include_in_schema=False)
 IDENTIFIER = re.compile(r"[a-f0-9]{32}")
 SESSION_HEADER = "X-Hissiyat-Workspace-Session"
+TEXT_OPERATION_SECONDS = 15
 
 
 def problem(status, code):
@@ -81,7 +84,8 @@ def draft_view(request, draft):
     scope = draft["scope"]
     gate = official_access(request, scope) if draft["source"] == "trends" else "ready"
     fictional = (draft["source"] == "simulation" or draft["source"] == "trends"
-                 and request.app.state.research_workspace.fixture_transport is not None)
+                 and request.app.state.research_workspace.fixture_transport is not None
+                 or isinstance(scope, TextScope) and scope.policy == "fictional")
     return {**draft, "scope": scope.model_dump() if scope else None, "access": gate, "fictional": fictional}
 
 
@@ -113,7 +117,7 @@ async def read_draft(request: Request, draft_id: str):
 
 @router.patch("/drafts/{draft_id}")
 async def update_draft(request: Request, draft_id: str):
-    _, session = access(request)
+    token, session = access(request)
     try:
         data = await read_input(request, UpdateDraft)
         if isinstance(data.scope, (OfficialScope, SimulationScope)):
@@ -125,17 +129,115 @@ async def update_draft(request: Request, draft_id: str):
         return problem(404, "not_found")
     if data.version != draft["version"] or data.scope.source != draft["source"]:
         return problem(409, "draft_changed")
+    if isinstance(data.scope, TextScope) and data.scope.policy == "civil_pilot":
+        pilot = request.app.state.research_workspace.civil_for(token)
+        if pilot is None or data.scope.sha256 != pilot.provenance["sample_sha256"]:
+            return problem(404, "not_found")
     if draft["scope"] != data.scope:
         draft.update(version=draft["version"] + 1, scope=data.scope)
+        draft.pop("text_preview_version", None)
     return reply(200, draft_view(request, draft))
 
 
-async def complete(request, session, run, scope, csv, key):
+def civil_descriptor(pilot):
+    return {"reference": CIVIL_PILOT_REFERENCE, "review": "B4B-CIVIL-01", "provenance": pilot.provenance}
+
+
+@router.get("/civil-pilot")
+async def read_civil_pilot(request: Request):
+    token, session = access(request)
+    pilot = request.app.state.research_workspace.civil_for(token) if session else None
+    return reply(200, civil_descriptor(pilot)) if pilot else problem(404, "not_found")
+
+
+@router.post("/civil-pilot")
+async def claim_civil_pilot(request: Request):
+    token, session = access(request)
+    if session is None:
+        return problem(404, "not_found")
+    try:
+        input = await read_input(request, CivilPilotClaim, 256)
+    except ValueError as error:
+        return invalid(error)
+    if access(request)[1] is not session:
+        return problem(404, "not_found")
+    pilot = request.app.state.research_workspace.claim_civil(token, input.code)
+    return reply(200, civil_descriptor(pilot)) if pilot else problem(404, "not_found")
+
+
+def text_input(scope, encoded, pilot):
+    if scope.policy == "civil_pilot":
+        if encoded is not None or pilot is None or scope.sha256 != pilot.provenance["sample_sha256"]:
+            raise TextStudyError("civil_pilot_unavailable")
+        return pilot.data
+    if encoded is None:
+        raise TextStudyError("file_required")
+    return decode_upload(encoded)
+
+
+@router.post("/drafts/{draft_id}/text-preview")
+async def preview_text(request: Request, draft_id: str):
+    token, session = access(request)
+    draft = session.drafts.get(draft_id) if session else None
+    if draft is None or draft["source"] != "text":
+        return problem(404, "not_found")
+    try:
+        value = await read_input(request, PreviewText, MAX_UPLOAD_BODY)
+    except ValueError as error:
+        return invalid(error)
+    scope = draft["scope"]
+    if not isinstance(scope, TextScope) or value.version != draft["version"]:
+        return problem(409, "draft_changed")
+    state = request.app.state
+    if getattr(state, "text_analysis_busy", False):
+        return problem(429, "busy")
+    state.text_analysis_busy = True
+    pilot = state.research_workspace.civil_for(token) if scope.policy == "civil_pilot" else None
+    try:
+        metadata = await bounded_text(state, lambda: prepare_text(scope, text_input(scope, value.text_base64, pilot))[0])
+    except TextStudyError as error:
+        return problem(422, str(error))
+    if (access(request)[1] is not session or session.drafts.get(draft_id) is not draft
+            or value.version != draft["version"]):
+        return problem(409, "draft_changed")
+    draft["text_preview_version"] = value.version
+    return reply(200, {"scope": scope.model_dump(), "metadata": metadata,
+                       **({"civil": pilot.provenance} if pilot else {})})
+
+
+async def bounded_text(state, work):
+    """Keep the CPU slot while timed-out or cancelled native work unwinds."""
+    task = asyncio.create_task(asyncio.to_thread(work))
+
+    def release(worker):
+        state.text_analysis_busy = False
+        if not worker.cancelled():
+            worker.exception()
+
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=TEXT_OPERATION_SECONDS)
+    except TimeoutError:
+        raise TextStudyError("text_timeout") from None
+    finally:
+        if task.done():
+            release(task)
+        else:
+            task.add_done_callback(release)
+
+
+async def complete(request, session, run, scope, csv, key, text, pilot):
     workspace = request.app.state.research_workspace
     result = None
     try:
         if isinstance(scope, ExploreScope):
             result, evidence = await asyncio.to_thread(csv.result_for, scope)
+        elif isinstance(scope, TextScope):
+            response = await bounded_text(request.app.state, lambda: analyze_text_study(scope, text))
+            if pilot is not None:
+                response["civil"] = pilot.provenance
+                response["fictional"] = pilot.provenance.get("fixture") is True
+            result = {"kind": "text", "data": response}
+            evidence = []
         elif isinstance(scope, SimulationScope):
             provider_scope = scope.provider_scope()
             response = await asyncio.to_thread(run_research, provider_scope,
@@ -155,8 +257,11 @@ async def complete(request, session, run, scope, csv, key):
             result = {"kind": "trends", "data": {key: response[key] for key in (
                 "source", "term", "requested_geography", "start_month", "end_month", "measurement", "summary")},
                 "profile": profile.reference}
-        outcome = {"status": "completed" if any(item["status"] == "exploratory" for item in evidence) else "insufficient",
-                   "result": result, "evidence": evidence}
+        sufficient = (response["status"] == "completed" if isinstance(scope, TextScope)
+                      else any(item["status"] == "exploratory" for item in evidence))
+        outcome = {"status": "completed" if sufficient else "insufficient", "result": result, "evidence": evidence}
+    except TextStudyError as error:
+        outcome = {"status": "failed", "code": str(error)}
     except ResearchError as error:
         outcome = {"status": "failed", "code": error.code}
     except ValueError:
@@ -179,7 +284,7 @@ async def start_run(request: Request):
     if session is None:
         return problem(404, "not_found")
     try:
-        value = await read_input(request, StartRun, MAX_REQUEST_BYTES)
+        value = await read_input(request, StartRun, MAX_UPLOAD_BODY)
     except ValueError as error:
         return invalid(error)
     if access(request)[1] is not session:
@@ -190,6 +295,23 @@ async def start_run(request: Request):
     if draft["version"] != value.version or draft["scope"] is None:
         return problem(409, "draft_changed")
     scope = draft["scope"]
+    text = None
+    pilot = None
+    if isinstance(scope, TextScope):
+        if scope.policy != "civil_pilot" and value.text_base64 is None:
+            return problem(400, "file_required")
+        if draft.get("text_preview_version") != value.version:
+            return problem(409, "text_preview_required")
+        try:
+            if scope.policy == "civil_pilot":
+                pilot = request.app.state.research_workspace.civil_for(token)
+            text = text_input(scope, value.text_base64, pilot)
+        except TextStudyError as error:
+            return problem(422, str(error))
+        if sha256(text).hexdigest() != scope.sha256:
+            return problem(422, "text_file_changed")
+    elif value.text_base64 is not None:
+        return problem(400, "invalid_input")
     if isinstance(scope, ExploreScope):
         if value.csv is None:
             return problem(400, "file_required")
@@ -210,7 +332,7 @@ async def start_run(request: Request):
         return problem(429, "result_limit")
     if session.tasks:
         return problem(429, "busy")
-    if isinstance(scope, SimulationScope) and getattr(request.app.state, "text_analysis_busy", False):
+    if isinstance(scope, (SimulationScope, TextScope)) and getattr(request.app.state, "text_analysis_busy", False):
         return problem(429, "busy")
     key = None
     expires_at = session.expires_at
@@ -231,9 +353,9 @@ async def start_run(request: Request):
     workspace = request.app.state.research_workspace
     if expires_at < session.expires_at:
         asyncio.get_running_loop().call_later(max(0, expires_at - time()), workspace.expire_run, token, run_id)
-    if isinstance(scope, SimulationScope):
+    if isinstance(scope, (SimulationScope, TextScope)):
         request.app.state.text_analysis_busy = True
-    workspace.launch(session, complete(request, session, run, scope, value.csv, key))
+    workspace.launch(session, complete(request, session, run, scope, value.csv, key, text, pilot))
     return reply(202, run)
 
 
@@ -242,7 +364,8 @@ async def list_runs(request: Request):
     _, session = access(request)
     records = list(reversed(session.runs.values())) if session else []
     return reply(200, {"runs": [{key: run[key] for key in (
-        "id", "source", "status", "created_at", "expires_at") } | {"term": run["scope"]["term"]} for run in records]})
+        "id", "source", "status", "created_at", "expires_at") } |
+        {"term": run["scope"].get("term", run["scope"].get("question"))} for run in records]})
 
 
 @router.get("/runs/{run_id}")

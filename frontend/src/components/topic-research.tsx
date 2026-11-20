@@ -74,7 +74,8 @@ function ResearchResults({result, interpretation}: {result: ResearchResult; inte
       scope: `${t(scope.source)} · ${formatDay(publicDays[0])} – ${formatDay(publicDays[publicDays.length - 1])} UTC`,
       badge: simulated ? product('simulation') : undefined,
       answer: presentation('discussionAnswer', {total: records.length, posts: records.length - commentCount,
-        comments: commentCount, first: formatDay(publicDays[0]), last: formatDay(publicDays[publicDays.length - 1])})}}>
+        comments: commentCount, first: formatDay(publicDays[0]), last: formatDay(publicDays[publicDays.length - 1])})}}
+      caution={simulated && <p>{presentation('fixtureScope')}</p>}>
       <div className={styles.grid}>
         <section className={styles.panel} aria-labelledby="topic-timeline-heading">
           <h3 id="topic-timeline-heading">{t('timeline')}</h3>
@@ -107,7 +108,7 @@ function ResearchResults({result, interpretation}: {result: ResearchResult; inte
           <p className={styles.hint}>{t('expressionMethod')}</p>
         </section>}
       </div>
-      <details className="product-disclosure"><summary>{presentation('details')}</summary>
+      <details className="product-disclosure result-details"><summary>{presentation('details')}</summary>
         <dl className={styles.metrics} data-testid="research-counts">
           {dataset && <div><dt>{t('civilExamined')}</dt><dd>{number.format(dataset.examined)}</dd></div>}
           <div><dt>{t(dataset ? 'civilMatched' : scope.source === 'wikimedia' ? 'screened' : 'retrieved')}</dt><dd>{number.format(result.retrieved)}</dd></div>

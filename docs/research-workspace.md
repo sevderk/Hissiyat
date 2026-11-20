@@ -10,6 +10,10 @@ the original upload. FastAPI binds the resulting plot and evidence package to
 the validated scope and exact file fingerprint. A resumed or copied draft
 requires the file to be selected again.
 
+For text research, choose **Text → Local text collection**. Verify a documented
+analysis basis and inspect coverage before executing the chosen method. See
+[the B4A text intake and research methods](local-text-study.md).
+
 The **Results** link reopens independent runs in the same browser session.
 Refreshing, using another tab and changing the interface language preserve
 the opaque result ID. A completed result stays frozen. Copy its scope to make
