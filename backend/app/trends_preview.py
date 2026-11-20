@@ -1,6 +1,7 @@
 """Owner-operated, one-query entry point for a local Trends preview."""
 
 import argparse
+from datetime import UTC, datetime
 import getpass
 from http.client import HTTPConnection
 import json
@@ -12,6 +13,7 @@ import warnings
 
 from app.core.config import Settings
 from app.core.research import ResearchError, upstream_error
+from app.core.trends_capabilities import PlannedScope, build_operation
 from app.core.trends_research import TERM, DocumentedFields, GraphError, adapt_graph, graph_line, summarize_graph
 
 HOST = "trends.googleapis.com"
@@ -78,6 +80,10 @@ def allowed_query(uri):
 
 
 def single_graph(key, **parameters):
+    return _single_operation(key, "getGraph", parameters or {"terms": TERM})
+
+
+def _single_operation(key, api_method, parameters):
     if HTTPConnection.debuglevel:
         return None, {"stage": "client", "reason": "wire_logging_enabled", "query_attempted": False}
     for name in ("googleapiclient.discovery", "googleapiclient.http", "urllib3.connectionpool", "urllib3.util.retry"):
@@ -99,7 +105,7 @@ def single_graph(key, **parameters):
                           "discovery_attempted": discovery.sent, "http_status": discovery.status}
         details.update(stage="request", discovery_attempted=discovery.sent)
         try:
-            operation = service.getGraph(**(parameters or {"terms": TERM}))
+            operation = build_operation(service, api_method, parameters)
             uri, method = operation.uri, operation.method
             body, headers = operation.body, operation.headers
         except AttributeError:
@@ -142,9 +148,10 @@ def shape_summary(payload):
 
 def run_workspace_trends(scope, key, contract, *, graph=None):
     start_month, end_month = scope.start_date.isoformat()[:7], scope.end_date.isoformat()[:7]
-    payload, report = (graph or single_graph)(key.get_secret_value(), terms=scope.query,
-                                   restrictions_geo=scope.geography,
-                                   restrictions_startDate=start_month, restrictions_endDate=end_month)
+    plan = PlannedScope(mode="series", terms=[scope.query], geography=scope.geography,
+                        start_month=start_month, end_month=end_month)
+    _, parameters = plan.sdk_request(datetime.now(UTC).date())
+    payload, report = (graph or single_graph)(key.get_secret_value(), **parameters)
     if payload is None:
         status = report.get("http_status")
         if report.get("reason") in ("operation_unavailable", "request_construction_failed", "request_target_rejected"):

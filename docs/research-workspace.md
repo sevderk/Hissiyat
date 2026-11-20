@@ -2,7 +2,11 @@
 
 ## Run research
 
-Open **Research**, select the search-interest question and choose a source.
+Start with a question on **Home** or open **Research → Search interest**.
+For an eligible scope, T1 offers the official API check first. Unavailable
+methods have a clearly labeled simulation. Read the
+[T1 workflow and method boundaries](trends-api-first-t1.md).
+
 For **Explore CSV**, enter the original Explore link, check its scope and
 select the matching file. Validate the scope to save the draft. Confirm
 permission and run the research. The Next server rechecks the link and parses

@@ -315,9 +315,11 @@ def test_a_draft_change_never_reinterprets_a_stale_execution_intent():
         assert read(local, first, owner).json() == first
 
 
-@pytest.mark.parametrize("http,code", [(401, "provider_auth_required"), (403, "provider_denied")])
-def test_google_denial_is_distinct_from_the_local_scope_gate(http, code):
-    graph = Mock(return_value=(None, {"http_status": http, "reason": "request_http_error"}))
+@pytest.mark.parametrize("http,code", [(401, "provider_auth_required"), (403, "provider_denied"),
+                                      (429, "rate_limited"), (None, "provider_unavailable")])
+def test_google_failure_is_distinct_from_the_local_scope_gate(http, code):
+    reason = "request_http_error" if http else "request_network_or_transport_failed"
+    graph = Mock(return_value=(None, {"http_status": http, "reason": reason}))
     with client(graph) as local:
         current, owner = draft(local, SCOPE)
         result = wait(local, start(local, current, owner).json(), owner)

@@ -204,7 +204,7 @@
     "now": "What you can investigate",
     "textTitle": "Find patterns in your own texts",
     "textBody": "Use a collection you have permission to analyze. See recurring words and, for English, explore possible topics.",
-    "interestBody": "Bring an Explore CSV and its chart link to see how search interest changed within your chosen place and dates.",
+    "interestBody": "Check the official API for your scope. An existing Explore CSV is an alternative.",
     "caseTitle": "Read a completed study",
     "caseBody": "See how people voted in one Pol.is exercise or which expressions appeared in historical news comments.",
     "labBody": "Practice with fictional discussions.",

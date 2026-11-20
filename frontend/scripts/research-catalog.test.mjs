@@ -54,6 +54,8 @@ test('language navigation keeps only the route-specific context and public ancho
     pathname: '/research', query: {preset: 'text', collection: 'civil'}, hash: undefined,
   });
   assert.deepEqual(navigationContext('/research', new URLSearchParams('preset=explore&collection=civil'), '').query, {preset: 'explore'});
+  assert.deepEqual(navigationContext('/research', new URLSearchParams('question=interest&mode=rising_queries&term=private'),
+    '#trends-workbench'), {pathname: '/research', query: {question: 'interest', mode: 'rising_queries'}, hash: '#trends-workbench'});
 });
 
 test('both languages cover every catalog source, capability status and question', () => {

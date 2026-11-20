@@ -204,7 +204,7 @@
     "now": "Neleri araştırabilirsiniz?",
     "textTitle": "Kendi metinlerinizde örüntüleri bulun",
     "textBody": "İnceleme izniniz olan bir derlemeyi kullanın. Tekrarlanan sözcükleri ve İngilizce metinlerde olası konuları görün.",
-    "interestBody": "Explore CSV dosyanızı ve grafik bağlantısını kullanarak seçtiğiniz yer ve tarihlerde arama ilgisinin nasıl değiştiğini görün.",
+    "interestBody": "Kapsamınızı resmî API için denetleyin. Elinizdeki Explore CSV dosyasını alternatif olarak kullanabilirsiniz.",
     "caseTitle": "Tamamlanmış bir çalışmayı okuyun",
     "caseBody": "Bir Pol.is oturumundaki oyları veya geçmiş haber yorumlarında görülen ifadeleri inceleyin.",
     "labBody": "Kurgusal tartışmalarla alıştırma yapın.",

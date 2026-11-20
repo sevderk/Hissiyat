@@ -600,7 +600,118 @@ try {
     console.log('PASS P1 Explore browser import and error recovery, relative index, window limits, source link and production gating');
   }
 
-  if (process.env.HISSIYAT_P1 === '1') await productJourneys();
+  async function apiFirstJourney(mode) {
+    async function question(input) {
+      await type('#t1-question', input);
+      await click('#trends-workbench form button[type=submit]');
+      await waitFor(() => evaluate('!!document.querySelector("#t1-mode")'), 'supported research controls');
+    }
+    async function startSimulation() {
+      await click('#t1-run-simulation');
+      const path = await resultPath();
+      await waitFor(() => evaluate('!!document.querySelector("#t1-study-result")'), 'explicit simulation result');
+      const id = path.split('/').at(-1);
+      const run = await evaluate(`fetch('/api/research/runs/${id}').then(response => response.json())`, true);
+      assert.equal(run.result.data.source, 'fictional_trends_study');
+      assert.deepEqual(run.evidence, []);
+      assert.equal((await fetch(baseUrl + '/api/research/runs/' + id)).status, 404);
+      await checkWidth('T1 simulation result');
+      return {path, run};
+    }
+    if (mode === 'fixture') {
+      await open('/en', 1440);
+      await click('[data-intent=series]');
+      assert.equal(await evaluate('document.querySelector("#t1-term").value'), 'career');
+      await click('#t1-review');
+      await waitFor(() => evaluate('!!document.querySelector("#t1-run-official")'), 'exact approved fixture');
+      assert.match(await evaluate('document.querySelector("#t1-run-official").textContent'), /offline API test/);
+      await click('#t1-run-official');
+      const path = await resultPath();
+      await waitFor(() => evaluate('!!document.querySelector("#official-trends-result")'), 'summary-only result from existing official adapter');
+      assert.match(await evaluate('document.querySelector("#official-trends-result").closest("header").textContent'), /Simulation/);
+      assert.ok(await evaluate('!document.querySelector(".trend-plot")'));
+      const run = await evaluate(`fetch('/api/research/runs/${path.split('/').at(-1)}').then(r=>r.json())`, true);
+      assert.equal(run.result.data.source, 'fictional_trends_research');
+      assert.ok(!JSON.stringify(run.result).includes('"points"'));
+      await shot('t1-official-offline-en');
+      await open('/en', 390);
+      await click('[data-intent=series]');
+      await click('#t1-review');
+      await waitFor(() => evaluate('document.querySelector("#trends-workbench [role=status]")?.textContent.includes("no active local server approval")'), 'single approval consumed');
+      assert.ok(await evaluate('!document.querySelector("#t1-run-official")'));
+      console.log('PASS T1 known approved scope executes the real adapter path through the isolated fictional transport, once');
+      return;
+    }
+    await open('/en', 1440);
+    assert.ok(await evaluate('document.querySelector("#t1-question").getBoundingClientRect().bottom < innerHeight'));
+    await shot('t1-home-en-desktop');
+    await open('/tr', 390);
+    await shot('t1-home-tr-mobile');
+    await question('Türkiye’de yapay zekâya yönelik arama ilgisi nasıl değişti ve hangi ilişkili aramalar öne çıktı?');
+    assert.equal(await evaluate('document.querySelectorAll(".t1-intents button").length'), 2);
+    assert.equal(await evaluate('document.querySelector("#t1-geo").value'), 'TR');
+    assert.equal(await evaluate('document.querySelector("#t1-term").value'), 'yapay zekâ');
+    await type('#t1-start', '2025-01', true);
+    await type('#t1-end', '2025-03', true);
+    await click('#t1-review');
+    await waitFor(() => evaluate('document.querySelector("#trends-workbench [role=status]")?.textContent.includes("İstek gönderilmedi")'), 'production-independent local scientific gate');
+    assert.ok(await evaluate('!document.querySelector("#t1-run-official")'));
+    const {path} = await startSimulation();
+    await evaluate('document.querySelector("#t1-period").focus()');
+    await key('ArrowRight', 39);
+    await waitFor(() => evaluate('document.querySelector("#t1-period").value === "1"'), 'keyboard chart interaction');
+    await shot('t1-series-tr-mobile');
+    await click('.product-header a[lang=en]');
+    await waitFor(() => evaluate(`location.pathname === '/en${path.slice(3)}' && !!document.querySelector("#t1-study-result")`), 'same simulated result in English');
+    await call('Page.reload');
+    await waitFor(() => evaluate('!!document.querySelector("#t1-study-result")'), 'result reload');
+    await click('.product-header a[href$="/results"]');
+    await click(`a[href="/en${path.slice(3)}"]`);
+    await waitFor(() => evaluate('!!document.querySelector("#t1-study-result")'), 'result history');
+    await open('/en', 1440);
+    await click('[data-intent=top_queries]');
+    const related = (await startSimulation()).run;
+    assert.equal(related.result.data.method, 'getTopQueries');
+    assert.equal(related.result.data.measurement, 'fictional_rank');
+    await click('a[href*="mode=rising_queries"]');
+    await waitFor(() => evaluate('document.querySelector("#t1-mode")?.value === "rising_queries"'), 'next research mode selected');
+    await type('#t1-term', 'career');
+    assert.equal(await evaluate('document.querySelector("#t1-mode").value'), 'rising_queries');
+    const rising = (await startSimulation()).run;
+    assert.equal(rising.result.data.rows[0].status, 'breakout');
+    await shot('t1-rising-en');
+    await open('/en', 390);
+    await click('[data-intent=comparison]');
+    const comparison = (await startSimulation()).run;
+    assert.deepEqual(comparison.result.data.rows.map(row => row.key), ['solar energy', 'wind energy']);
+    assert.match(await evaluate('document.querySelector(".result-caution").textContent'), /shared scale/);
+    await shot('t1-comparison-en-mobile');
+    await open('/en', 1440);
+    await click('[data-intent=geography]');
+    assert.equal(await evaluate('document.querySelector("#t1-mode").value'), 'geography');
+    const geography = (await startSimulation()).run;
+    assert.equal(geography.result.data.method, 'regions().list');
+    assert.match(await evaluate('document.querySelector(".result-caution").textContent'), /default scope is unverified/);
+    await shot('t1-geography-en');
+    await open('/tr', 390);
+    await question('Türkiye’de 2019-03-07 için günlük trend aramaları');
+    const daily = (await startSimulation()).run;
+    assert.equal(daily.result.data.method, null);
+    assert.equal(daily.scope.day, '2019-03-07');
+    assert.match(await evaluate('document.querySelector(".result-caution").textContent'), /ülke çapında/);
+    await shot('t1-historical-ranking-tr-mobile');
+    if (productionUrl) {
+      await open('/en', 390, productionUrl);
+      await click('[data-intent=series]');
+      assert.ok(await evaluate('!document.querySelector("#t1-run-official,#t1-run-simulation,#t1-review")'));
+      assert.equal((await fetch(productionUrl + '/api/research/trends-review', {method: 'POST',
+        headers: {'Content-Type': 'application/json', Origin: productionUrl}, body: '{}'})).status, 404);
+    }
+    console.log('PASS T1 guided series, top/rising queries, follow-up navigation, comparison, geography, historical rankings, keyboard, locales, history and production boundary');
+  }
+
+  if (process.env.HISSIYAT_T1) await apiFirstJourney(process.env.HISSIYAT_T1);
+  else if (process.env.HISSIYAT_P1 === '1') await productJourneys();
   else if (process.env.HISSIYAT_B4B_CLAIM) await civilJourney(process.env.HISSIYAT_B4B_CLAIM);
   else if (process.env.HISSIYAT_B4A === '1') await textJourneys();
   else if (process.env.HISSIYAT_B2_PROVIDER_CHECK) await rejectedProvider(process.env.HISSIYAT_B2_PROVIDER_CHECK);

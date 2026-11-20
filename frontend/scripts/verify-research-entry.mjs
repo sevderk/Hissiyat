@@ -125,7 +125,7 @@ try {
       assert.equal(await evaluate('document.documentElement.lang'), locale);
       assert.equal(await evaluate("document.querySelector('.entry-hero .product-primary').textContent.trim().replace(/ →$/, '')"), copy.home.start);
       assert.equal(await evaluate("document.querySelectorAll('.entry-paths li').length"), 3);
-      assert.equal(await evaluate("document.querySelector('main form') === null"), true);
+      assert.equal(await evaluate("!!document.querySelector('#t1-question') && !document.querySelector('main input[type=file]')"), true);
       assert.ok(await evaluate("document.querySelector('.entry-hero .product-primary').getBoundingClientRect().bottom < innerHeight"));
       if (locale === 'tr' && width === 1440 || locale === 'en' && width === 390) await shot(`home-${locale}-${width}`);
     }

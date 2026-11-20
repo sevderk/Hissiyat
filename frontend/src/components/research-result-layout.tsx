@@ -9,6 +9,10 @@ export function ResearchResultLayout({lead, children, caution, details, next, in
   const t = useTranslations('ResultPresentation');
   return <section className={`study-result study-run-content ${className}`} aria-labelledby={lead.id}>
     <ResultLead {...lead} />
+    {interpretation && <details className="product-disclosure result-ai">
+      <summary>{t('optionalAI')}</summary>
+      {interpretation}
+    </details>}
     {children}
     {caution && <div className="result-caution">
       <h3>{t('limitations')}</h3>
@@ -18,10 +22,6 @@ export function ResearchResultLayout({lead, children, caution, details, next, in
     {details && <details className="product-disclosure result-details">
       <summary>{t('details')}</summary>
       <div className="result-details-body">{details}</div>
-    </details>}
-    {interpretation && <details className="product-disclosure result-ai">
-      <summary>{t('optionalAI')}</summary>
-      {interpretation}
     </details>}
   </section>;
 }

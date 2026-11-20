@@ -16,6 +16,7 @@ from app.core.imported_evidence import CsvSummary, csv_evidence, polis_case_evid
 from app.core.research import ResearchRequest
 from app.core.text_study import MAX_BASE64, TextScope
 from app.core.trends_research import SummaryContract
+from app.core.trends_study import TrendsSimulationScope
 
 TTL = 24 * 60 * 60
 MAX_SESSIONS = 8
@@ -30,7 +31,7 @@ class Input(BaseModel):
 
 
 class StartDraft(Input):
-    source: Literal["explore", "trends", "simulation", "text"]
+    source: Literal["explore", "trends", "simulation", "text", "trends_simulation"]
 
 
 class ExploreScope(Input):
@@ -83,7 +84,7 @@ class SimulationScope(Input):
 
 class UpdateDraft(Input):
     version: int = Field(ge=1)
-    scope: ExploreScope | OfficialScope | SimulationScope | TextScope = Field(discriminator="source")
+    scope: ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope = Field(discriminator="source")
 
 
 class Point(Input):

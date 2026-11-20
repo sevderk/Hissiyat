@@ -12,15 +12,17 @@ import {getResearchCatalog, isLocalCatalogRequest} from '@/lib/research-catalog-
 import {researchCopy} from '@/lib/research-copy';
 import {workspaceCopy} from '@/lib/research-workspace';
 import {loadCivilArchive} from '@/lib/civil-archive-server';
+import {TrendsWorkbench} from '@/components/trends-workbench';
+import {modes} from '@/lib/trends-study';
 
 export default async function ResearchPage({params, searchParams}: {
   params: Promise<{locale: string}>;
-  searchParams: Promise<{question?: string | string[]; preset?: string | string[]; collection?: string | string[]}>;
+  searchParams: Promise<{question?: string | string[]; preset?: string | string[]; collection?: string | string[]; mode?: string | string[]}>;
 }) {
   const {locale} = await params;
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
-  const {question, preset, collection} = await searchParams;
+  const {question, preset, collection, mode} = await searchParams;
   const copy = researchCopy[locale];
   const requestHeaders = await headers();
   if (preset === 'explore' || preset === 'trends' || preset === 'text') {
@@ -53,6 +55,8 @@ export default async function ResearchPage({params, searchParams}: {
     {manifest.mode === 'read_only' && <p className="entry-note">{copy.research.readOnly}</p>}
     {active && <section id="compatible-sources" aria-labelledby="compatible-sources-title">
       <div className="entry-section-head"><h2 id="compatible-sources-title">{copy.p1.available}</h2></div>
+      {active === 'interest' && <TrendsWorkbench key={typeof mode === 'string' ? mode : undefined}
+        local={manifest.mode === 'local'} expanded initialMode={modes.find(item => item === mode)} />}
       <SourceCards sources={sources} copy={copy} />
       {savedPilot && <aside className="product-result-card entry-pilot-callout">
         <h3>{copy.p1.archiveTitle}</h3><p>{copy.p1.archiveBody}</p>

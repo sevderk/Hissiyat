@@ -5,6 +5,8 @@ import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {ResearchResultLayout} from './research-result-layout';
 import {researchCopy} from '@/lib/research-copy';
+import {TrendsStudyResultView} from './trends-study-result';
+import {trendsStudyCopy} from '@/lib/trends-study-copy';
 import {TrendsCsvResults} from './trends-csv-results';
 import {DiscussionResearchResult} from './topic-research';
 import {ResearchInterpretationAI} from './research-interpretation';
@@ -42,7 +44,9 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
       : !items.length ? <p className="entry-note">{copy.empty}</p>
       : <ul className="entry-source-list study-history">{items.map(item => <li className="entry-source" key={item.id}>
         <div className="entry-source-copy">
-          <p className="entry-meta">{item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV' : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
+          <p className="entry-meta">{item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV'
+            : item.source === 'trends_simulation' ? trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'].fiction
+            : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
           <h2><Link className="entry-link" href={'/results/' + item.id}>{item.source === 'text'
             ? textCopy[locale === 'tr' ? 'tr' : 'en'].questions[item.term === 'topics' ? 'topics' : 'terms'] : item.term}</Link></h2>
           <p>{formatDate(item.created_at, locale)}</p>
@@ -62,14 +66,16 @@ function ApiResult({run, copy}: {run: Run; copy: WorkspaceCopy}) {
     en: {daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly'},
   };
   const cadence = labels[locale === 'tr' ? 'tr' : 'en'][summary.cadence];
+  const studyCopy = trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'];
   const region = new Intl.DisplayNames(locale, {type: 'region'}).of(summary.geography);
   const direction = {increased: copy.up, decreased: copy.down, unchanged: copy.same, insufficient: copy.insufficient};
   const availability = copy.availability.replace('{observed}', String(summary.nonzero)).replace('{zeros}', String(summary.ambiguous_zero))
     .replace('{missing}', String(summary.missing)).replace('{suppressed}', String(summary.suppressed));
   return <ResearchResultLayout lead={{id: 'official-trends-result', question: copy.question.replace('{term}', () => data.term),
-    answer: direction[summary.direction], badge: fictional ? copy.fixtureLabel : copy.apiLabel,
+    answer: direction[summary.direction], badge: fictional ? studyCopy.fiction + ' · ' + copy.fixtureLabel : copy.apiLabel,
     scope: `${copy.scope} · ${region} · ${data.start_month} – ${data.end_month}`}}
     caution={<p>{copy.limits}</p>}
+    next={<Link className="entry-link" href="/research?question=interest&mode=top_queries#trends-workbench">{studyCopy.modes.top_queries}</Link>}
     details={<><p>{copy.measurement}</p><p>{availability}</p><p>{profile}</p></>}>
     {fictional && <p className="entry-note">{copy.fixtureHelp}</p>}
     <section className="product-result-card study-panel">
@@ -165,6 +171,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
           sha256={run.scope.sha256} runId={run.id} evidence={evidence} />}
       {run.result.kind === 'trends' && <ApiResult run={run} copy={copy} />}
       {run.result.kind === 'text' && run.scope.source === 'text' && <TextStudyResult scope={run.scope} result={run.result.data} />}
+      {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&
+        <TrendsStudyResultView scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'simulation' && (localSimulation && simulationEvidence
         ? <div id="workspace-results"><DiscussionResearchResult result={localSimulation} interpretation={simulationEvidence.status === 'exploratory' &&
             <ResearchInterpretationAI evidence={simulationEvidence} runId={run.id} />} /></div>

@@ -1,10 +1,11 @@
-"""Offline planning contracts for the supplied v1beta guide. This module has no transport."""
+"""Documented v1beta requests and capability gates. This module has no transport."""
 
 from dataclasses import dataclass
 from datetime import date
 import re
 from types import MappingProxyType
 from typing import Literal
+from unicodedata import category
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -53,14 +54,14 @@ CAPABILITIES = MappingProxyType({
 
 
 class PlannedScope(BaseModel):
-    """Local design limits for offline review. A validated intent cannot authorize I/O."""
+    """Local request limits. A validated intent cannot authorize I/O."""
 
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True, frozen=True)
     mode: Mode
     terms: list[str] = Field(default_factory=list, max_length=2)
     start_month: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}$")
     end_month: str | None = Field(default=None, pattern=r"^[0-9]{4}-[0-9]{2}$")
-    geography: Literal["TR"] | None = None
+    geography: Literal["TR", "US", "GB"] | None = None
     category: str | None = Field(default=None, max_length=30, pattern=r"^0(?:-[0-9]+)*$")
     property: PROPERTY | None = None
 
@@ -70,7 +71,7 @@ class PlannedScope(BaseModel):
             raise ValueError("trends_mode_unavailable")
         if not contract.term_count[0] <= len(self.terms) <= contract.term_count[1]:
             raise ValueError("invalid_terms")
-        if (any(not re.fullmatch(r"[\w '\u2019-]{2,120}", term) or term.strip() != term for term in self.terms)
+        if (any(not valid_term(term) for term in self.terms)
                 or len({term.casefold() for term in self.terms}) != len(self.terms)):
             raise ValueError("invalid_terms")
         scoped = any(value is not None for value in (self.start_month, self.end_month, self.geography, self.category, self.property))
@@ -86,3 +87,28 @@ class PlannedScope(BaseModel):
             if not date(2000, 1, 1) <= start <= end < today.replace(day=1) or length >= 12:
                 raise ValueError("invalid_month_range")
         return contract
+
+    def sdk_request(self, today: date):
+        method = self.review(today).method
+        if method == "getGraph":
+            optional = zip(RESTRICTIONS, (self.start_month, self.end_month, self.geography, self.category, self.property))
+            return method, {"terms": self.terms[0], **{key: value for key, value in optional if value is not None}}
+        if method == "getGraphAverages":
+            return method, {"terms": list(self.terms)}
+        return method, {"term": self.terms[0]}
+
+
+def valid_term(term):
+    if re.fullmatch(r"/(?:m|g)/[a-z0-9_]{1,40}", term):
+        return True
+    return (2 <= len(term) <= 120 and term.strip() == term
+            and all(char.isalnum() or category(char).startswith("M") or char in " _-'’" for char in term))
+
+
+def build_operation(service, method, parameters):
+    """Dispatch only the approved SDK surface. Discovery still checks argument names."""
+    if method == "regions().list":
+        return service.regions().list(**parameters)
+    if method in {record.method for record in CAPABILITIES.values() if record.method is not None}:
+        return getattr(service, method)(**parameters)
+    raise ValueError("unsupported_trends_method")

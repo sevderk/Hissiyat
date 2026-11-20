@@ -628,6 +628,35 @@ a:focus-visible {
 .result-bars meter { width: 100%; height: .65rem; }
 .result-bars meter::-webkit-meter-bar { border: 0; background: #e3ede4; }
 .result-bars meter::-webkit-meter-optimum-value { background: #397f65; border-radius: .25rem; }
+.t1-home .entry-hero { background: #eef4eb; border-color: #d2dfd4; color: #17392d; padding: clamp(1.2rem, 4vw, 2.6rem); }
+.t1-home .entry-hero h1 { max-width: 27ch; font-size: clamp(1.9rem, 4vw, 3.2rem); letter-spacing: -.04em; }
+.t1-home .entry-hero-copy > p { color: #36584b; margin-block: .55rem 1.1rem; }
+.t1-home .entry-hero-copy .entry-link { color: #245d47; }
+.t1-home .entry-hero a:focus-visible { outline-color: #0f766e; }
+.t1-home .entry-hero-actions { margin-top: 1.1rem; }
+.trends-workbench { color: #214638; min-width: 0; margin-bottom: .85rem; scroll-margin-top: .8rem; }
+.trends-workbench label { font-weight: 700; }
+.t1-question-row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .35rem; }
+.t1-question-row input { flex: 1 1 17rem; }
+.trends-workbench :is(input, select) {
+  min-width: 0; border: 1px solid #8ba69a; background: #fff; color: #203e32; border-radius: .4rem; padding: .6rem .75rem;
+}
+.trends-workbench :is(input, select, button):focus-visible { outline: 3px solid #0f766e; outline-offset: 3px; }
+.t1-example-links, .t1-intents { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .7rem; }
+.t1-example-links button, .t1-intents button { padding: .36rem .62rem; }
+.t1-availability { margin-top: .6rem; color: #38584b; font-size: .9rem; }
+.t1-intents [aria-pressed=true] { background: #e3efe1; border-color: #4b7763; }
+.t1-study-panel { background: #fff; border: 1px solid #cbdace; border-radius: .75rem; margin-top: 1rem; padding: clamp(.85rem, 2.5vw, 1.35rem); }
+.t1-study-panel h2 { color: #164839; font-weight: 750; font-size: 1.2rem; }
+.t1-fields { min-width: 0; max-width: 45rem; display: grid; gap: .6rem; margin-top: .7rem; }
+.t1-fields label :is(input, select) { display: block; width: 100%; margin-top: .24rem; }
+.t1-fields details label { display: block; margin-top: .55rem; }
+.t1-source { margin-top: .9rem; }
+.t1-source h3 { font-weight: 750; }
+.t1-source p + p { margin-top: .4rem; }
+.t1-result-chart figcaption { color: #1b4735; font-weight: 750; }
+.t1-result-chart input[type=range] { display: block; width: min(100%, 28rem); }
+.t1-ai-status { color: #40594d; padding-inline: .25rem; }
 .study-form-group { min-width: 0; }
 .study-form-group > h2 { color: #194b3a; font-weight: 750; margin-bottom: .35rem; font-size: 1.12rem; }
 .study-form-group + .study-form-group { margin-top: 1.25rem; }

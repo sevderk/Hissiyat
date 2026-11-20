@@ -7,6 +7,8 @@ import {routing} from '@/i18n/routing';
 import {researchCopy} from '@/lib/research-copy';
 import {isLocalCatalogRequest} from '@/lib/research-catalog-server';
 import {loadCivilArchive} from '@/lib/civil-archive-server';
+import {TrendsWorkbench} from '@/components/trends-workbench';
+import {trendsStudyCopy} from '@/lib/trends-study-copy';
 
 export default async function HomePage({params, searchParams}: {
   params: Promise<{locale: string}>; searchParams: Promise<{source?: string | string[]}>;
@@ -22,19 +24,22 @@ export default async function HomePage({params, searchParams}: {
   const copy = researchCopy[locale];
   const t = copy.home;
   const p = copy.p1;
+  const trends = trendsStudyCopy[locale];
   const savedPilot = local && Boolean(await loadCivilArchive());
   const paths = [
     {href: '/research?question=text', title: p.textTitle, body: p.textBody},
     {href: '/research?question=interest', title: t.interestTitle, body: p.interestBody},
     {href: '/catalog?view=cases', title: p.caseTitle, body: p.caseBody},
   ];
-  return <main id="main-content" tabIndex={-1} className="product-shell entry-home">
+  return <main id="main-content" tabIndex={-1} className="product-shell entry-home t1-home">
     <section className="entry-hero" aria-labelledby="product-title">
       <div className="entry-hero-copy">
-        <h1 id="product-title">{p.title}</h1><p>{p.intro}</p>
+        <h1 id="product-title">{trends.headline}</h1><p>{trends.intro}</p>
+        <TrendsWorkbench local={local} />
         <div className="entry-hero-actions">
           <Link className="product-primary" href="/research">{t.start}</Link>
           <Link href="/catalog" className="entry-link">{p.browse}</Link>
+          {local && <Link href="/results" className="entry-link">{trends.history}</Link>}
         </div>
       </div>
     </section>

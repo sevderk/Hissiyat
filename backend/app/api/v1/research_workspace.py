@@ -22,6 +22,7 @@ from app.core.research_workspace import (
     OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, UpdateDraft, retire_run, timestamp,
 )
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
+from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
 from app.trends_preview import run_workspace_trends, valid_key
 
 router = APIRouter(prefix="/local/workspace", include_in_schema=False)
@@ -83,10 +84,27 @@ def official_access(request, scope=None):
 def draft_view(request, draft):
     scope = draft["scope"]
     gate = official_access(request, scope) if draft["source"] == "trends" else "ready"
-    fictional = (draft["source"] == "simulation" or draft["source"] == "trends"
+    fictional = (draft["source"] in {"simulation", "trends_simulation"} or draft["source"] == "trends"
                  and request.app.state.research_workspace.fixture_transport is not None
                  or isinstance(scope, TextScope) and scope.policy == "fictional")
     return {**draft, "scope": scope.model_dump() if scope else None, "access": gate, "fictional": fictional}
+
+
+@router.post("/trends-review")
+async def trends_review(request: Request):
+    access(request)
+    try:
+        scope = await read_input(request, OfficialScope)
+        scope.provider_scope()
+    except ValueError as error:
+        return invalid(error)
+    workspace = request.app.state.research_workspace
+    key = request.app.state.settings.google_trends_api_key
+    return reply(200, {"access": official_access(request, scope),
+                       "fictional": workspace.fixture_transport is not None,
+                       "credential_configured": key is not None and valid_key(key.get_secret_value()),
+                       "scope_approved": request.app.state.approved_research == scope.provider_scope(),
+                       "summary_reviewed": workspace.profile is not None and workspace.profile.permits_live_summary()})
 
 
 @router.post("/drafts")
@@ -244,6 +262,9 @@ async def complete(request, session, run, scope, csv, key, text, pilot):
                                                model_directory=request.app.state.settings.local_analysis_model_dir)
             evidence = [build_evidence(provider_scope, response).model_dump()]
             result = {"kind": "simulation", "data": response}
+        elif isinstance(scope, TrendsSimulationScope):
+            result = {"kind": "trends_simulation", "data": simulate_trends_study(scope)}
+            evidence = []
         else:
             profile = workspace.profile
             provider_scope = scope.provider_scope()
@@ -257,7 +278,8 @@ async def complete(request, session, run, scope, csv, key, text, pilot):
             result = {"kind": "trends", "data": {key: response[key] for key in (
                 "source", "term", "requested_geography", "start_month", "end_month", "measurement", "summary")},
                 "profile": profile.reference}
-        sufficient = (response["status"] == "completed" if isinstance(scope, TextScope)
+        sufficient = (True if isinstance(scope, TrendsSimulationScope)
+                      else response["status"] == "completed" if isinstance(scope, TextScope)
                       else any(item["status"] == "exploratory" for item in evidence))
         outcome = {"status": "completed" if sufficient else "insufficient", "result": result, "evidence": evidence}
     except TextStudyError as error:
@@ -347,7 +369,8 @@ async def start_run(request: Request):
             expires_at = min(expires_at, time() + profile.summary_ttl_seconds)
     run_id = uuid4().hex
     run = {"id": run_id, "draft_id": draft["id"], "version": value.version,
-           "source": draft["source"], "scope": scope.model_dump(), "permission": "owner_confirmed", "status": "running",
+           "source": draft["source"], "scope": scope.model_dump(),
+           "permission": "fictional_local" if isinstance(scope, TrendsSimulationScope) else "owner_confirmed", "status": "running",
            "created_at": timestamp(time()), "expires_at": timestamp(expires_at)}
     session.runs[run_id] = run
     workspace = request.app.state.research_workspace
@@ -365,7 +388,8 @@ async def list_runs(request: Request):
     records = list(reversed(session.runs.values())) if session else []
     return reply(200, {"runs": [{key: run[key] for key in (
         "id", "source", "status", "created_at", "expires_at") } |
-        {"term": run["scope"].get("term", run["scope"].get("question"))} for run in records]})
+        {"term": (run["scope"]["terms"][0] if run["scope"]["terms"] else run["scope"]["day"])
+         if run["source"] == "trends_simulation" else run["scope"].get("term", run["scope"].get("question"))} for run in records]})
 
 
 @router.get("/runs/{run_id}")

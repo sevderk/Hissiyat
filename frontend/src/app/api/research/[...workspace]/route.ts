@@ -13,7 +13,7 @@ const sessionHeader = 'X-Hissiyat-Workspace-Session';
 const id = '[a-f0-9]{32}';
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
-  POST: new RegExp(`^(drafts|drafts/${id}/text-preview|runs|runs/${id}/(cancel|interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
+  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/text-preview|runs|runs/${id}/(cancel|interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
   PATCH: new RegExp(`^drafts/${id}$`),
   DELETE: new RegExp(`^runs/${id}$`),
 };

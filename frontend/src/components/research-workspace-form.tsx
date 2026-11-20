@@ -5,6 +5,7 @@ import {useLocale, useTranslations} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {decodeTrendsCsv, importTrendsCsv, maxTrendsCsvBytes, readExploreLink, TrendsCsvError} from '@/lib/trends-csv';
 import {TextStudyForm} from './text-study';
+import {TrendsWorkbench} from './trends-workbench';
 import {
   WorkspaceError, workspaceMessage, workspaceRequest,
   type Draft, type Run, type SimulationDraft, type WorkspaceCopy, type WorkspaceSource,
@@ -57,6 +58,7 @@ export function ResearchWorkspaceForm({source, draftId, copy, preparedCivil = fa
   const simulation = selected === 'simulation';
   if (!selected) return <p role={error ? 'alert' : 'status'}>{error ? workspaceMessage(copy, error) : copy.opening}</p>;
   if (selected === 'text') return <TextStudyForm key={draft?.id} initial={draft ?? undefined} preparedCivil={preparedCivil} />;
+  if (selected === 'trends_simulation') return <TrendsWorkbench key={draft?.id} local initial={draft ?? undefined} expanded />;
 
   const lastCompleteMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 0)).toISOString().slice(0, 7);
   function markChanged() {

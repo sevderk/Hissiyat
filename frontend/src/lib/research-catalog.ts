@@ -1,3 +1,5 @@
+import {modes} from './trends-study.ts';
+
 export const questions = ['opinion', 'interest', 'text'] as const;
 export type Question = typeof questions[number];
 export type CatalogStatus = 'ready' | 'input_required' | 'approval_required' | 'semantics_unverified' | 'display_unverified' | 'unavailable';
@@ -75,9 +77,13 @@ export function navigationContext(path: string, search: Pick<URLSearchParams, 'g
   }
   if (path === '/research' && query.preset === 'text' && search.getAll('collection').length === 1
       && search.getAll('collection')[0] === 'civil') query.collection = 'civil';
+  const studyModes = search.getAll('mode');
+  if (path === '/research' && query.question === 'interest' && !query.preset && studyModes.length === 1
+      && modes.some(item => item === studyModes[0])) query.mode = studyModes[0];
   if (path === '/research/civil-pilot' && search.getAll('study').length === 1
       && search.getAll('study')[0] === 'topics') query.study = 'topics';
   const safeHash = path === '/methods' && hash === '#historical-methods'
+    || (path === '/' || path === '/research' && query.question === 'interest') && hash === '#trends-workbench'
     || path === '/research' && hash === '#compatible-sources' && Boolean(query.question)
     || (path === '/research' || path === '/lab') && hash === '#topic-research'
     || path === '/cases/polis' && hash === '#polis-question'
