@@ -36,8 +36,8 @@
   "save": "Saving draft…",
   "saved": "Draft saved.",
   "draft": "Draft",
-  "ready": "This scope is ready to run.",
-  "pending": "Google Alpha access is active. Live use in this workspace awaits verification of response semantics and permission to display a local summary.",
+  "ready": "This scope is ready. The live query has yet to run.",
+  "pending": "Google Alpha access is confirmed. This workspace has no verified measurement profile. Checking the scope sends no request to Google.",
   "csvAlternative": "Choose Explore CSV",
   "opening": "Loading research…",
   "backResults": "Back to my results",
@@ -97,7 +97,8 @@
     "draft_limit": "This session has reached its draft limit. Continue an existing draft or let the session expire.",
     "busy": "This session already has work in progress.",
     "too_large": "The upload exceeds the file limit.",
-    "backend_unavailable": "The local research server could not be reached. Check the connection and refresh.",
+    "backend_unavailable": "The local research server could not be reached. Run the workspace launcher and open the address it prints.",
+    "workspace_version_mismatch": "This address uses an older or incompatible research server. Run the workspace launcher and open the address it prints.",
     "run_finished": "The run finished in the meantime. Refresh its status."
   }
 }

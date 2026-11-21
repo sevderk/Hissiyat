@@ -6,6 +6,19 @@ Start with a question on **Home** or open **Research → Search interest**.
 For an eligible scope, T1 offers the official API check first. Unavailable
 methods have a clearly labeled simulation. Read the
 [T1 workflow and method boundaries](trends-api-first-t1.md).
+The [T2 acceptance record](trends-api-acceptance-t2.md) documents the live
+diagnostic boundary and the separately gated top-query summary.
+
+Use `scripts/start-workspace.ps1` and open the loopback URL it prints.
+The launcher checks the version of the FastAPI workspace and confirms
+that the Next proxy reaches the same backend instance. If an older
+workspace occupies the default ports, the launcher can use another
+compatible port pair while leaving the old process running. Alternate
+ports have separate session cookies. Earlier in-memory sessions are not
+migrated to the new address.
+Workspace development files live in `frontend/.next-workspaces`, separately
+from production output. A production build can run without deleting assets
+from an active research session.
 
 For **Explore CSV**, enter the original Explore link, check its scope and
 select the matching file. Validate the scope to save the draft. Confirm
@@ -42,6 +55,8 @@ Local key configuration and an exact, single-use owner approval also apply.
 The only browser output after a successful API run is the permitted summary
 and its evidence. The API has no visualization of raw points, CSV export, or
 AI interpretation. A provider failure leaves Explore as a separate choice.
+The scope check for the recorded T2 request displays its redacted record
+count without making a new provider call.
 [Integration decision](plans/hissiyat-trends-api-integration-decision-2026-11-20.md).
 
 The workspace and its private endpoints operate only in development on

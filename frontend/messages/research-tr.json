@@ -33,7 +33,7 @@
     "found": "Katalogda eşleşen sorular",
     "all": "Tüm hazır sorular",
     "simulation": "Ayrı kurgusal seçenek",
-    "apiPriority": "Resmî API, ölçümü ve yerel özet izni doğrulandığında tercih edilecek. Bugün çalışır yol Explore CSV.",
+    "apiPriority": "Resmî API hesabı etkin. Hissiyat canlı ölçüm bulguları için doğrulanmış bir yanıt profili gerektirir. Explore CSV kullanılabilir.",
     "importCrumb": "Arama ilgisi kaynakları",
     "readOnly": "Bu görünümde hazır vakalar okunabilir. Dosya araştırması ve simülasyon, yerel çalışma alanında açılır."
   },
@@ -156,11 +156,11 @@
     },
     "trends": {
       "title": "Google Trends · Resmî Araştırma API’si",
-      "description": "Hesap erişimi etkin. Ölçüm anlamı ve yerel özet hakkı teyit bekliyor.",
+      "description": "Hesap erişimi doğrulandı. Hissiyat’ta canlı ölçüm bulguları için doğrulanmış yanıt profili gerekiyor.",
       "measure": "Arama ilgisi. Bu API sürümünün ölçeği ve zaman çözünürlüğü doğrulama bekliyor.",
       "coverage": "Önceki izinli istek Türkiye ve tamamlanmış aylarla sınırlandı. Dönen serinin coğrafyası ve sıklığı henüz teyit edilmedi.",
       "inputs": "Tek arama terimi, ülke ve ay aralığı. Tarayıcıdan anahtar istenmez.",
-      "access": "Canlı çalıştırma için sunucuda API anahtarı, tam kapsam onayı, ölçüm doğrulaması ve özeti gösterme izni gerekir.",
+      "access": "Canlı çalıştırma için Hissiyat’ta doğrulanmış bir yanıt profili, sunucu anahtarı ve bu sorguya özel yerel onay gerekir.",
       "limits": "API dizisi ve ham veriler paylaşılmaz. Explore ölçeği, mutlak hacim veya kamuoyu sonucu çıkarılmaz."
     },
     "simulation": {
@@ -218,7 +218,7 @@
     "changeQuestion": "Başka bir soru seç",
     "available": "Kanıtı seçin",
     "optionalSources": "Kaynak durumu ve kurgusal alıştırma",
-    "apiNotice": "Explore CSV ile araştırma yapılabilir. Google API üzerinden doğrudan araştırma için ölçüm anlamı ve gösterim izinleri doğrulanmalıdır.",
+    "apiNotice": "Explore CSV ile araştırma yapılabilir. Google API hesabı etkin. Canlı ölçüm bulguları için Hissiyat’ın doğrulanmış bir yanıt profiline ihtiyacı var.",
     "archiveUnavailable": "Kayıtlı pilot bu yerel çalışma alanında kullanılamıyor. Yayımlanmış Civil Comments çalışmasını okuyabilir veya kendi dosyanızı kullanabilirsiniz.",
     "archiveBack": "Metin araştırmasına dön",
     "archiveScope": "Tarihsel haber yorumları, 2015–2017",

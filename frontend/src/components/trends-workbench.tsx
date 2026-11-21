@@ -3,12 +3,14 @@
 import {useRef, useState} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
-import {graphMode, modes, readTrendsQuestion, type StudyGeography, type StudyProperty,
+import {graphMode, latestCompletedMonth, modes, readTrendsQuestion, trendsStudyInputError, validTrendsTerm, type StudyGeography, type StudyProperty,
   type TrendsMode, type TrendsStudyScope} from '@/lib/trends-study';
 import {trendsStudyCopy} from '@/lib/trends-study-copy';
-import {workspaceCopy, workspaceMessage, workspaceRequest, type Draft, type Run, type TrendsDraft} from '@/lib/research-workspace';
+import {workspaceCopy, workspaceMessage, workspaceRequest, type Draft, type RelatedDraft, type Run, type TrendsDraft} from '@/lib/research-workspace';
 
-type Review = {access: string; fictional: boolean; credential_configured: boolean; scope_approved: boolean; summary_reviewed: boolean};
+type Review = {access: string; fictional: boolean; credential_configured: boolean; scope_approved: boolean; summary_reviewed: boolean;
+  recorded_summary?: {reference: 't2_graph_diagnostic'; point_count: number}};
+type Action = 'review' | 'official' | 'simulate';
 
 export function TrendsWorkbench({local, initial, expanded = false, initialMode = 'series'}: {
   local: boolean; initial?: Draft; expanded?: boolean; initialMode?: TrendsMode;
@@ -17,12 +19,13 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
   const copy = trendsStudyCopy[locale];
   const router = useRouter();
   const saved = initial?.scope?.source === 'trends_simulation' ? initial.scope : null;
+  const savedRelated = initial?.scope?.source === 'trends_related' ? initial.scope : null;
   const [question, setQuestion] = useState('');
-  const [opened, setOpened] = useState(expanded || Boolean(saved));
+  const [opened, setOpened] = useState(expanded || Boolean(saved) || Boolean(savedRelated));
   const [intent, setIntent] = useState<TrendsMode[]>([]);
   const [unsupported, setUnsupported] = useState(false);
-  const [mode, setMode] = useState<TrendsMode>(saved?.mode ?? initialMode);
-  const [term, setTerm] = useState(saved?.terms[0] ?? '');
+  const [mode, setMode] = useState<TrendsMode>(saved?.mode ?? (savedRelated ? 'top_queries' : initialMode));
+  const [term, setTerm] = useState(saved?.terms[0] ?? savedRelated?.term ?? '');
   const [second, setSecond] = useState(saved?.terms[1] ?? '');
   const [geo, setGeo] = useState<StudyGeography | ''>(saved?.geography ?? '');
   const [start, setStart] = useState(saved?.start_month ?? '');
@@ -33,13 +36,16 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
   const [draft, setDraft] = useState(initial);
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Action | null>(null);
+  const busy = pending !== null;
   const executing = useRef(false);
   const scopeHeading = useRef<HTMLHeadingElement>(null);
   const graph = graphMode(mode);
   const ranking = mode === 'historical_trending_searches';
-  const canCheck = mode === 'series' && geo === 'TR' && property === 'web' && !category && !term.trim().startsWith('/');
-  const latestMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 0)).toISOString().slice(0, 7);
+  const canCheckGraph = mode === 'series' && geo === 'TR' && property === 'web' && !category && !term.trim().startsWith('/');
+  const canCheckRelated = mode === 'top_queries' && !term.trim().startsWith('/');
+  const canCheck = canCheckGraph || canCheckRelated;
+  const latestMonth = latestCompletedMonth();
   const region = new Intl.DisplayNames(locale, {type: 'region'});
 
   function changed() {
@@ -63,22 +69,27 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
     requestAnimationFrame(() => scopeHeading.current?.focus());
   }
 
-  function buildScope(simulate: boolean): TrendsStudyScope | TrendsDraft | null {
+  function buildScope(): TrendsStudyScope {
     const terms = ranking ? [] : mode === 'comparison' ? [term.trim(), second.trim()] : [term.trim()];
-    if (terms.some(item => !item) || ((graph || ranking) && !geo)
-        || (graph && (!start || !end || end < start || end > latestMonth)) || (ranking && !day)) return null;
-    if (!simulate) return canCheck ? {source: 'trends', term: terms[0], start, end, geography: 'TR'} : null;
     return {source: 'trends_simulation', mode, terms, geography: graph || ranking ? geo || null : null,
       start_month: graph ? start : null, end_month: graph ? end : null, day: ranking ? day : null,
       property: graph && property !== 'web' ? property : null, category: graph && category ? category.trim() : null};
   }
 
-  async function action(kind: 'review' | 'official' | 'simulate') {
+  async function action(kind: Action) {
     if (executing.current || !local || (kind === 'official' && review?.access !== 'ready')) return;
-    const scope = buildScope(kind === 'simulate');
-    if (!scope) {setError(copy.validation); return;}
+    const simulation = buildScope();
+    const validation = trendsStudyInputError(simulation);
+    if (validation) {setError(validation); return;}
+    let scope: TrendsStudyScope | TrendsDraft | RelatedDraft = simulation;
+    if (kind !== 'simulate') {
+      if (!canCheck) return;
+      if (!validTrendsTerm(simulation.terms[0], canCheckGraph)) {setError('invalid_term'); return;}
+      scope = canCheckRelated ? {source: 'trends_related', term: simulation.terms[0]}
+        : {source: 'trends', term: simulation.terms[0], start, end, geography: 'TR'};
+    }
     executing.current = true;
-    setBusy(true);
+    setPending(kind);
     setError('');
     try {
       if (kind === 'review') {
@@ -87,6 +98,7 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
       }
       const current = draft?.source === scope.source ? draft
         : await workspaceRequest<Draft>('drafts', {method: 'POST', data: {source: scope.source}});
+      setDraft(current);
       const update = await workspaceRequest<Draft>('drafts/' + current.id, {
         method: 'PATCH', data: {scope, version: current.version},
       });
@@ -100,11 +112,12 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
       router.push('/results/' + run.id);
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : 'backend_unavailable';
-      setError(code === 'invalid_input' ? copy.validation : workspaceMessage(workspaceCopy[locale], code));
+      setError(code);
+      if (code === 'not_found') setDraft(undefined);
       if (kind === 'official') setReview(null);
     } finally {
       executing.current = false;
-      setBusy(false);
+      setPending(null);
     }
   }
 
@@ -124,9 +137,9 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
     </div>
     <p className="t1-availability">{copy.availability}</p>
     {opened && <section className="t1-study-panel" aria-labelledby="t1-scope-heading">
-      <h2 id="t1-scope-heading" tabIndex={-1}>{copy.chooseMode}</h2>
+      <h2 id="t1-scope-heading" tabIndex={-1}>{copy.scopeHeading}</h2>
       {unsupported && <p className="entry-note">{copy.pendingIntent}</p>}
-      {intent.length > 1 && <ul className="t1-intents" aria-label={copy.chooseMode}>
+      {intent.length > 1 && <ul className="t1-intents" aria-label={copy.intentChoices}>
         {intent.map(item => <li key={item}><button type="button" disabled={busy} aria-pressed={mode === item}
           onClick={() => {setMode(item); changed();}} className="product-secondary">{copy.modes[item]}</button></li>)}
       </ul>}
@@ -145,7 +158,7 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
           </select></label>}
         {graph && <>
           <div className="study-months"><label>{copy.start}<input type="month" id="t1-start" value={start}
-            max={latestMonth} onChange={event => {setStart(event.target.value); changed();}} /></label>
+            min="2000-01" max={latestMonth} onChange={event => {setStart(event.target.value); changed();}} /></label>
             <label>{copy.end}<input type="month" id="t1-end" value={end} min={start || undefined}
               max={latestMonth} onChange={event => {setEnd(event.target.value); changed();}} /></label></div>
           <details className="product-disclosure"><summary>{copy.optionalFilters}</summary>
@@ -156,17 +169,23 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
               onChange={event => {setCategory(event.target.value); changed();}} /></label>
           </details>
         </>}
-        {ranking && <label>{copy.day}<input type="date" id="t1-day" value={day} max={new Date().toISOString().slice(0, 10)}
+        {ranking && <label>{copy.day}<input type="date" id="t1-day" value={day} min="2000-01-01" max={new Date().toISOString().slice(0, 10)}
           onChange={event => {setDay(event.target.value); changed();}} /></label>}
       </fieldset>
       <div className="t1-source">
         <h3>{copy.source}</h3>
         {!ranking && <p><strong>{copy.official}</strong> · {copy.account}</p>}
-        <p>{mode === 'series' ? (canCheck ? copy.graphFirst : copy.graphOnly) : mode === 'historical_daily_interest' ? copy.dailyHeld
-          : ranking ? copy.rankingHeld : copy.listedHeld}</p>
+        <p>{mode === 'series' ? (canCheckGraph ? copy.graphFirst : copy.graphOnly) : mode === 'historical_daily_interest' ? copy.dailyHeld
+          : ranking ? copy.rankingHeld : mode === 'top_queries' ? copy.relatedScope : copy.listedHeld}</p>
         {review && <>
           <p className="entry-note" role="status">{review.access === 'ready' ? (review.fictional ? copy.fixtureReady : copy.checked)
             : review.access === 'pending_live_acceptance' ? copy.unverified : workspaceMessage(workspaceCopy[locale], review.access)}</p>
+          {review.recorded_summary?.reference === 't2_graph_diagnostic'
+            && Number.isSafeInteger(review.recorded_summary.point_count) && review.recorded_summary.point_count > 0
+            && <p className="entry-boundary" data-testid="trends-recorded-coverage">
+              <strong>{copy.recordedLabel}</strong>{' '}
+              {copy.recordedSummary.replace('{count}', String(review.recorded_summary.point_count))}
+            </p>}
           <details className="product-disclosure"><summary>{copy.advanced}</summary>
             <p>{copy.key} · {review.credential_configured ? copy.yes : copy.no}</p>
             <p>{copy.permit} · {review.scope_approved ? copy.yes : copy.no}</p>
@@ -181,8 +200,9 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
         <button id="t1-run-simulation" type="button" disabled={busy}
           className={canCheck ? 'product-secondary' : 'entry-action'} onClick={() => void action('simulate')}>{copy.simulate}</button>
       </div> : <p className="entry-note">{copy.readOnly}</p>}
-      {busy && <p role="status">{copy.pending}</p>}
-      {error && <p className="study-error" role="alert">{error}</p>}
+      {pending && <p role="status">{pending === 'review' ? copy.reviewPending : copy.pending}</p>}
+      {error && <p className="study-error" role="alert">{Object.hasOwn(copy.scopeErrors, error)
+        ? copy.scopeErrors[error as keyof typeof copy.scopeErrors] : workspaceMessage(workspaceCopy[locale], error)}</p>}
       {graph && local && <p className="entry-boundary"><Link className="entry-link" href="/research?preset=explore">{copy.csv}</Link> · {copy.csvHelp}</p>}
     </section>}
   </section>;

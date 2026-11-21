@@ -33,7 +33,7 @@
     "found": "Matching research questions",
     "all": "All research questions",
     "simulation": "Separate fictional option",
-    "apiPriority": "The official API is preferred once its measurement and local summary permission are verified. Explore CSV is available now.",
+    "apiPriority": "The official API account is active. Hissiyat requires a verified response profile for live measurement findings. Explore CSV is available.",
     "importCrumb": "Search-interest sources",
     "readOnly": "You can read the prepared cases here. File research and simulation run in the local workspace."
   },
@@ -156,11 +156,11 @@
     },
     "trends": {
       "title": "Google Trends · Official Research API",
-      "description": "Account access is active. Measurement and local summary use await confirmation.",
+      "description": "Account access is confirmed. Hissiyat requires a verified response profile for live measurement findings.",
       "measure": "Search interest. The scale and time resolution of this API version await verification.",
       "coverage": "The previous authorized request specified Turkey and completed months. Returned geography and cadence are unverified.",
       "inputs": "One term, country, and month range. The browser does not request a key.",
-      "access": "Live runs require a server credential, an approval for that exact scope, verified measurements, and permission to display the summary.",
+      "access": "A live run needs a verified response profile, a server credential, and local approval for this exact query.",
       "limits": "API points and raw data are withheld. Explore scaling, absolute volume, and public opinion cannot be inferred."
     },
     "simulation": {
@@ -218,7 +218,7 @@
     "changeQuestion": "Choose a different question",
     "available": "Choose evidence",
     "optionalSources": "Source availability and fictional practice",
-    "apiNotice": "Explore CSV is available now. Direct Google API research requires verified measurement and display permissions.",
+    "apiNotice": "Explore CSV is available. The Google API account is active. Hissiyat needs a verified response profile to show live measurement findings.",
     "archiveUnavailable": "The saved pilot is unavailable in this local workspace. You can still read the published Civil Comments study or use your own file.",
     "archiveBack": "Back to text research",
     "archiveScope": "Historical news comments, 2015–2017",

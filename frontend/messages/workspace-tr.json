@@ -36,8 +36,8 @@
   "save": "Taslak kaydediliyor…",
   "saved": "Taslak kaydedildi.",
   "draft": "Taslak",
-  "ready": "Kapsam çalıştırmaya hazır.",
-  "pending": "Google Alpha erişimi etkin. Bu çalışma alanında canlı kullanım, yanıt anlamı ve yerel özet izninin doğrulanmasını bekliyor.",
+  "ready": "Kapsam hazır. Canlı sorgu henüz çalıştırılmadı.",
+  "pending": "Google Alpha erişimi doğrulandı. Hissiyat’ın bu çalışma alanında doğrulanmış ölçüm profili yok. Kapsam denetimi Google’a istek göndermez.",
   "csvAlternative": "Explore CSV yolunu seç",
   "opening": "Çalışma yükleniyor…",
   "backResults": "Sonuçlarıma dön",
@@ -97,7 +97,8 @@
     "draft_limit": "Oturum taslak sınırına ulaşıldı. Mevcut taslakla devam edin veya oturumun süresinin dolmasını bekleyin.",
     "busy": "Bu oturumda hâlâ çalışan bir işlem var.",
     "too_large": "İstek dosya sınırını aşıyor.",
-    "backend_unavailable": "Yerel araştırma sunucusuna ulaşılamadı. Bağlantıyı kontrol edip sayfayı yenileyin.",
+    "backend_unavailable": "Yerel araştırma sunucusuna ulaşılamadı. Çalışma alanı başlatıcısını çalıştırıp verdiği adresi açın.",
+    "workspace_version_mismatch": "Bu adres eski veya uyumsuz bir araştırma sunucusuna bağlı. Çalışma alanı başlatıcısını çalıştırıp verdiği adresi açın.",
     "run_finished": "Çalışma bu sırada tamamlandı. Sonuç durumunu yenileyin."
   }
 }

@@ -8,8 +8,8 @@ import {projectInsightPlan} from '@/lib/research-insights';
 import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
-const sessionCookie = 'hissiyat_research_session';
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
+const workspaceProtocol = 'research-workspace-v2';
 const id = '[a-f0-9]{32}';
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
@@ -57,6 +57,10 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
   const port = process.env.HISSIYAT_LOCAL_RESEARCH_PORT ?? process.env.HISSIYAT_LOCAL_ANALYSIS_PORT ?? '8000';
   if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return fail(503, 'backend_unavailable');
   const localApi = `http://127.0.0.1:${port}/api/v1/local`;
+  // Browsers share host cookies across ports. Keep the default workspace's
+  // existing cookie intact when the launcher opens a separate port pair.
+  const webPort = request.headers.get('host')?.split(':')[1];
+  const sessionCookie = webPort && webPort !== '3084' ? `hissiyat_research_session_${webPort}` : 'hissiyat_research_session';
   const incoming = request.cookies.get(sessionCookie)?.value;
   const headers: Record<string, string> = {'X-Hissiyat-Local-Research': '1'};
   if (incoming && new RegExp(`^${id}$`).test(incoming)) headers[sessionHeader] = incoming;
@@ -88,6 +92,19 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     return fail(code === 'too_large' ? 413 : 400, code);
   }
   try {
+    const capabilities = await fetch(`${localApi}/workspace/capabilities`, {
+      headers: {'X-Hissiyat-Local-Research': '1'}, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(2500),
+    });
+    if (!capabilities.ok) return fail(503, capabilities.status >= 500 ? 'backend_unavailable' : 'workspace_version_mismatch');
+    const workspace = await capabilities.json().catch(() => null);
+    if (workspace?.workspace_protocol !== workspaceProtocol || !new RegExp(`^${id}$`).test(workspace.workspace_instance)) {
+      return fail(503, 'workspace_version_mismatch');
+    }
+    if (path === 'capabilities') return NextResponse.json({
+      minilm_configured: workspace.minilm_configured === true,
+      workspace_protocol: workspaceProtocol, workspace_proxy_protocol: workspaceProtocol,
+      workspace_instance: workspace.workspace_instance,
+    }, {headers: noStore});
     if (path.endsWith('/interpretation')) {
       if (!body || !/^[a-f0-9]{32}$/.test(String(body.package_id)) || (body.language !== 'en' && body.language !== 'tr')) return fail(400, 'invalid_input');
       const capability = await fetch(`${localApi}/interpretation/status`, {
@@ -99,7 +116,8 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(path.endsWith('/interpretation') ? 160000 : path.endsWith('/text-preview') ? 20000 : 10000),
     });
-    const value = await upstream.json();
+    const value = await upstream.json().catch(() => undefined);
+    if (value === undefined) return fail(502, 'invalid_response');
     let output = value;
     if (upstream.ok && path.endsWith('/interpretation')) {
       const robustness = path.match(new RegExp(`^runs/(${id})/insights/(${id})/robustness/interpretation$`));

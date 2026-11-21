@@ -21,6 +21,7 @@ htmlcov/
 # Node.js and Next.js
 node_modules/
 .next/
+.next-workspaces/
 out/
 coverage/
 *.tsbuildinfo

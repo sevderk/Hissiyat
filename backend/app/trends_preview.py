@@ -15,6 +15,7 @@ from app.core.config import Settings
 from app.core.research import ResearchError, upstream_error
 from app.core.trends_capabilities import PlannedScope, build_operation
 from app.core.trends_research import TERM, DocumentedFields, GraphError, adapt_graph, graph_line, summarize_graph
+from app.core.trends_related import project_top_queries
 
 HOST = "trends.googleapis.com"
 DISCOVERY = f"https://{HOST}/$discovery/rest?version=v1beta"
@@ -153,12 +154,7 @@ def run_workspace_trends(scope, key, contract, *, graph=None):
     _, parameters = plan.sdk_request(datetime.now(UTC).date())
     payload, report = (graph or single_graph)(key.get_secret_value(), **parameters)
     if payload is None:
-        status = report.get("http_status")
-        if report.get("reason") in ("operation_unavailable", "request_construction_failed", "request_target_rejected"):
-            raise ResearchError("trends_contract_error", 502)
-        if status is not None and 400 <= status <= 599:
-            raise upstream_error(status)
-        raise ResearchError("provider_unavailable", 502)
+        raise trends_transport_error(report)
     try:
         graph_line(payload, scope.query)
         shape = shape_summary(payload)
@@ -176,6 +172,33 @@ def run_workspace_trends(scope, key, contract, *, graph=None):
         "value_kind": {"int": "integer", "float": "decimal"}.get(first.get("value")),
         "metadata_fields": sorted(METADATA_FIELDS.intersection(set(shape["root"]) | set(shape["line"]) | set(first))),
         "measurement": contract.measurement if analysis is not None else None, "summary": analysis,
+    }
+
+
+def trends_transport_error(report):
+    status = report.get("http_status")
+    if report.get("reason") in ("operation_unavailable", "request_construction_failed", "request_target_rejected"):
+        return ResearchError("trends_contract_error", 502)
+    if type(status) is int and 400 <= status <= 599:
+        return upstream_error(status)
+    return ResearchError("provider_unavailable", 502)
+
+
+def run_workspace_top_queries(scope, key, approval):
+    method, parameters = PlannedScope(mode="top_queries", terms=[scope.term]).sdk_request(datetime.now(UTC).date())
+    transport = approval.fixture_transport or _single_operation
+    payload, report = transport(key.get_secret_value(), method, parameters)
+    status = report.get("http_status")
+    if payload is None or type(status) is not int or not 200 <= status < 300:
+        raise trends_transport_error(report)
+    try:
+        summary = project_top_queries(payload, scope.term, approval.contract)
+    except ValueError:
+        raise ResearchError("invalid_response", 502, 200) from None
+    return {
+        "source": "fictional_trends_research" if approval.fixture_transport is not None else "google_trends_research",
+        "method": "getTopQueries", "measurement": "provider_ranked_catalog_matches", "scope": "term_only",
+        "profile": approval.reference, **summary,
     }
 
 

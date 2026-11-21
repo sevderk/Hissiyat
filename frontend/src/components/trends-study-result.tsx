@@ -46,7 +46,7 @@ export function TrendsStudyResultView({scope, data}: {scope: TrendsStudyScope; d
   const range = scope.day ? formatDate(scope.day) : scope.start_month && scope.end_month ? scope.start_month + ' – ' + scope.end_month : '';
   const answer = chart ? chart.points.length < 2 || !peak ? copy.one : fill(copy.peak, 'date', formatDate(peak.date))
     : first ? fill(first.status === 'breakout' ? copy.risingLead : table?.measurement === 'fictional_rank' ? copy.firstRank : copy.highest,
-      'label', label(first.key, 0)) : copy.validation;
+      'label', label(first.key, 0)) : copy.scopeErrors.invalid_input;
   return <ResearchResultLayout lead={{id: 't1-study-result', question: copy.modes[scope.mode], answer, badge: copy.fiction,
     scope: [scope.terms.join(' · '), region, range].filter(Boolean).join(' · ')}}
     caution={<><p>{copy.fictionLimit}</p>

@@ -16,6 +16,53 @@ export type TrendsStudyResult = {
     rows: ({key: string; status: 'value'; value: number} | {key: string; status: 'breakout'; value: null})[]});
 
 export const graphMode = (mode: TrendsMode) => mode === 'series' || mode === 'historical_daily_interest';
+
+export function latestCompletedMonth(now = new Date()) {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)).toISOString().slice(0, 7);
+}
+
+export function trendsMonthError(start: string, end: string, now = new Date()) {
+  const month = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
+  if (!month.test(start) || !month.test(end)) return 'month_pair_required';
+  if (start < '2000-01' || end < '2000-01') return 'month_too_early';
+  if (end < start) return 'month_order';
+  if (end > latestCompletedMonth(now)) return 'month_incomplete';
+  const index = (value: string) => Number(value.slice(0, 4)) * 12 + Number(value.slice(5));
+  if (index(end) - index(start) >= 12) return 'month_limit';
+  return null;
+}
+
+export function validTrendsTerm(term: string, graph = false) {
+  if (!graph && /^\/(?:m|g)\/[a-z0-9_]{1,40}$/.test(term)) return true;
+  return [...term].length >= 2 && [...term].length <= 120 && /[\p{L}\p{N}]/u.test(term)
+    && (graph ? /^[\p{L}\p{N}\p{M} '’\-]+$/u : /^[\p{L}\p{N}\p{M} _'’\-]+$/u).test(term);
+}
+
+export function trendsStudyInputError(scope: TrendsStudyScope, now = new Date()) {
+  if (scope.mode === 'historical_trending_searches') {
+    if (!scope.geography) return 'geography_required';
+    const day = scope.day ?? '';
+    const parsed = new Date(day + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(parsed.getTime())
+      || parsed.toISOString().slice(0, 10) !== day || day < '2000-01-01' || day > now.toISOString().slice(0, 10)) {
+      return 'invalid_day';
+    }
+    return null;
+  }
+  if (!validTrendsTerm(scope.terms[0] ?? '')) return 'invalid_term';
+  if (scope.mode === 'comparison') {
+    if (!validTrendsTerm(scope.terms[1] ?? '')) return 'invalid_second_term';
+    if (scope.terms[0].normalize('NFC').toLowerCase() === scope.terms[1].normalize('NFC').toLowerCase()) return 'distinct_terms_required';
+  }
+  if (graphMode(scope.mode)) {
+    if (!scope.geography) return 'geography_required';
+    const error = trendsMonthError(scope.start_month ?? '', scope.end_month ?? '', now);
+    if (error) return error;
+    if (scope.category && !/^0(?:-[0-9]+)*$/.test(scope.category)) return 'invalid_category';
+  }
+  return null;
+}
+
 export const followUpMode: Record<TrendsMode, TrendsMode> = {
   series: 'top_queries', comparison: 'series', geography: 'series', top_queries: 'rising_queries',
   rising_queries: 'top_queries', top_topics: 'rising_topics', rising_topics: 'top_topics',

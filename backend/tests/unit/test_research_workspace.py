@@ -65,6 +65,37 @@ def read(local, run, headers):
     return local.get(f"{ROOT}/runs/{run['id']}", headers=headers)
 
 
+def test_workspace_protocol_identifies_local_instance_without_a_session():
+    with client() as first, client() as second:
+        capability = first.get(ROOT + "/capabilities", headers=LOCAL)
+        data = capability.json()
+        assert capability.status_code == 200
+        assert data["workspace_protocol"] == "research-workspace-v2"
+        assert len(data["workspace_instance"]) == 32
+        assert data == first.get(ROOT + "/capabilities", headers=LOCAL).json()
+        assert data["workspace_instance"] != second.get(ROOT + "/capabilities", headers=LOCAL).json()["workspace_instance"]
+        assert first.get(ROOT + "/capabilities").status_code == 404
+        assert not first.app.state.research_workspace.sessions
+
+
+def test_recorded_graph_scope_releases_only_coverage_and_never_calls_provider(monkeypatch):
+    live = Mock(side_effect=AssertionError("No provider call is allowed"))
+    monkeypatch.setattr("app.api.v1.research_workspace.run_workspace_trends", live)
+    with client(google_trends_api_key=None, google_trends_approved_request=None) as local:
+        checked = local.post(ROOT + "/trends-review", headers=LOCAL, json=SCOPE)
+        assert checked.status_code == 200
+        assert checked.json() == {"access": "pending_live_acceptance", "fictional": False,
+                                  "credential_configured": False, "scope_approved": False, "summary_reviewed": False,
+                                  "recorded_summary": {"reference": "t2_graph_diagnostic", "point_count": 61}}
+        other = local.post(ROOT + "/trends-review", headers=LOCAL, json={**SCOPE, "term": "education"})
+        assert "recorded_summary" not in other.json()
+        reversed_scope = local.post(ROOT + "/trends-review", headers=LOCAL, json={**SCOPE, "end": "2026-08"})
+        assert reversed_scope.status_code == 400
+        current, headers = draft(local, SCOPE)
+        assert start(local, current, headers).json()["code"] == "pending_live_acceptance"
+        live.assert_not_called()
+
+
 def test_an_idle_session_is_removed_from_memory_without_another_request(monkeypatch):
     monkeypatch.setattr(research_workspace, "TTL", 0.01)
 

@@ -4,6 +4,8 @@ import {useEffect, useState} from 'react';
 import {useLocale, useTranslations} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {decodeTrendsCsv, importTrendsCsv, maxTrendsCsvBytes, readExploreLink, TrendsCsvError} from '@/lib/trends-csv';
+import {latestCompletedMonth, trendsMonthError, validTrendsTerm} from '@/lib/trends-study';
+import {trendsStudyCopy} from '@/lib/trends-study-copy';
 import {TextStudyForm} from './text-study';
 import {TrendsWorkbench} from './trends-workbench';
 import {
@@ -58,9 +60,12 @@ export function ResearchWorkspaceForm({source, draftId, copy, preparedCivil = fa
   const simulation = selected === 'simulation';
   if (!selected) return <p role={error ? 'alert' : 'status'}>{error ? workspaceMessage(copy, error) : copy.opening}</p>;
   if (selected === 'text') return <TextStudyForm key={draft?.id} initial={draft ?? undefined} preparedCivil={preparedCivil} />;
-  if (selected === 'trends_simulation') return <TrendsWorkbench key={draft?.id} local initial={draft ?? undefined} expanded />;
+  if (selected === 'trends_simulation' || selected === 'trends_related') {
+    return <TrendsWorkbench key={draft?.id} local initial={draft ?? undefined} expanded />;
+  }
 
-  const lastCompleteMonth = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 0)).toISOString().slice(0, 7);
+  const lastCompleteMonth = latestCompletedMonth();
+  const scopeErrors = trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'].scopeErrors;
   function markChanged() {
     setError(null);
     setPermission(false);
@@ -83,13 +88,17 @@ export function ResearchWorkspaceForm({source, draftId, copy, preparedCivil = fa
   async function submit(execute: boolean) {
     if (saving) return;
     setError(null);
+    if (selected === 'trends') {
+      const validation = validTrendsTerm(term.trim(), true) ? trendsMonthError(start, end) : 'invalid_term';
+      if (validation) {setError(validation); return;}
+    }
     setSaving(true);
     try {
       if (execute && !permission && !simulation) throw new WorkspaceError('permission_required');
       if (csv && !preview) throw new WorkspaceError('csv_link');
       const input = csv ? prepared ?? await prepareFile() : null;
       const scope = input && preview ? {source: 'explore', url: preview.url, sha256: input.sha256}
-        : simulation ? {source: 'simulation', term, content, mode} : {source: 'trends', term, start, end, geography: 'TR'};
+        : simulation ? {source: 'simulation', term, content, mode} : {source: 'trends', term: term.trim(), start, end, geography: 'TR'};
       const current = draft ?? await workspaceRequest<Draft>('drafts', {method: 'POST', data: {source: selected}});
       setDraft(current);
       if (!draftId) window.history.replaceState(null, '', `/${locale}/research/${current.id}`);
@@ -124,7 +133,7 @@ export function ResearchWorkspaceForm({source, draftId, copy, preparedCivil = fa
       <p>{simulation ? copy.simulation.intro : csv ? copy.linkHelp : draft?.fictional ? copy.fixtureHelp : access === 'ready' ? copy.ready : copy.pending}</p>
       {selected === 'trends' && <Link className="entry-link" href="/research?preset=explore">{copy.csvAlternative} →</Link>}
     </header>
-    <form className="study-form" onSubmit={event => {event.preventDefault(); void submit(csv || simulation || access === 'ready');}}>
+    <form className="study-form" noValidate={selected === 'trends'} onSubmit={event => {event.preventDefault(); void submit(csv || simulation || access === 'ready');}}>
       <fieldset disabled={saving}>
         {csv ? <>
           <label htmlFor="study-link">{copy.link}</label>
@@ -168,7 +177,7 @@ export function ResearchWorkspaceForm({source, draftId, copy, preparedCivil = fa
           <input id="study-term" required minLength={2} maxLength={120} value={term} onChange={event => {setTerm(event.target.value); markChanged();}} />
           <p>{copy.country} · {regionNames.of('TR')}</p>
           <div className="study-months">
-            <label>{copy.from}<input type="month" required value={start} max={lastCompleteMonth}
+            <label>{copy.from}<input type="month" required value={start} min="2000-01" max={lastCompleteMonth}
               onChange={event => {setStart(event.target.value); markChanged();}} /></label>
             <label>{copy.to}<input type="month" required value={end} min={start || '2000-01'} max={lastCompleteMonth}
               onChange={event => {setEnd(event.target.value); markChanged();}} /></label>
@@ -187,6 +196,7 @@ export function ResearchWorkspaceForm({source, draftId, copy, preparedCivil = fa
       {!saving && draft?.scope && !error && <p role="status">{csv ? copy.prepared : access === 'ready' ? copy.ready : copy.saved}</p>}
       {selected === 'trends' && access && access !== 'ready' && <p className="entry-note">{workspaceMessage(copy, access)}</p>}
       {error && <p className="study-error" role="alert">{csvError ? t(csvError)
+        : selected === 'trends' && Object.hasOwn(scopeErrors, error) ? scopeErrors[error as keyof typeof scopeErrors]
         : simulation && error === 'invalid_input' ? copy.simulation.invalidScope : workspaceMessage(copy, error)}</p>}
     </form>
   </section>;

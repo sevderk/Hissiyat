@@ -654,7 +654,7 @@ try {
     await type('#t1-start', '2025-01', true);
     await type('#t1-end', '2025-03', true);
     await click('#t1-review');
-    await waitFor(() => evaluate('document.querySelector("#trends-workbench [role=status]")?.textContent.includes("İstek gönderilmedi")'), 'production-independent local scientific gate');
+    await waitFor(() => evaluate('document.querySelector("#trends-workbench [role=status]")?.textContent.includes("Google’a istek göndermez")'), 'production-independent local scientific gate');
     assert.ok(await evaluate('!document.querySelector("#t1-run-official")'));
     const {path} = await startSimulation();
     await evaluate('document.querySelector("#t1-period").focus()');
@@ -670,6 +670,10 @@ try {
     await waitFor(() => evaluate('!!document.querySelector("#t1-study-result")'), 'result history');
     await open('/en', 1440);
     await click('[data-intent=top_queries]');
+    await click('#t1-review');
+    await waitFor(() => evaluate('document.querySelector("#trends-workbench [role=status]")?.textContent.includes("sends no request to Google")'),
+      'unreviewed related method blocked before provider');
+    assert.ok(await evaluate('!document.querySelector("#t1-run-official")'));
     const related = (await startSimulation()).run;
     assert.equal(related.result.data.method, 'getTopQueries');
     assert.equal(related.result.data.measurement, 'fictional_rank');
@@ -710,7 +714,172 @@ try {
     console.log('PASS T1 guided series, top/rising queries, follow-up navigation, comparison, geography, historical rankings, keyboard, locales, history and production boundary');
   }
 
-  if (process.env.HISSIYAT_T1) await apiFirstJourney(process.env.HISSIYAT_T1);
+  async function relatedJourney(scenario) {
+    await open('/en', 1440);
+    await type('#t1-question', 'Which related searches appear for “jobs”?');
+    await click('#trends-workbench form button');
+    await click('#t1-review');
+    await waitFor(() => evaluate('document.querySelector("#trends-workbench [role=status]")?.textContent.includes("no active local server approval")'),
+      'related scope rejects other term');
+    assert.ok(await evaluate('!document.querySelector("#t1-run-official")'));
+    await type('#t1-term', 'career');
+    await click('#t1-review');
+    await waitFor(() => evaluate('!!document.querySelector("#t1-run-official")'), 'reviewed fictional scope');
+    await click('#t1-run-official');
+    const path = await resultPath();
+    const id = path.split('/').at(-1);
+    if (scenario !== 'related') {
+      const expected = {related_auth: 'provider_auth_required', related_denied: 'provider_denied',
+        related_rate: 'rate_limited', related_invalid: 'invalid_response'}[scenario];
+      await alert();
+      const failed = await evaluate(`fetch('/api/research/runs/${id}').then(r=>r.json())`, true);
+      assert.equal(failed.code, expected);
+      assert.ok(!failed.result);
+      assert.ok(await evaluate('!document.querySelector("#related-trends-result,.trend-plot,#t1-study-result")'));
+      console.log('PASS T2 related provider scenario ' + expected + ' without fallback');
+      return;
+    }
+    await waitFor(() => evaluate('!!document.querySelector("#related-trends-result")'), 'reviewed query projection');
+    const result = await evaluate(`fetch('/api/research/runs/${id}').then(r=>r.json())`, true);
+    assert.deepEqual(result.result.data.matches, [{concept: 'job_search', rank: 2}, {concept: 'career_planning', rank: 3}]);
+    assert.deepEqual(result.evidence, []);
+    const serialized = JSON.stringify(result);
+    for (const value of ['fixture-private-related-string', '98765', 'fixture_rows', 'fictional-browser-key']) {
+      assert.ok(!serialized.includes(value));
+    }
+    assert.match(await evaluate('document.querySelector("#related-trends-result").closest("header").textContent'), /Simulation/);
+    await shot('t2-related-en-desktop');
+    await click('.product-header a[lang=tr]');
+    await waitFor(() => evaluate(`location.pathname === '/tr${path.slice(3)}' && !!document.querySelector("#related-trends-result")`),
+      'related result translated in same session');
+    await call('Page.reload');
+    await waitFor(() => evaluate('!!document.querySelector("#related-trends-result")'), 'related reload');
+    await call('Emulation.setDeviceMetricsOverride', {width: 390, height: 940, deviceScaleFactor: 1, mobile: false});
+    await checkWidth('related mobile');
+    assert.match(await evaluate('document.querySelector("main").innerText'), /Kariyer planlama/);
+    await shot('t2-related-tr-mobile');
+    await click('.product-header a[href$="/results"]');
+    await waitFor(() => evaluate('!!document.querySelector(".study-history")'), 'related result in history');
+    assert.match(await evaluate('document.querySelector(".study-history").textContent'), /Simülasyon/);
+    assert.equal((await fetch(baseUrl + '/api/research/runs/' + id)).status, 404);
+    console.log('PASS T2 related projection, scope isolation, bilingual result, reload, history and no raw rows');
+  }
+
+  async function repairJourney() {
+    const scopeRoute = '/research?question=interest';
+    const scopeOnly = process.env.HISSIYAT_T2_SCOPE_CHECK_ONLY === '1';
+    const scopeValues = () => evaluate('[document.querySelector("#t1-start").value, document.querySelector("#t1-end").value]');
+    const noDateInputs = () => evaluate('!document.querySelector("#t1-start,#t1-end")');
+    async function chooseMode(mode) {
+      await hydrated('#t1-mode');
+      await evaluate(`(() => {
+        const select = document.querySelector('#t1-mode');
+        select.value = ${JSON.stringify(mode)};
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+      })()`);
+      await waitFor(() => evaluate(`document.querySelector('#t1-mode').value === ${JSON.stringify(mode)}`), 'new research mode');
+    }
+    async function inspectDevTools() {
+      await waitFor(() => evaluate('!!document.querySelector("nextjs-portal")?.shadowRoot?.querySelector("button")'), 'visible Next dev tools');
+      assert.equal(await evaluate(`!!document.querySelector('nextjs-portal').shadowRoot.querySelector(
+        '[data-issues-count-animation],[data-nextjs-dialog-overlay]')`), false);
+    }
+    async function simulation(method) {
+      await click('#t1-run-simulation');
+      const path = await resultPath();
+      await waitFor(() => evaluate('!!document.querySelector("#t1-study-result")'), 'completed simulation');
+      const run = await evaluate(`fetch('/api/research/runs/${path.split('/').at(-1)}').then(r=>r.json())`, true);
+      assert.equal(run.result.data.method, method);
+      assert.equal(run.result.data.source, 'fictional_trends_study');
+      assert.deepEqual(run.evidence, []);
+      return path;
+    }
+    for (const language of ['tr', 'en']) {
+      const tr = language === 'tr';
+      await open('/' + language + scopeRoute, tr ? 1440 : 390);
+      await click('[data-intent=series]');
+      assert.equal(await evaluate('document.querySelectorAll("#t1-scope-heading").length'), 1);
+      assert.ok(await evaluate('document.querySelector("#t1-scope-heading").textContent !== document.querySelector("label[for=t1-mode]").textContent'));
+      assert.deepEqual(await scopeValues(), ['2026-09', '2026-10']);
+      assert.match(await evaluate('document.querySelector("#t1-review").textContent'),
+        tr ? /koşullarını kontrol et/ : /Check live query prerequisites/);
+      const runRequests = requests.filter(url => url.startsWith(baseUrl + '/api/research/runs')).length;
+      await click('#t1-review');
+      await waitFor(() => evaluate('document.querySelector("[data-testid=trends-recorded-coverage]")?.textContent.includes("61")'),
+        'exact recorded coverage summary');
+      assert.match(await evaluate('document.querySelector("[data-testid=trends-recorded-coverage] strong").textContent'),
+        tr ? /Önceki API doğrulaması/ : /Previous API verification/);
+      assert.match(await evaluate('document.querySelector("#trends-workbench .t1-source [role=status]").textContent'),
+        tr ? /Canlı sorgu başlatılmadı/ : /No live query was started/);
+      assert.equal(requests.filter(url => url.startsWith(baseUrl + '/api/research/runs')).length, runRequests);
+      assert.ok(await evaluate('!document.querySelector(".study-error,#t1-run-official")'));
+      await inspectDevTools();
+      await evaluate('document.querySelector("#t1-scope-heading").scrollIntoView({block:"start"})');
+      await shot('repair-scope-' + language);
+      if (scopeOnly) continue;
+
+      await type('#t1-end', '2026-08', true);
+      await click('#t1-review');
+      assert.equal(await alert(), tr ? 'Bitiş ayı başlangıç ayından önce olamaz.' : 'The end month cannot be before the start month.');
+      await shot('repair-range-' + language);
+      await chooseMode('comparison');
+      assert.ok(await noDateInputs());
+      assert.ok(await evaluate('!document.querySelector(".study-error")'));
+      await click('#t1-run-simulation');
+      assert.match(await alert(), tr ? /ikinci arama terimi/ : /second search term/);
+      await type('#t1-second', 'career');
+      await click('#t1-run-simulation');
+      assert.match(await alert(), tr ? /iki farklı/ : /two different/);
+      await type('#t1-second', 'education');
+      const compared = await simulation('getGraphAverages');
+      await inspectDevTools();
+      if (tr) await shot('repair-comparison-tr');
+
+      await open('/' + language + scopeRoute, tr ? 1440 : 390);
+      await click('[data-intent=top_queries]');
+      assert.ok(await noDateInputs());
+      await click('#t1-review');
+      await waitFor(() => evaluate('!!document.querySelector("#trends-workbench .t1-source [role=status]")'), 'related scope review');
+      assert.ok(await evaluate('!document.querySelector(".study-error,#t1-run-official")'));
+      await simulation('getTopQueries');
+      await inspectDevTools();
+      await shot('repair-related-' + language);
+
+      await open('/' + language + scopeRoute, tr ? 1440 : 390);
+      await click('[data-intent=series]');
+      const series = await simulation('getGraph');
+      await waitFor(() => evaluate('!!document.querySelector(".trend-plot svg")'), 'series chart');
+      await inspectDevTools();
+      await shot('repair-series-' + language);
+      await call('Page.reload');
+      await waitFor(() => evaluate('!!document.querySelector(".trend-plot svg")'), 'series survives reload');
+      if (tr) {
+        await click('.product-header a[lang=en]');
+        await waitFor(() => evaluate(`location.pathname === '/en${series.slice(3)}' && !!document.querySelector(".trend-plot svg")`), 'localized same result');
+      }
+      await click('.product-header a[href$="/results"]');
+      await click(`a[href="/en${compared.slice(3)}"]`);
+      await waitFor(() => evaluate('!!document.querySelector("#t1-study-result")'), 'comparison survives in session history');
+      await inspectDevTools();
+    }
+    for (const response of responses.filter(item => item.response.url.startsWith(baseUrl + '/api/research/'))) {
+      assert.ok(response.response.status < 400, `Unexpected local research error ${response.response.status} for ${response.response.url}`);
+    }
+    assert.deepEqual(browserErrors, []);
+    if (productionUrl) {
+      await open('/en' + scopeRoute, 390, productionUrl);
+      assert.ok(await evaluate('!document.querySelector("#t1-review,#t1-run-simulation,#t1-run-official")'));
+      assert.equal((await fetch(productionUrl + '/api/research/capabilities')).status, 404);
+      assert.equal((await fetch(productionUrl + '/api/research/trends-review', {method: 'POST',
+        headers: {'Content-Type': 'application/json', Origin: productionUrl}, body: '{}'})).status, 404);
+    }
+    console.log(scopeOnly ? 'PASS TR/EN local scope check labels the archived record and creates no research run'
+      : 'PASS T2 repair in TR/EN: recorded scope, invalid range, date-free comparison and related queries, series, reload, history and clear Next dev tools');
+  }
+
+  if (process.env.HISSIYAT_T2_REPAIR === '1') await repairJourney();
+  else if (process.env.HISSIYAT_T2) await relatedJourney(process.env.HISSIYAT_T2);
+  else if (process.env.HISSIYAT_T1) await apiFirstJourney(process.env.HISSIYAT_T1);
   else if (process.env.HISSIYAT_P1 === '1') await productJourneys();
   else if (process.env.HISSIYAT_B4B_CLAIM) await civilJourney(process.env.HISSIYAT_B4B_CLAIM);
   else if (process.env.HISSIYAT_B4A === '1') await textJourneys();

@@ -6,14 +6,20 @@ import type {TrendsStudyScope, TrendsStudyResult} from './trends-study';
 
 export const workspaceCopy = {en, tr};
 export type WorkspaceCopy = typeof tr;
-export type WorkspaceSource = 'explore' | 'trends' | 'simulation' | 'text' | 'trends_simulation';
+export type WorkspaceSource = 'explore' | 'trends' | 'simulation' | 'text' | 'trends_simulation' | 'trends_related';
 export type ExploreDraft = {source: 'explore'; url: string; term: string; start: string; end: string; regions: string[]; sha256: string};
 export type TrendsDraft = {source: 'trends'; term: string; start: string; end: string; geography: 'TR'};
+export type RelatedDraft = {source: 'trends_related'; term: string};
 export type SimulationDraft = {source: 'simulation'; term: string; content: 'mixed' | 'posts' | 'comments'; mode: 'topic' | 'event'};
-export type DraftScope = ExploreDraft | TrendsDraft | SimulationDraft | TextScope | TrendsStudyScope;
+export type DraftScope = ExploreDraft | TrendsDraft | SimulationDraft | TextScope | TrendsStudyScope | RelatedDraft;
 export type Draft = {id: string; source: WorkspaceSource; version: number; scope: DraftScope | null; expires_at: string; access: string; fictional: boolean};
 export type RunState = keyof WorkspaceCopy['states'];
-export type RunItem = {id: string; source: WorkspaceSource; status: RunState; created_at: string; expires_at: string; term: string};
+export type RunItem = {id: string; source: WorkspaceSource; status: RunState; created_at: string; expires_at: string; term: string; fictional?: boolean};
+export type RelatedSummary = {
+  source: 'google_trends_research' | 'fictional_trends_research';
+  method: 'getTopQueries'; measurement: 'provider_ranked_catalog_matches'; scope: 'term_only'; profile: string;
+  term: string; reviewed_rows: number; matches: {concept: 'career_planning' | 'job_search' | 'career_training'; rank: number}[];
+};
 type ApiSummary = {
   geography: 'TR'; cadence: 'daily' | 'weekly' | 'monthly' | 'yearly';
   first_period: string; last_period: string; direction: 'increased' | 'decreased' | 'unchanged' | 'insufficient';
@@ -23,8 +29,10 @@ type RunResult = {kind: 'explore'; data: Omit<TrendsExport, 'source' | 'measurem
   | {kind: 'simulation'; data: unknown}
   | {kind: 'text'; data: TextResult}
   | {kind: 'trends_simulation'; data: TrendsStudyResult}
+  | {kind: 'trends_related'; data: RelatedSummary}
   | {kind: 'trends'; profile: string; data: {source: 'google_trends_research' | 'fictional_trends_research';
-    term: string; requested_geography: 'TR'; start_month: string; end_month: string; summary: ApiSummary}};
+    term: string; requested_geography: 'TR'; start_month: string; end_month: string;
+    measurement: 'consistently_scaled_search_interest'; summary: ApiSummary}};
 export type Run = Omit<RunItem, 'term'> & {draft_id: string; version: number; scope: DraftScope; code?: string; result?: RunResult; evidence?: unknown[]};
 
 export class WorkspaceError extends Error {}

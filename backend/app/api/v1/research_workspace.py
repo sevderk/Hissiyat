@@ -4,10 +4,11 @@ import asyncio
 from hashlib import sha256
 import re
 from time import time
+from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import ValidationError
+from pydantic import Field, RootModel, ValidationError
 from starlette.requests import ClientDisconnect
 
 from app.api.v1.local_interpretation import InterpretationInput
@@ -18,12 +19,13 @@ from app.core.research_evidence import EvidencePackage, build_evidence
 from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
-    MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, CivilPilotClaim, ExploreScope,
+    MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, CivilPilotClaim, ExploreScope,
     OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, UpdateDraft, retire_run, timestamp,
 )
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
-from app.trends_preview import run_workspace_trends, valid_key
+from app.core.trends_related import RelatedScope
+from app.trends_preview import run_workspace_top_queries, run_workspace_trends, valid_key
 
 router = APIRouter(prefix="/local/workspace", include_in_schema=False)
 IDENTIFIER = re.compile(r"[a-f0-9]{32}")
@@ -67,13 +69,17 @@ def invalid(error):
     return problem(413 if code == "too_large" else 400, code if code in {"too_large", "permission_required"} else "invalid_input")
 
 
+def configured_trends_key(request):
+    key = request.app.state.settings.google_trends_api_key
+    return key if key is not None and valid_key(key.get_secret_value()) else None
+
+
 def official_access(request, scope=None):
     workspace = request.app.state.research_workspace
     profile = workspace.profile
     if profile is None or not (profile.permits_live_summary() or workspace.fixture_transport is not None):
         return "pending_live_acceptance"
-    key = request.app.state.settings.google_trends_api_key
-    if key is None or not valid_key(key.get_secret_value()):
+    if configured_trends_key(request) is None:
         return "trends_not_configured"
     approved = request.app.state.approved_research
     if scope is None or approved != scope.provider_scope():
@@ -81,30 +87,63 @@ def official_access(request, scope=None):
     return "ready"
 
 
+def related_access(request, scope):
+    workspace = request.app.state.research_workspace
+    approval = workspace.related_approval
+    if approval is None or not approval.permits_summary():
+        return "pending_live_acceptance"
+    if configured_trends_key(request) is None:
+        return "trends_not_configured"
+    if workspace.related_spent or approval.scope != scope:
+        return "approval_required"
+    return "ready"
+
+
 def draft_view(request, draft):
     scope = draft["scope"]
-    gate = official_access(request, scope) if draft["source"] == "trends" else "ready"
-    fictional = (draft["source"] in {"simulation", "trends_simulation"} or draft["source"] == "trends"
-                 and request.app.state.research_workspace.fixture_transport is not None
+    workspace = request.app.state.research_workspace
+    if draft["source"] == "trends":
+        gate, fixture = official_access(request, scope), workspace.fixture_transport is not None
+    elif draft["source"] == "trends_related":
+        approval = workspace.related_approval
+        gate, fixture = related_access(request, scope), approval is not None and approval.fixture_transport is not None
+    else:
+        gate, fixture = "ready", False
+    fictional = (draft["source"] in {"simulation", "trends_simulation"} or fixture
                  or isinstance(scope, TextScope) and scope.policy == "fictional")
     return {**draft, "scope": scope.model_dump() if scope else None, "access": gate, "fictional": fictional}
+
+
+class TrendsReview(RootModel[Annotated[OfficialScope | RelatedScope, Field(discriminator="source")]]):
+    pass
 
 
 @router.post("/trends-review")
 async def trends_review(request: Request):
     access(request)
     try:
-        scope = await read_input(request, OfficialScope)
-        scope.provider_scope()
+        scope = (await read_input(request, TrendsReview)).root
+        provider_scope = scope.provider_scope() if isinstance(scope, OfficialScope) else None
     except ValueError as error:
         return invalid(error)
     workspace = request.app.state.research_workspace
-    key = request.app.state.settings.google_trends_api_key
-    return reply(200, {"access": official_access(request, scope),
-                       "fictional": workspace.fixture_transport is not None,
-                       "credential_configured": key is not None and valid_key(key.get_secret_value()),
-                       "scope_approved": request.app.state.approved_research == scope.provider_scope(),
-                       "summary_reviewed": workspace.profile is not None and workspace.profile.permits_live_summary()})
+    configured = configured_trends_key(request) is not None
+    if isinstance(scope, RelatedScope):
+        approval = workspace.related_approval
+        return reply(200, {"access": related_access(request, scope), "credential_configured": configured,
+                           "fictional": approval is not None and approval.fixture_transport is not None,
+                           "scope_approved": approval is not None and not workspace.related_spent and approval.scope == scope,
+                           "summary_reviewed": approval is not None and approval.live_reviewed and approval.permits_summary()})
+    result = {"access": official_access(request, scope),
+              "fictional": workspace.fixture_transport is not None,
+              "credential_configured": configured,
+              "scope_approved": request.app.state.approved_research == provider_scope,
+              "summary_reviewed": workspace.profile is not None and workspace.profile.permits_live_summary()}
+    # The T2 record contains a count, not the dates or values of the 61 points.
+    # Show it only for the recorded request. This never grants a live permit.
+    if not result["fictional"] and (scope.term, scope.geography, scope.start, scope.end) == ("career", "TR", "2026-09", "2026-10"):
+        result["recorded_summary"] = {"reference": "t2_graph_diagnostic", "point_count": 61}
+    return reply(200, result)
 
 
 @router.post("/drafts")
@@ -243,7 +282,7 @@ async def bounded_text(state, work):
             task.add_done_callback(release)
 
 
-async def complete(request, session, run, scope, csv, key, text, pilot):
+async def complete(request, session, run, scope, csv, key, text, pilot, related):
     workspace = request.app.state.research_workspace
     result = None
     try:
@@ -265,6 +304,10 @@ async def complete(request, session, run, scope, csv, key, text, pilot):
         elif isinstance(scope, TrendsSimulationScope):
             result = {"kind": "trends_simulation", "data": simulate_trends_study(scope)}
             evidence = []
+        elif isinstance(scope, RelatedScope):
+            response = await asyncio.to_thread(run_workspace_top_queries, scope, key, related)
+            result = {"kind": "trends_related", "data": response}
+            evidence = []
         else:
             profile = workspace.profile
             provider_scope = scope.provider_scope()
@@ -280,6 +323,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot):
                 "profile": profile.reference}
         sufficient = (True if isinstance(scope, TrendsSimulationScope)
                       else response["status"] == "completed" if isinstance(scope, TextScope)
+                      else bool(response["matches"]) if isinstance(scope, RelatedScope)
                       else any(item["status"] == "exploratory" for item in evidence))
         outcome = {"status": "completed" if sufficient else "insufficient", "result": result, "evidence": evidence}
     except TextStudyError as error:
@@ -289,7 +333,8 @@ async def complete(request, session, run, scope, csv, key, text, pilot):
     except ValueError:
         outcome = {"status": "failed", "code": "csv_scope_mismatch" if isinstance(scope, ExploreScope) else "invalid_response"}
     except Exception:
-        outcome = {"status": "failed", "code": "provider_unavailable" if result is None and isinstance(scope, OfficialScope) else "invalid_response"}
+        outcome = {"status": "failed", "code": "provider_unavailable"
+                   if result is None and isinstance(scope, (OfficialScope, RelatedScope)) else "invalid_response"}
     finally:
         if isinstance(scope, SimulationScope):
             request.app.state.text_analysis_busy = False
@@ -357,28 +402,41 @@ async def start_run(request: Request):
     if isinstance(scope, (SimulationScope, TextScope)) and getattr(request.app.state, "text_analysis_busy", False):
         return problem(429, "busy")
     key = None
+    related = None
     expires_at = session.expires_at
+    workspace = request.app.state.research_workspace
     if isinstance(scope, OfficialScope):
         gate = official_access(request, scope)
         if gate != "ready":
             return problem(403, gate)
-        key = request.app.state.settings.google_trends_api_key
+        key = configured_trends_key(request)
         request.app.state.approved_research = None
-        profile = request.app.state.research_workspace.profile
+        profile = workspace.profile
         if profile.summary_ttl_seconds is not None:
             expires_at = min(expires_at, time() + profile.summary_ttl_seconds)
+    elif isinstance(scope, RelatedScope):
+        gate = related_access(request, scope)
+        if gate != "ready":
+            return problem(403, gate)
+        key = configured_trends_key(request)
+        related = workspace.related_approval
+        workspace.related_spent = True
+        expires_at = min(expires_at, time() + related.summary_ttl_seconds)
     run_id = uuid4().hex
     run = {"id": run_id, "draft_id": draft["id"], "version": value.version,
            "source": draft["source"], "scope": scope.model_dump(),
            "permission": "fictional_local" if isinstance(scope, TrendsSimulationScope) else "owner_confirmed", "status": "running",
            "created_at": timestamp(time()), "expires_at": timestamp(expires_at)}
+    if isinstance(scope, (OfficialScope, RelatedScope, TrendsSimulationScope)):
+        run["fictional"] = (isinstance(scope, TrendsSimulationScope) or
+                            isinstance(scope, OfficialScope) and workspace.fixture_transport is not None or
+                            related is not None and related.fixture_transport is not None)
     session.runs[run_id] = run
-    workspace = request.app.state.research_workspace
     if expires_at < session.expires_at:
         asyncio.get_running_loop().call_later(max(0, expires_at - time()), workspace.expire_run, token, run_id)
     if isinstance(scope, (SimulationScope, TextScope)):
         request.app.state.text_analysis_busy = True
-    workspace.launch(session, complete(request, session, run, scope, value.csv, key, text, pilot))
+    workspace.launch(session, complete(request, session, run, scope, value.csv, key, text, pilot, related))
     return reply(202, run)
 
 
@@ -388,6 +446,7 @@ async def list_runs(request: Request):
     records = list(reversed(session.runs.values())) if session else []
     return reply(200, {"runs": [{key: run[key] for key in (
         "id", "source", "status", "created_at", "expires_at") } |
+        ({"fictional": run["fictional"]} if "fictional" in run else {}) |
         {"term": (run["scope"]["terms"][0] if run["scope"]["terms"] else run["scope"]["day"])
          if run["source"] == "trends_simulation" else run["scope"].get("term", run["scope"].get("question"))} for run in records]})
 
@@ -573,7 +632,11 @@ async def interpret_robustness(request: Request, run_id: str, package_id: str):
 @router.get("/capabilities")
 async def capabilities(request: Request):
     access(request)
-    return reply(200, {"minilm_configured": request.app.state.settings.local_analysis_model_dir is not None})
+    return reply(200, {
+        "minilm_configured": request.app.state.settings.local_analysis_model_dir is not None,
+        "workspace_protocol": WORKSPACE_PROTOCOL,
+        "workspace_instance": request.app.state.workspace_instance,
+    })
 
 
 @router.get("/cases/polis")

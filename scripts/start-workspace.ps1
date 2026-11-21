@@ -9,6 +9,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$protocol = 'research-workspace-v2'
+$useDefaultPorts = !$PSBoundParameters.ContainsKey('WebPort') -and !$PSBoundParameters.ContainsKey('ApiPort')
 if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
     throw 'Web, API and model ports must be different.'
 }
@@ -59,10 +61,6 @@ function Wait-Local([string]$name, [scriptblock]$check, $process) {
     throw "$name did not become ready. Check the port, existing dependencies and logs under $logs."
 }
 
-if ($civilFile -and (Test-Listening $WebPort)) {
-    throw 'The frontend is already running. Use a free web port to open the saved B4B aggregate.'
-}
-
 $modelOrigin = "http://127.0.0.1:$ModelPort"
 $health = { (Get-LocalJson "$modelOrigin/health").status -eq 'ok' }
 $approvedModel = { (& $health) -and ((Get-LocalJson "$modelOrigin/v1/models").data.id -contains 'hissiyat-qwen3-1.7b') }
@@ -79,14 +77,59 @@ if ($WithoutModel) {
     Wait-Local 'Qwen' $approvedModel $modelProcess
 }
 
-$apiOrigin = "http://127.0.0.1:$ApiPort"
 $expectedModelStatus = if ($WithoutModel) { 'model_disabled' } else { 'ready' }
+$apiHeaders = @{'X-Hissiyat-Local-Research'='1'}
+$apiOrigin = "http://127.0.0.1:$ApiPort"
+$webOrigin = "http://127.0.0.1:$WebPort"
+$getApiWorkspace = { Get-LocalJson "$apiOrigin/api/v1/local/workspace/capabilities" $apiHeaders }
 $apiStatus = {
-    $status = Get-LocalJson "$apiOrigin/api/v1/local/interpretation/status" @{'X-Hissiyat-Local-Research'='1'}
-    $workspace = Get-LocalJson "$apiOrigin/api/v1/local/workspace/capabilities" @{'X-Hissiyat-Local-Research'='1'}
+    $status = Get-LocalJson "$apiOrigin/api/v1/local/interpretation/status" $apiHeaders
+    $workspace = & $getApiWorkspace
     $status.status -eq $expectedModelStatus -and $status.prompt_version -eq 'research_interpretation_v2' -and
-        ($null -ne $workspace -and $workspace.PSObject.Properties.Name -contains 'minilm_configured')
+        $workspace.workspace_protocol -eq $protocol -and $workspace.workspace_instance -cmatch '^[a-f0-9]{32}$'
 }
+$webStatus = {
+    $status = Get-LocalJson "$webOrigin/api/research-interpretation/status"
+    $workspace = Get-LocalJson "$webOrigin/api/research/capabilities"
+    $apiWorkspace = & $getApiWorkspace
+    $status.status -eq $expectedModelStatus -and $status.prompt_version -eq 'research_interpretation_v2' -and
+        $workspace.workspace_proxy_protocol -eq $protocol -and $workspace.workspace_instance -cmatch '^[a-f0-9]{32}$' -and
+        $workspace.workspace_instance -ceq $apiWorkspace.workspace_instance
+}
+$apiInUse = Test-Listening $ApiPort
+$webInUse = Test-Listening $WebPort
+if (($apiInUse -and !(& $apiStatus)) -or ($webInUse -and ($civilFile -or !$apiInUse -or !(& $webStatus)))) {
+    if (!$useDefaultPorts) { throw 'The requested ports belong to a different workspace, API version, or model mode. Select free -WebPort and -ApiPort values.' }
+    # Leave the old process and its in-memory research history available.
+    $found = $false
+    $baseWebPort = $WebPort
+    $baseApiPort = $ApiPort
+    $freePair = $null
+    for ($offset = 1; $offset -le 20; $offset++) {
+        $candidateWeb = $baseWebPort + $offset
+        $candidateApi = $baseApiPort + $offset
+        if ($ModelPort -in @($candidateWeb, $candidateApi)) { continue }
+        $listeners = @(Get-NetTCPConnection -LocalPort $candidateWeb,$candidateApi -State Listen -ErrorAction SilentlyContinue)
+        if (!$listeners.Count -and !$freePair) { $freePair = @($candidateWeb, $candidateApi) }
+        if ($civilFile -or @($listeners.LocalPort | Sort-Object -Unique).Count -ne 2 -or
+            ($listeners | Where-Object LocalAddress -ne '127.0.0.1')) { continue }
+        $apiOrigin = "http://127.0.0.1:$candidateApi"
+        $webOrigin = "http://127.0.0.1:$candidateWeb"
+        if ((& $apiStatus) -and (& $webStatus)) {
+            $WebPort, $ApiPort = $candidateWeb, $candidateApi
+            $found = $true
+            break
+        }
+    }
+    if (!$found) {
+        if (!$freePair) { throw 'No free default workspace port pair was found. Select free -WebPort and -ApiPort values.' }
+        $WebPort, $ApiPort = $freePair
+        $apiOrigin = "http://127.0.0.1:$ApiPort"
+        $webOrigin = "http://127.0.0.1:$WebPort"
+    }
+    Write-Host "The existing workspace was preserved. Using a compatible workspace at $webOrigin"
+}
+
 if (Test-Listening $ApiPort) {
     if (!(& $apiStatus)) { throw "Port $ApiPort has a different workspace version or model mode. Restart that workspace or select free -ApiPort and -WebPort values." }
     Write-Host "Reusing local research backend at $apiOrigin"
@@ -101,32 +144,27 @@ if (Test-Listening $ApiPort) {
     Wait-Local 'Research API' $apiStatus $apiProcess
 }
 
-$webOrigin = "http://127.0.0.1:$WebPort"
-$webStatus = {
-    $status = Get-LocalJson "$webOrigin/api/research-interpretation/status"
-    $workspace = Get-LocalJson "$webOrigin/api/research/capabilities"
-    $status.status -eq $expectedModelStatus -and $status.prompt_version -eq 'research_interpretation_v2' -and
-        ($null -ne $workspace -and $workspace.PSObject.Properties.Name -contains 'minilm_configured')
-}
 if (Test-Listening $WebPort) {
     if (!(& $webStatus)) { throw "Port $WebPort is in use without a working workspace. Choose a free -WebPort." }
     Write-Host "Reusing local workspace at $webOrigin"
 } else {
-    $env:NEXT_TELEMETRY_DISABLED = '1'
-    $env:HISSIYAT_WORKSPACE_DEV = '1'
-    $env:HISSIYAT_WORKSPACE_WEB_PORT = "$WebPort"
-    $env:HISSIYAT_LOCAL_RESEARCH = '1'
-    $env:HISSIYAT_LOCAL_RESEARCH_PORT = "$ApiPort"
-    $env:HISSIYAT_LOCAL_ANALYSIS_PORT = "$ApiPort"
-    $env:HISSIYAT_LOCAL_TEXT_ANALYSIS = '1'
-    $env:HISSIYAT_RESEARCH_PREVIEW = '1'
-    $env:HISSIYAT_DEMO_API_ORIGIN = $apiOrigin
-    $previousCivilFile = $env:HISSIYAT_CIVIL_AGGREGATE_FILE
+    $webEnvironment = @{
+        NEXT_TELEMETRY_DISABLED = '1'; HISSIYAT_WORKSPACE_DEV = '1'; HISSIYAT_WORKSPACE_WEB_PORT = "$WebPort"
+        HISSIYAT_LOCAL_RESEARCH = '1'; HISSIYAT_LOCAL_RESEARCH_PORT = "$ApiPort"; HISSIYAT_LOCAL_ANALYSIS_PORT = "$ApiPort"
+        HISSIYAT_LOCAL_TEXT_ANALYSIS = '1'; HISSIYAT_RESEARCH_PREVIEW = '1'; HISSIYAT_DEMO_API_ORIGIN = $apiOrigin
+        HISSIYAT_CIVIL_AGGREGATE_FILE = $civilFile
+    }
+    $previousEnvironment = @{}
     try {
-        $env:HISSIYAT_CIVIL_AGGREGATE_FILE = $civilFile
+        foreach ($name in $webEnvironment.Keys) {
+            $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $webEnvironment[$name])
+        }
         $webProcess = Start-LocalProcess 'web' $node.Source @(('"' + $next + '"'),'dev','--hostname','127.0.0.1','--port',$WebPort) $frontend
     } finally {
-        $env:HISSIYAT_CIVIL_AGGREGATE_FILE = $previousCivilFile
+        foreach ($name in $previousEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name])
+        }
     }
     Wait-Local 'Workspace' $webStatus $webProcess
 }

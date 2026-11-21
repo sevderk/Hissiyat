@@ -16,6 +16,7 @@ from app.core.imported_evidence import CsvSummary, csv_evidence, polis_case_evid
 from app.core.research import ResearchRequest
 from app.core.text_study import MAX_BASE64, TextScope
 from app.core.trends_research import SummaryContract
+from app.core.trends_related import RelatedScope
 from app.core.trends_study import TrendsSimulationScope
 
 TTL = 24 * 60 * 60
@@ -24,6 +25,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
+WORKSPACE_PROTOCOL = "research-workspace-v2"
 
 
 class Input(BaseModel):
@@ -31,7 +33,7 @@ class Input(BaseModel):
 
 
 class StartDraft(Input):
-    source: Literal["explore", "trends", "simulation", "text", "trends_simulation"]
+    source: Literal["explore", "trends", "simulation", "text", "trends_simulation", "trends_related"]
 
 
 class ExploreScope(Input):
@@ -84,7 +86,7 @@ class SimulationScope(Input):
 
 class UpdateDraft(Input):
     version: int = Field(ge=1)
-    scope: ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope = Field(discriminator="source")
+    scope: ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope | RelatedScope = Field(discriminator="source")
 
 
 class Point(Input):
@@ -192,10 +194,12 @@ class Session:
 
 
 class Workspace:
-    def __init__(self, profile=None, fixture_transport=None, civil_pilot=None):
+    def __init__(self, profile=None, fixture_transport=None, civil_pilot=None, related_approval=None):
         self.sessions = {}
         self.profile = profile
         self.fixture_transport = fixture_transport
+        self.related_approval = related_approval
+        self.related_spent = False
         self._polis_case = None
         self._civil_pilot, self._civil_code = civil_pilot or (None, None)
         self._civil_session = None

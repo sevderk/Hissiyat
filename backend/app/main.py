@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
 from fastapi import FastAPI
 
@@ -10,7 +11,8 @@ from app.core.database import Database
 
 
 def create_app(settings: Settings | None = None, *, trends_preview: dict | None = None,
-               workspace_profile=None, workspace_fixture_transport=None, workspace_civil_pilot=None) -> FastAPI:
+               workspace_profile=None, workspace_fixture_transport=None, workspace_civil_pilot=None,
+               workspace_related_approval=None) -> FastAPI:
     configuration = settings if settings is not None else Settings()
 
     @asynccontextmanager
@@ -55,7 +57,8 @@ def create_app(settings: Settings | None = None, *, trends_preview: dict | None 
         application.state.approved_research = get_approved_request(*configured[0]) if len(configured) == 1 else None
         application.include_router(local_research_router, prefix=router.prefix)
         application.state.research_workspace = Workspace(workspace_profile or LIVE_TRENDS_PROFILE, workspace_fixture_transport,
-                                                         workspace_civil_pilot)
+                                                         workspace_civil_pilot, workspace_related_approval)
+        application.state.workspace_instance = uuid4().hex
         application.include_router(workspace_router, prefix=router.prefix)
         if configuration.local_interpretation == "1":
             from app.api.v1.local_interpretation import router as local_interpretation_router

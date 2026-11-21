@@ -6,6 +6,7 @@ import {Link, useRouter} from '@/i18n/navigation';
 import {ResearchResultLayout} from './research-result-layout';
 import {researchCopy} from '@/lib/research-copy';
 import {TrendsStudyResultView} from './trends-study-result';
+import {TrendsRelatedResult} from './trends-related-result';
 import {trendsStudyCopy} from '@/lib/trends-study-copy';
 import {TrendsCsvResults} from './trends-csv-results';
 import {DiscussionResearchResult} from './topic-research';
@@ -45,7 +46,7 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
       : <ul className="entry-source-list study-history">{items.map(item => <li className="entry-source" key={item.id}>
         <div className="entry-source-copy">
           <p className="entry-meta">{item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV'
-            : item.source === 'trends_simulation' ? trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'].fiction
+            : item.source === 'trends_simulation' || item.fictional ? trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'].fiction
             : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
           <h2><Link className="entry-link" href={'/results/' + item.id}>{item.source === 'text'
             ? textCopy[locale === 'tr' ? 'tr' : 'en'].questions[item.term === 'topics' ? 'topics' : 'terms'] : item.term}</Link></h2>
@@ -55,12 +56,24 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
   </>;
 }
 
-function ApiResult({run, copy}: {run: Run; copy: WorkspaceCopy}) {
+function ApiResult({run, copy, evidence}: {run: Run; copy: WorkspaceCopy; evidence: EvidencePackage[]}) {
   const locale = useLocale();
   if (run.result?.kind !== 'trends') return null;
   const {data, profile} = run.result;
   const summary = data.summary;
+  if (!summary) return <p role="alert" className="study-error">{copy.errors.invalid_response}</p>;
   const fictional = data.source === 'fictional_trends_research';
+  const sourced = evidence.find(item => item.scope.source === 'google_trends' && item.scope.query === data.term &&
+    item.scope.start_date === data.start_month && item.scope.end_date === data.end_month &&
+    item.scope.geography === summary.geography && item.scope.requested_geography === data.requested_geography &&
+    item.source_reference === 'https://trends.googleapis.com' && item.fictional === fictional);
+  const fact = sourced?.facts.find(item => item.metric === 'search_summary' && item.kind === 'observed');
+  if ((!fictional && data.source !== 'google_trends_research') || data.measurement !== 'consistently_scaled_search_interest' ||
+      run.scope.source !== 'trends' || run.scope.term !== data.term || run.scope.start !== data.start_month ||
+      run.scope.end !== data.end_month || run.scope.geography !== summary.geography || !fact ||
+      !Object.entries(fact.values).every(([key, value]) => summary[key as keyof typeof summary] === value)) {
+    return <p role="alert" className="study-error">{copy.errors.invalid_response}</p>;
+  }
   const labels = {
     tr: {daily: 'Günlük', weekly: 'Haftalık', monthly: 'Aylık', yearly: 'Yıllık'},
     en: {daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly'},
@@ -76,10 +89,12 @@ function ApiResult({run, copy}: {run: Run; copy: WorkspaceCopy}) {
     scope: `${copy.scope} · ${region} · ${data.start_month} – ${data.end_month}`}}
     caution={<p>{copy.limits}</p>}
     next={<Link className="entry-link" href="/research?question=interest&mode=top_queries#trends-workbench">{studyCopy.modes.top_queries}</Link>}
-    details={<><p>{copy.measurement}</p><p>{availability}</p><p>{profile}</p></>}>
+    details={<><p>{copy.measurement}</p><p>{availability}</p><p>{profile} · {fact.id}</p>
+      {!fictional && <a className="entry-link" href="https://developers.google.com/search/apis/trends">{studyCopy.official}</a>}
+    </>}>
     {fictional && <p className="entry-note">{copy.fixtureHelp}</p>}
     <section className="product-result-card study-panel">
-      <h2>{copy.observed}</h2>
+      <h2>{fictional ? studyCopy.fixturePeriods : copy.observed}</h2>
       <p>{formatDate(summary.first_period, locale)} – {formatDate(summary.last_period, locale)} · {cadence}</p>
       {summary.peak_period && <p>{copy.peak.replace('{date}', formatDate(summary.peak_period, locale))}</p>}
     </section>
@@ -169,7 +184,9 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
       {run.result.kind === 'explore' && run.scope.source === 'explore' &&
         <TrendsCsvResults data={{...run.result.data, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100'}}
           sha256={run.scope.sha256} runId={run.id} evidence={evidence} />}
-      {run.result.kind === 'trends' && <ApiResult run={run} copy={copy} />}
+      {run.result.kind === 'trends' && <ApiResult run={run} copy={copy} evidence={evidence} />}
+      {run.result.kind === 'trends_related' && run.scope.source === 'trends_related' &&
+        <TrendsRelatedResult result={run.result.data} scope={run.scope} copy={copy} />}
       {run.result.kind === 'text' && run.scope.source === 'text' && <TextStudyResult scope={run.scope} result={run.result.data} />}
       {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&
         <TrendsStudyResultView scope={run.scope} data={run.result.data} />}
