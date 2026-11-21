@@ -79,6 +79,16 @@
     "cancelled": "İptal edildi"
   },
   "errors": {
+    "cross_scope_mismatch": "Tek bölgeli bir Keşfet dosyası seçin ve araştırma tarihlerini bağlantının kapsamı içinde tutun.",
+    "cross_daily_required": "Kaynakları gün gün karşılaştırmak için günlük bir Keşfet dosyası gerekir.",
+    "cross_no_overlap": "Seçilen tarihlerde kullanılabilir Keşfet gözlemi yok.",
+    "history_unavailable": "Kalıcı geçmişe ulaşılamadı. Mevcut araştırmaya devam edebilirsiniz. Kaydetmeyi yeniden denemeden önce yerel PostgreSQL’i kontrol edin.",
+    "history_disabled": "Kalıcı geçmiş bu oturumda kapalı. Yerel çalışma alanını -PersistentHistory seçeneğiyle yeniden başlatın.",
+    "history_ineligible": "Bu kaynak veya sonuç kalıcı geçmişe kaydedilemez.",
+    "history_size": "Sonuç, kalıcı geçmişin boyut sınırını aşıyor.",
+    "history_owner_required": "Kalıcı geçmiş için tarayıcı çerezi gerekir.",
+    "history_version": "Kaydedilmiş sonuç bu çalışma alanı sürümünde açılamıyor.",
+    "history_limit": "Bu tarayıcıda 20 kayıt var. Yeni bir sonuç kaydetmek için mevcut bir kaydı silin.",
     "invalid_input": "Kapsamı kontrol edin. Resmî API’de tek terim, Türkiye ve en çok 12 tamamlanmış ay seçilebilir.",
     "permission_required": "Dosyayı veya sunucu onayını kullanma yetkinizi doğrulayın.",
     "file_required": "Doğruladığınız bağlantıya ait özgün CSV’yi seçin.",

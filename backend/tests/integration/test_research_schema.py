@@ -1,6 +1,7 @@
 """Synthetic PostgreSQL tests: all DDL and rows roll back in hissiyat_test only."""
 
 from datetime import datetime, timedelta, timezone
+from contextlib import contextmanager
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -14,10 +15,11 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import Database
 from app.core.migrations import (
-    BACKEND_ROOT, INITIAL_REVISION, MigrationSafetyError, inspect_migration_state, migration_settings,
+    BACKEND_ROOT, LATEST_REVISION, MigrationSafetyError, inspect_migration_state, migration_settings,
     validate_connection_target,
 )
 from app.core.schema import collection_events, data_sources, metadata, source_policies, source_records, text_versions
+from app.core.workspace_history import HistoryError, history, owner_hash, table
 
 pytestmark = pytest.mark.integration
 
@@ -100,10 +102,47 @@ def expect_integrity(connection, statement, sqlstate):
 
 
 def test_initial_migration_revision_idempotence_and_metadata(connection):
-    assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == INITIAL_REVISION
+    assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == LATEST_REVISION
     command.upgrade(migration_config(connection), "head")
     command.check(migration_config(connection, "check"))
-    assert inspect_migration_state(connection, "hissiyat_test") == INITIAL_REVISION
+    assert inspect_migration_state(connection, "hissiyat_test") == LATEST_REVISION
+
+
+def test_saved_history_is_owned_idempotent_bounded_and_removable(connection, monkeypatch):
+    class TestConnection:
+        begin = staticmethod(connection.begin_nested)
+        execute = staticmethod(connection.execute)
+
+    class IsolatedStore:
+        @contextmanager
+        def connection(self):
+            # Preserve the module transaction through a test-only savepoint.
+            yield TestConnection()
+
+    original, other = owner_hash("b" * 64), owner_hash("c" * 64)
+    identifier = "d" * 32
+    run = {"source": "wiki_explore", "status": "completed", "id": identifier,
+           "result": {"kind": "wiki_explore", "data": {}}, "created_at": "2025-10-01T00:00:00+00:00",
+           "raw_csv": "fictional", "series_interpretation": "fictional"}
+    first = history(IsolatedStore(), original, "save", identifier, run)
+    assert "raw_csv" not in first and "series_interpretation" not in first
+    assert history(IsolatedStore(), original, "save", identifier, run) == first
+    assert history(IsolatedStore(), original, "read", identifier) == first
+    assert history(IsolatedStore(), other, "list") == []
+    assert not history(IsolatedStore(), other, "delete", identifier)
+    with pytest.raises(HistoryError, match="history_ineligible"):
+        history(IsolatedStore(), original, "save", identifier, run | {"source": "trends"})
+    monkeypatch.setattr("app.core.workspace_history.KEEP_RUNS", 1)
+    with pytest.raises(HistoryError, match="history_limit"):
+        history(IsolatedStore(), original, "save", "e" * 32, run | {"id": "e" * 32})
+    expired = datetime.now(timezone.utc) - timedelta(days=1)
+    connection.execute(update(table).where(table.c.owner_hash == original).values(
+        saved_at=expired - timedelta(days=30), expires_at=expired))
+    assert history(IsolatedStore(), original, "read", identifier) is None
+    assert history(IsolatedStore(), original, "delete", identifier) is False
+    assert history(IsolatedStore(), original, "save", identifier, run)["saved_at"] != first["saved_at"]
+    assert history(IsolatedStore(), original, "delete", identifier)
+    assert history(IsolatedStore(), original, "list") == []
 
 
 def test_real_driver_destination_uses_published_endpoint_not_container_port(connection):

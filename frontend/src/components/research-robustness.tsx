@@ -13,7 +13,9 @@ const comparisons = [3, 7, 14].flatMap(width => [0, 1].map(offset => ({width, of
 const message = (template: string, values: Record<string, number | string>) =>
   template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
 
-export function ResearchRobustness({runId, evidence, data}: {runId: string; evidence: EvidencePackage; data: TrendsExport}) {
+export function ResearchRobustness({runId, evidence, data, allowModel = true}: {
+  runId: string; evidence: EvidencePackage; data: TrendsExport; allowModel?: boolean;
+}) {
   const locale = useLocale() === 'tr' ? 'tr' : 'en';
   const r = useTranslations('ResultPresentation');
   const copy = locale === 'tr' ? tr : en;
@@ -32,7 +34,7 @@ export function ResearchRobustness({runId, evidence, data}: {runId: string; evid
   const scope = evidence.scope.geography;
   const region = scope === 'worldwide' ? copy.worldwide : new Intl.DisplayNames(locale, {type: 'region'}).of(scope) ?? scope;
   const selected = plan ?? report?.plan;
-  const canTry = report && report.status !== 'insufficient' && report.allowed.length >= 2 && !selected;
+  const canTry = allowModel && report && report.status !== 'insufficient' && report.allowed.length >= 2 && !selected;
 
   useEffect(() => {
     const controller = new AbortController();

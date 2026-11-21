@@ -64,7 +64,7 @@ export function makeCatalog(local: boolean, state: TrendsLocalStatus) {
 export type ResearchCatalog = ReturnType<typeof makeCatalog>;
 
 const permittedContext = {
-  research: {preset: ['explore', 'trends', 'text', 'pageviews'], question: questions},
+  research: {preset: ['explore', 'trends', 'text', 'pageviews', 'cross'], question: questions},
   catalog: {view: ['cases']},
   lab: {preset: ['community']},
 } as const;

@@ -157,10 +157,13 @@ def confirm_wiki_articles(scope):
         raise ResearchError("busy", 429)
     try:
         first = resolve_scope_article(scope, scope.title)
-        second = resolve_scope_article(scope, scope.second_title)
-        if first["page_id"] == second["page_id"]:
-            raise ResearchError("same_wiki_article", 422)
-        return {"articles": [first, second], "resolved_at": datetime.now(UTC).isoformat()}
+        articles = [first]
+        if scope.second_title:
+            second = resolve_scope_article(scope, scope.second_title)
+            if first["page_id"] == second["page_id"]:
+                raise ResearchError("same_wiki_article", 422)
+            articles.append(second)
+        return {"articles": articles, "resolved_at": datetime.now(UTC).isoformat()}
     finally:
         _active.release()
 
@@ -186,6 +189,7 @@ def run_wiki_pageviews(scope, confirmed=None):
                 raise ResearchError("wiki_preview_required", 409)
             return {"articles": [fetch_wiki_series(scope, article) for article in confirmed["articles"]],
                     "resolved_at": confirmed["resolved_at"], "collected_at": datetime.now(UTC).isoformat()}
-        return fetch_wiki_series(scope, resolve_scope_article(scope, scope.title))
+        article = confirmed["articles"][0] if confirmed else resolve_scope_article(scope, scope.title)
+        return fetch_wiki_series(scope, article)
     finally:
         _active.release()

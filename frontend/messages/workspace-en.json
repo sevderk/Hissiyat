@@ -79,6 +79,16 @@
     "cancelled": "Cancelled"
   },
   "errors": {
+    "cross_scope_mismatch": "Choose a single-region Explore file and keep the study dates within the linked scope.",
+    "cross_daily_required": "Day-by-day comparisons require a daily Explore export.",
+    "cross_no_overlap": "The selected dates contain no usable Explore observations.",
+    "history_unavailable": "Saved history is unavailable. You can continue this study. Check local PostgreSQL before trying to save again.",
+    "history_disabled": "Saved history is disabled for this workspace. Restart the local workspace with -PersistentHistory.",
+    "history_ineligible": "This source or result cannot be saved in history.",
+    "history_size": "This result exceeds the saved history size limit.",
+    "history_owner_required": "Saved history requires a browser cookie.",
+    "history_version": "This workspace version cannot open the saved result.",
+    "history_limit": "This browser already has 20 saved results. Delete one to save another.",
     "invalid_input": "Check the scope. The official API path accepts one term, Türkiye, and up to 12 completed months.",
     "permission_required": "Confirm you are permitted to use this file or server approval.",
     "file_required": "Select the original CSV for the verified Explore link.",

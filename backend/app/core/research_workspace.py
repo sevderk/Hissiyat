@@ -26,7 +26,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v4"
+WORKSPACE_PROTOCOL = "research-workspace-v5"
 
 
 class Input(BaseModel):
@@ -34,7 +34,7 @@ class Input(BaseModel):
 
 
 class StartDraft(Input):
-    source: Literal["explore", "trends", "simulation", "text", "trends_simulation", "trends_related", "wiki_pageviews"]
+    source: Literal["explore", "trends", "simulation", "text", "trends_simulation", "trends_related", "wiki_pageviews", "wiki_explore"]
 
 
 class ExploreScope(Input):
@@ -85,9 +85,20 @@ class SimulationScope(Input):
         })
 
 
+class CrossScope(Input):
+    source: Literal["wiki_explore"]
+    question: str = Field(min_length=5, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
+    wiki: WikiPageviewScope
+    explore: ExploreScope
+
+    def compatible(self):
+        return (self.wiki.second_title is None and len(self.explore.regions) == 1
+                and self.explore.start <= self.wiki.start < self.wiki.end <= self.explore.end)
+
+
 class UpdateDraft(Input):
     version: int = Field(ge=1)
-    scope: ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope | RelatedScope | WikiPageviewScope = Field(discriminator="source")
+    scope: ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope | RelatedScope | WikiPageviewScope | CrossScope = Field(discriminator="source")
 
 
 class Point(Input):
@@ -149,6 +160,7 @@ class StartRun(Input):
     permission: Literal[True]
     csv: ParsedCsv | None = None
     text_base64: str | None = Field(default=None, max_length=MAX_BASE64)
+    mapping_confirmed: Literal[True] | None = None
 
 
 class PreviewText(Input):

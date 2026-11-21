@@ -18,6 +18,15 @@ import {TextStudyResult} from './text-study';
 import {textCopy} from '@/lib/text-study';
 import {wikiCopy} from '@/lib/wiki-pageviews';
 import {WikiComparisonResult, WikiPageviewsResult} from './wiki-pageviews';
+import {CrossStudyResult} from './cross-study';
+import {crossCopy} from '@/lib/cross-study';
+
+const historyCopy = {
+  tr: {saved: 'Kalıcı olarak kaydedildi', temporary: 'Geçici sonuç', save: 'Yerel geçmişe kaydet',
+    consent: 'Soruyu, kaynak bilgilerini ve bu sonucu en fazla 30 gün bu bilgisayarda sakla.'},
+  en: {saved: 'Saved to local history', temporary: 'Temporary result', save: 'Save to local history',
+    consent: 'Keep the question, source details and this result on this computer for up to 30 days.'},
+};
 
 function formatDate(value: string, locale: string, dateStyle: 'short' | 'medium' = 'medium') {
   return new Intl.DateTimeFormat(locale, {dateStyle, timeZone: 'UTC'}).format(new Date(value));
@@ -25,19 +34,22 @@ function formatDate(value: string, locale: string, dateStyle: 'short' | 'medium'
 
 export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy; savedPilot?: boolean}) {
   const locale = useLocale();
+  const language = locale === 'tr' ? 'tr' : 'en';
   const pilot = researchCopy[locale === 'tr' ? 'tr' : 'en'].p1;
   const [items, setItems] = useState<RunItem[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    workspaceRequest<{runs: RunItem[]}>('runs', {method: 'GET', signal: controller.signal}).then(data => {
-      if (!controller.signal.aborted) setItems(data.runs);
+    workspaceRequest<{runs: RunItem[]; history_error?: string}>('runs', {method: 'GET', signal: controller.signal}).then(data => {
+      if (!controller.signal.aborted) {setItems(data.runs); setHistoryError(data.history_error ?? null);}
     }).catch(error => {if (!controller.signal.aborted) setProblem(error.message);});
     return () => controller.abort();
   }, []);
   return <>
     <header className="entry-title"><h1>{copy.listTitle}</h1><p>{copy.listBody}</p></header>
     <Link className="entry-action" href="/research">{copy.start}</Link>
+    {historyError && <p role="alert" className="study-error">{workspaceMessage(copy, historyError)}</p>}
     {savedPilot && <aside className="product-result-card entry-pilot-callout">
       <h2>{pilot.archiveTitle}</h2><p>{pilot.archiveBody}</p>
       <Link className="entry-link" href="/research/civil-pilot">{pilot.archiveAction}</Link>
@@ -48,12 +60,13 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
       : <ul className="entry-source-list study-history">{items.map(item => <li className="entry-source" key={item.id}>
         <div className="entry-source-copy">
           <p className="entry-meta">{item.source === 'wiki_pageviews' ? wikiCopy[locale === 'tr' ? 'tr' : 'en'].source
+            : item.source === 'wiki_explore' ? crossCopy[language].title
             : item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV'
             : item.source === 'trends_simulation' || item.fictional ? trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'].fiction
             : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
           <h2><Link className="entry-link" href={'/results/' + item.id}>{item.source === 'text'
             ? textCopy[locale === 'tr' ? 'tr' : 'en'].questions[item.term === 'topics' ? 'topics' : 'terms'] : item.term}</Link></h2>
-          <p>{formatDate(item.created_at, locale)}</p>
+          <p>{formatDate(item.created_at, locale)} · {item.saved_at ? historyCopy[language].saved : historyCopy[language].temporary}</p>
         </div>
       </li>)}</ul>}
   </>;
@@ -106,11 +119,13 @@ function ApiResult({run, copy, evidence}: {run: Run; copy: WorkspaceCopy; eviden
 
 export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCopy}) {
   const locale = useLocale();
+  const history = historyCopy[locale === 'tr' ? 'tr' : 'en'];
   const router = useRouter();
   const [run, setRun] = useState<Run | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState(false);
+  const [permission, setPermission] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -134,14 +149,24 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
   const expiresAt = run?.expires_at;
   useEffect(() => {
     if (!expiresAt) return;
-    const timer = setTimeout(() => {
-      setRun(null);
-      setError('not_found');
-    }, Math.max(0, Date.parse(expiresAt) - Date.now()));
+    let timer: ReturnType<typeof setTimeout>;
+    const expiry = Date.parse(expiresAt);
+    function schedule() {
+      const remaining = expiry - Date.now();
+      if (remaining > 0) {
+        // Browsers use a signed 32-bit timeout. A 30-day record must not
+        // expire immediately when its delay exceeds that range.
+        timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
+      } else {
+        setRun(null);
+        setError('not_found');
+      }
+    }
+    schedule();
     return () => clearTimeout(timer);
   }, [expiresAt]);
 
-  async function action(name: 'cancel' | 'delete' | 'copy') {
+  async function action(name: 'cancel' | 'delete' | 'copy' | 'save') {
     if (!run || pending) return;
     if (name === 'delete' && !window.confirm(copy.removeConfirm)) return;
     setPending(true); setError(null);
@@ -152,9 +177,13 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
       } else if (name === 'delete') {
         await workspaceRequest('runs/' + runId, {method: 'DELETE'});
         router.push('/results');
+      } else if (name === 'save') {
+        setRun(await workspaceRequest<Run>('runs/' + runId + '/save', {method: 'POST', data: {permission}}));
       } else {
         const draft = await workspaceRequest<Draft>('drafts', {method: 'POST', data: {source: run.source}});
-        const scope = run.scope.source === 'explore' ? {source: 'explore', url: run.scope.url, sha256: run.scope.sha256} : run.scope;
+        const explore = (value: {url: string; sha256: string}) => ({source: 'explore', url: value.url, sha256: value.sha256});
+        const scope = run.scope.source === 'explore' ? explore(run.scope)
+          : run.scope.source === 'wiki_explore' ? {...run.scope, explore: explore(run.scope.explore)} : run.scope;
         await workspaceRequest('drafts/' + draft.id, {method: 'PATCH', data: {scope, version: draft.version}});
         router.push('/research/' + draft.id);
       }
@@ -165,6 +194,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
   }
 
   const evidence = (run?.evidence ?? []).map(projectEvidencePackage).filter((item): item is EvidencePackage => Boolean(item));
+  const saveable = run?.status === 'completed' && ['wiki_explore', 'explore', 'wiki_pageviews'].includes(run.source);
   const simulation = run?.result?.kind === 'simulation' && run.scope.source === 'simulation' ? projectResearchResult(run.result.data) : null;
   const localSimulation = simulation?.scope.source === 'lemmy_fixture' && run?.scope.source === 'simulation'
     && simulation.scope.query === run.scope.term && simulation.scope.content === run.scope.content && simulation.scope.mode === run.scope.mode ? simulation : null;
@@ -175,10 +205,11 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     && item.facts.find(fact => fact.metric === 'sample')?.values.selected === localSimulation.records.length);
   return <>
     <Link className="entry-link entry-back" href="/results">← {copy.backResults}</Link>
-    <header className="entry-title result-page-title"><h1>{copy.requestTitle}</h1>
+    <header className="entry-title result-page-title">{run?.result?.kind !== 'wiki_explore' && <h1>{copy.requestTitle}</h1>}
       {run && <p>{copy.expires.replace('{date}', new Intl.DateTimeFormat(locale, {dateStyle: 'short', timeStyle: 'short'}).format(new Date(run.expires_at)))}</p>}
     </header>
     {error && <p className="study-error" role="alert">{workspaceMessage(copy, error)}</p>}
+    {run?.history_error && <p className="study-error" role="alert">{workspaceMessage(copy, run.history_error)}</p>}
     {!run && !error && <p role="status">{copy.opening}</p>}
     {run?.status === 'running' && <p role="status">{copy.progress}</p>}
     {run?.status === 'failed' && <p className="study-error" role="alert">{workspaceMessage(copy, run.code ?? 'invalid_response')}</p>}
@@ -186,7 +217,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     {run?.result && <div className="study-run-content">
       {run.result.kind === 'explore' && run.scope.source === 'explore' &&
         <TrendsCsvResults data={{...run.result.data, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100'}}
-          sha256={run.scope.sha256} runId={run.id} evidence={evidence} analysis={run.analysis} saved={run.series_interpretation} />}
+          sha256={run.scope.sha256} runId={run.id} evidence={evidence} analysis={run.analysis} saved={run.series_interpretation}
+          persisted={Boolean(run.saved_at)} />}
       {run.result.kind === 'trends' && <ApiResult run={run} copy={copy} evidence={evidence} />}
       {run.result.kind === 'trends_related' && run.scope.source === 'trends_related' &&
         <TrendsRelatedResult result={run.result.data} scope={run.scope} copy={copy} />}
@@ -197,6 +229,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
       {run.result.kind === 'wiki_comparison' && run.scope.source === 'wiki_pageviews' && run.analysis &&
         <WikiComparisonResult key={run.id} scope={run.scope} data={run.result.data}
           analysis={run.analysis} runId={run.id} saved={run.series_interpretation} />}
+      {run.result.kind === 'wiki_explore' && run.scope.source === 'wiki_explore' &&
+        <CrossStudyResult key={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&
         <TrendsStudyResultView scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'simulation' && (localSimulation && simulationEvidence
@@ -204,6 +238,13 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
             <ResearchInterpretationAI evidence={simulationEvidence} runId={run.id} />} /></div>
         : <p className="study-error" role="alert">{workspaceMessage(copy, 'invalid_response')}</p>)}
     </div>}
+    {saveable && <section className="product-result-card study-panel" aria-label={history.save}>
+      <p role="status">{run?.saved_at ? history.saved : history.temporary}</p>
+      {!run?.saved_at && <>
+        <label className="study-consent"><input type="checkbox" checked={permission} onChange={event => setPermission(event.target.checked)} />{history.consent}</label>
+        <button type="button" className="entry-action" disabled={!permission || pending} onClick={() => void action('save')}>{history.save}</button>
+      </>}
+    </section>}
     <div className="product-actions">
       {run?.status === 'running' ? <button type="button" className="product-secondary" disabled={pending} onClick={() => void action('cancel')}>{copy.cancel}</button>
         : run && <>

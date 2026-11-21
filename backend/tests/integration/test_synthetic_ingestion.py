@@ -69,7 +69,7 @@ def encode(payload):
 
 def counts(connection):
     return {name: connection.execute(select(func.count()).select_from(table)).scalar_one()
-            for name, table in metadata.tables.items()}
+            for name, table in metadata.tables.items() if name != "workspace_saved_runs"}
 
 
 def run(connection, settings, batches, name="base"):
@@ -359,7 +359,9 @@ def qualified_counts(connection, schema, names):
     }
 
 
-@pytest.mark.parametrize("shadows", [("text_versions",), tuple(metadata.tables)], ids=["original", "all-five"])
+@pytest.mark.parametrize("shadows", [
+    ("text_versions",), ("data_sources", "source_policies", "collection_events", "source_records", "text_versions"),
+], ids=["original", "all-five"])
 @pytest.mark.parametrize("explicit_temp_path", [False, True], ids=["default-path", "temp-first"])
 def test_public_ingestion_ignores_temporary_shadows(migrated_connection, settings, batches, shadows, explicit_temp_path):
     connection = migrated_connection

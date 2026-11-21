@@ -43,6 +43,13 @@ test('Wikimedia is a distinct local workflow and language switching retains its 
   assert.equal(navigationContext('/research', new URLSearchParams('preset=pageviews'), '').query.preset, 'pageviews');
 });
 
+test('language switching retains cross-source research without carrying private query state', () => {
+  const search = new URLSearchParams('preset=cross&file=fictional-private-file');
+  assert.deepEqual(navigationContext('/research', search, ''), {
+    pathname: '/research', query: {preset: 'cross'}, hash: undefined,
+  });
+});
+
 test('language navigation keeps only the route-specific context and public anchors', () => {
   const search = new URLSearchParams('view=cases&question=text&preset=untrusted&token=fictional');
   assert.deepEqual(navigationContext('/research', search, '#compatible-sources'), {

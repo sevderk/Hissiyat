@@ -1,0 +1,47 @@
+"""Compare within-source changes on an explicit, shared daily UTC calendar."""
+
+from math import isclose
+
+from app.core.research import ResearchError
+from app.core.series_analysis import describe, usable
+
+WIKI = "pageviews"
+EXPLORE = "explore_index_points"
+
+
+def cross_csv(scope, csv):
+    result, evidence = csv.result_for(scope.explore)
+    data = result["data"]
+    if data["interval"] != "daily":
+        raise ResearchError("cross_daily_required", 422)
+    points = data["series"][0]["points"]
+    if not any(scope.wiki.start <= item["date"] <= scope.wiki.end and usable(item, EXPLORE) is not None
+               for item in points):
+        raise ResearchError("cross_no_overlap", 422)
+    return points, evidence
+
+
+def compare_sources(wiki, csv_points):
+    wiki_points = wiki["points"]
+    csv_by_date = {point["date"]: point for point in csv_points}
+    explore = [csv_by_date.get(point["date"], {"date": point["date"], "value": None, "status": "missing"})
+               for point in wiki_points]
+    paired = [usable(left, WIKI) is not None and usable(right, EXPLORE) is not None
+              for left, right in zip(wiki_points, explore, strict=True)]
+    summaries = [describe(line, unit, "daily") for line, unit in ((wiki_points, WIKI), (explore, EXPLORE))]
+    directions = []
+    for summary in summaries:
+        if not summary["windows"]:
+            continue
+        difference = summary["windows"]["difference"]
+        if isclose(difference, 0, abs_tol=1e-12):
+            # The CSV parser admits up to six decimal places. Smaller residuals
+            # after averaging a week reflect floating-point arithmetic.
+            summary["windows"]["difference"] = difference = 0
+        directions.append("rising" if difference > 0 else "falling" if difference < 0 else "flat")
+    direction = None
+    if len(directions) == 2 and all(paired[:7]) and all(paired[-7:]):
+        direction = "same" if directions[0] == directions[1] else "different"
+    return {"wiki": wiki, "explore": explore, "paired_days": sum(paired), "directions": directions if direction else [],
+            "direction": direction, "summaries": summaries,
+            "explore_ambiguous_zero": sum(point["value"] == 0 for point in explore)}

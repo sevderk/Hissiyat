@@ -4,22 +4,24 @@ import asyncio
 from hashlib import sha256
 import re
 from time import time
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, RootModel, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import ClientDisconnect
 
 from app.api.v1.local_interpretation import InterpretationInput
 from app.api.v1.local_research import is_local_research_request, reply
+from app.core.cross_study import compare_sources, cross_csv
 from app.core.local_interpretation import InterpretationError, MODEL_ALIAS, PROMPT_VERSION, generate_interpretation, require_v2_plan
 from app.core.research import ResearchError, run_research
 from app.core.research_evidence import EvidencePackage, build_evidence
 from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
-    MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, CivilPilotClaim, ExploreScope,
+    MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, CivilPilotClaim, CrossScope, ExploreScope,
     OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, UpdateDraft, WikiPreview, retire_run, timestamp,
 )
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
@@ -28,6 +30,7 @@ from app.core.trends_related import RelatedScope
 from app.core.wiki_pageviews import WikiPageviewScope, confirm_wiki_articles, run_wiki_pageviews
 from app.core.series_analysis import analyze_series
 from app.core.series_interpretation import MODEL_REVIEWED, choose_interpretation
+from app.core.workspace_history import HISTORY_HEADER, HistoryError, history, owner_hash
 from app.trends_preview import run_workspace_top_queries, run_workspace_trends, valid_key
 
 router = APIRouter(prefix="/local/workspace", include_in_schema=False)
@@ -70,6 +73,32 @@ async def read_input(request, model, limit=4096):
 def invalid(error):
     code = str(error)
     return problem(413 if code == "too_large" else 400, code if code in {"too_large", "permission_required"} else "invalid_input")
+
+
+class SaveRun(RootModel[dict[Literal["permission"], Literal[True]]]):
+    pass
+
+
+def history_owner(request):
+    return owner_hash(request.headers.get(HISTORY_HEADER, ""))
+
+
+async def stored(request, operation, run_id=None, run=None):
+    state = request.app.state
+    owner = history_owner(request)
+    if not state.settings.workspace_persistence:
+        raise HistoryError("history_disabled")
+    if owner is None:
+        raise HistoryError("history_owner_required")
+    try:
+        return await asyncio.to_thread(history, getattr(state, "database", None), owner, operation, run_id, run)
+    except (SQLAlchemyError, OSError):
+        raise HistoryError("history_unavailable") from None
+
+
+def history_problem(error):
+    code = str(error)
+    return problem(422 if code in {"history_ineligible", "history_size"} else 409 if code == "history_limit" else 503, code)
 
 
 def configured_trends_key(request):
@@ -182,6 +211,8 @@ async def update_draft(request: Request, draft_id: str):
         data = await read_input(request, UpdateDraft)
         if isinstance(data.scope, (OfficialScope, SimulationScope)):
             data.scope.term = data.scope.provider_scope().query
+        if isinstance(data.scope, CrossScope) and not data.scope.compatible():
+            return problem(422, "cross_scope_mismatch")
     except ValueError as error:
         return invalid(error)
     draft = session.drafts.get(draft_id) if session and access(request)[1] is session else None
@@ -204,19 +235,21 @@ async def update_draft(request: Request, draft_id: str):
 async def preview_wiki(request: Request, draft_id: str):
     _, session = access(request)
     draft = session.drafts.get(draft_id) if session else None
-    if not draft or draft["source"] != "wiki_pageviews":
+    if not draft or draft["source"] not in {"wiki_pageviews", "wiki_explore"}:
         return problem(404, "not_found")
     try:
         value = await read_input(request, WikiPreview, 256)
     except ValueError as error:
         return invalid(error)
     scope = draft["scope"]
-    if not isinstance(scope, WikiPageviewScope) or not scope.second_title or value.version != draft["version"]:
+    wiki = scope.wiki if isinstance(scope, CrossScope) else scope
+    if (not isinstance(wiki, WikiPageviewScope) or value.version != draft["version"]
+            or not (wiki.second_title or isinstance(scope, CrossScope))):
         return problem(409, "draft_changed")
     if "wiki_preview" in draft:
         return reply(200, draft["wiki_preview"])
     try:
-        resolved = await asyncio.to_thread(confirm_wiki_articles, scope)
+        resolved = await asyncio.to_thread(confirm_wiki_articles, wiki)
     except ResearchError as error:
         return problem(error.status, error.code)
     if access(request)[1] is not session or session.drafts.get(draft_id) is not draft or value.version != draft["version"]:
@@ -320,6 +353,12 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             result, evidence = await asyncio.to_thread(csv.result_for, scope)
             data = result["data"]
             analysis = analyze_series([item["points"] for item in data["series"]], "explore_index_points", data["interval"])
+        elif isinstance(scope, CrossScope):
+            csv_points, evidence = cross_csv(scope, csv)
+            wiki = await asyncio.to_thread(run_wiki_pageviews, scope.wiki, wiki_preview)
+            combined = compare_sources(wiki, csv_points)
+            result = {"kind": "wiki_explore", "data": {**combined, "resolved_at": wiki_preview["resolved_at"],
+                      "collected_at": timestamp(time())}}
         elif isinstance(scope, TextScope):
             response = await bounded_text(request.app.state, lambda: analyze_text_study(scope, text))
             if pilot is not None:
@@ -359,7 +398,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             result = {"kind": "trends", "data": {key: response[key] for key in (
                 "source", "term", "requested_geography", "start_month", "end_month", "measurement", "summary")},
                 "profile": profile.reference}
-        sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope))
+        sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope, CrossScope))
                       else response["status"] == "completed" if isinstance(scope, TextScope)
                       else bool(response["matches"]) if isinstance(scope, RelatedScope)
                       else any(item["status"] == "exploratory" for item in evidence))
@@ -372,7 +411,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
     except ResearchError as error:
         outcome = {"status": "failed", "code": error.code}
     except ValueError:
-        outcome = {"status": "failed", "code": "csv_scope_mismatch" if isinstance(scope, ExploreScope) else "invalid_response"}
+        outcome = {"status": "failed", "code": "csv_scope_mismatch" if isinstance(scope, (ExploreScope, CrossScope)) else "invalid_response"}
     except Exception:
         outcome = {"status": "failed", "code": "provider_unavailable"
                    if result is None and isinstance(scope, (OfficialScope, RelatedScope)) else "invalid_response"}
@@ -404,6 +443,10 @@ async def start_run(request: Request):
         return problem(409, "draft_changed")
     scope = draft["scope"]
     wiki_preview = draft.get("wiki_preview")
+    if isinstance(scope, CrossScope) and (not wiki_preview or value.mapping_confirmed is not True):
+        return problem(409, "wiki_preview_required")
+    if not isinstance(scope, CrossScope) and value.mapping_confirmed is not None:
+        return problem(400, "invalid_input")
     if isinstance(scope, WikiPageviewScope) and scope.second_title and not wiki_preview:
         return problem(409, "wiki_preview_required")
     text = None
@@ -423,13 +466,14 @@ async def start_run(request: Request):
             return problem(422, "text_file_changed")
     elif value.text_base64 is not None:
         return problem(400, "invalid_input")
-    if isinstance(scope, ExploreScope):
+    if isinstance(scope, (ExploreScope, CrossScope)):
+        csv_scope = scope.explore if isinstance(scope, CrossScope) else scope
         if value.csv is None:
             return problem(400, "file_required")
-        if any(summary.sha256 != scope.sha256 for summary in value.csv.summaries):
+        if any(summary.sha256 != csv_scope.sha256 for summary in value.csv.summaries):
             return problem(422, "csv_file_changed")
-        if ([line.region for line in value.csv.series] != scope.regions or
-                any(summary.url != scope.url for summary in value.csv.summaries)):
+        if ([line.region for line in value.csv.series] != csv_scope.regions or
+                any(summary.url != csv_scope.url for summary in value.csv.summaries)):
             return problem(422, "csv_scope_mismatch")
     elif value.csv is not None:
         return problem(400, "invalid_input")
@@ -488,8 +532,18 @@ async def start_run(request: Request):
 async def list_runs(request: Request):
     _, session = access(request)
     records = list(reversed(session.runs.values())) if session else []
-    return reply(200, {"runs": [{key: run[key] for key in (
+    history_error = None
+    if history_owner(request) and request.app.state.settings.workspace_persistence:
+        try:
+            durable = await stored(request, "list")
+            by_id = {run["id"]: run for run in records}
+            by_id.update((run["id"], run) for run in durable)
+            records = sorted(by_id.values(), key=lambda run: run["created_at"], reverse=True)
+        except HistoryError as error:
+            history_error = str(error)
+    return reply(200, {**({"history_error": history_error} if history_error else {}), "runs": [{key: run[key] for key in (
         "id", "source", "status", "created_at", "expires_at") } |
+        ({"saved_at": run["saved_at"]} if "saved_at" in run else {}) |
         ({"fictional": run["fictional"]} if "fictional" in run else {}) |
         {"term": (run["scope"]["terms"][0] if run["scope"]["terms"] else run["scope"]["day"])
          if run["source"] == "trends_simulation" else (run["scope"]["title"] + " / " + run["scope"]["second_title"])
@@ -499,8 +553,35 @@ async def list_runs(request: Request):
 @router.get("/runs/{run_id}")
 async def read_run(request: Request, run_id: str):
     _, session = access(request)
+    if not IDENTIFIER.fullmatch(run_id):
+        return problem(404, "not_found")
     run = session.runs.get(run_id) if session else None
+    if history_owner(request) and request.app.state.settings.workspace_persistence and (run is None or run["status"] == "completed"):
+        try:
+            saved = await stored(request, "read", run_id)
+            if saved:
+                return reply(200, saved)
+        except HistoryError as error:
+            return reply(200, {**run, "history_error": str(error)}) if run else history_problem(error)
     return reply(200, run) if run else problem(404, "not_found")
+
+
+@router.post("/runs/{run_id}/save")
+async def save_run(request: Request, run_id: str):
+    _, session = access(request)
+    if not IDENTIFIER.fullmatch(run_id):
+        return problem(404, "not_found")
+    try:
+        if (await read_input(request, SaveRun, 128)).root != {"permission": True}:
+            return problem(400, "permission_required")
+    except ValueError as error:
+        return invalid(error)
+    run = session.runs.get(run_id) if session and access(request)[1] is session else None
+    try:
+        saved = await stored(request, "save" if run else "read", run_id, run)
+    except HistoryError as error:
+        return history_problem(error)
+    return reply(200, saved) if saved else problem(404, "not_found")
 
 
 @router.post("/runs/{run_id}/cancel")
@@ -520,13 +601,21 @@ async def cancel_run(request: Request, run_id: str):
 @router.delete("/runs/{run_id}")
 async def delete_run(request: Request, run_id: str):
     _, session = access(request)
-    run = session.runs.get(run_id) if session else None
-    if run is None:
+    if not IDENTIFIER.fullmatch(run_id):
         return problem(404, "not_found")
-    if run["status"] == "running":
+    run = session.runs.get(run_id) if session else None
+    if run and run["status"] == "running":
         return problem(409, "busy")
-    # Keep the intent retired even after its result is removed.
-    retire_run(session, run_id)
+    removed = False
+    if history_owner(request) and request.app.state.settings.workspace_persistence:
+        try:
+            removed = await stored(request, "delete", run_id)
+        except HistoryError as error:
+            return history_problem(error)
+    if not removed and not run:
+        return problem(404, "not_found")
+    if run and run_id in session.runs:
+        retire_run(session, run_id)
     return reply(200, {"deleted": True})
 
 
@@ -589,8 +678,7 @@ async def interpret_series(request: Request, run_id: str):
         state.text_analysis_busy = False
 
 
-def insight_evidence(session, run_id, package_id, analyze=analyze_export):
-    run = session.runs.get(run_id) if session else None
+def insight_evidence(run, package_id, analyze=analyze_export):
     if run is None:
         return None, problem(404, "not_found")
     if run["source"] != "explore":
@@ -604,13 +692,26 @@ def insight_evidence(session, run_id, package_id, analyze=analyze_export):
         return run, problem(409, error.code)
 
 
-@router.get("/runs/{run_id}/insights/{package_id}")
-async def read_insights(request: Request, run_id: str, package_id: str):
+async def read_series_diagnostics(request, run_id, package_id, analyze, cache_name, response_key):
     _, session = access(request)
-    _, report = insight_evidence(session, run_id, package_id)
+    if not IDENTIFIER.fullmatch(run_id) or not IDENTIFIER.fullmatch(package_id):
+        return problem(404, "not_found")
+    run = session.runs.get(run_id) if session else None
+    if run is None and history_owner(request) and request.app.state.settings.workspace_persistence:
+        try:
+            run = await stored(request, "read", run_id)
+        except HistoryError as error:
+            return history_problem(error)
+    _, report = insight_evidence(run, package_id, analyze)
     if not isinstance(report, dict):
         return report
-    return reply(200, {**report, "priorities": session.insight_priorities.get(run_id, {}).get(package_id)})
+    cached = getattr(session, cache_name).get(run_id, {}).get(package_id) if session else None
+    return reply(200, {**report, response_key: cached})
+
+
+@router.get("/runs/{run_id}/insights/{package_id}")
+async def read_insights(request: Request, run_id: str, package_id: str):
+    return await read_series_diagnostics(request, run_id, package_id, analyze_export, "insight_priorities", "priorities")
 
 
 @router.post("/runs/{run_id}/insights/{package_id}/interpretation")
@@ -625,7 +726,7 @@ async def interpret_insights(request: Request, run_id: str, package_id: str):
         return invalid(error)
     if selection.package_id != package_id or access(request)[1] is not session:
         return problem(409, "evidence_expired")
-    run, report = insight_evidence(session, run_id, package_id)
+    run, report = insight_evidence(session.runs.get(run_id) if session else None, package_id)
     if not isinstance(report, dict):
         return report
     priorities = session.insight_priorities.get(run_id, {}).get(package_id)
@@ -660,11 +761,7 @@ async def interpret_insights(request: Request, run_id: str, package_id: str):
 
 @router.get("/runs/{run_id}/insights/{package_id}/robustness")
 async def read_robustness(request: Request, run_id: str, package_id: str):
-    _, session = access(request)
-    _, report = insight_evidence(session, run_id, package_id, analyze_robustness)
-    if not isinstance(report, dict):
-        return report
-    return reply(200, {**report, "plan": session.robustness_plans.get(run_id, {}).get(package_id)})
+    return await read_series_diagnostics(request, run_id, package_id, analyze_robustness, "robustness_plans", "plan")
 
 
 @router.post("/runs/{run_id}/insights/{package_id}/robustness/interpretation")
@@ -679,7 +776,7 @@ async def interpret_robustness(request: Request, run_id: str, package_id: str):
         return invalid(error)
     if selection.package_id != package_id or access(request)[1] is not session:
         return problem(409, "evidence_expired")
-    run, report = insight_evidence(session, run_id, package_id, analyze_robustness)
+    run, report = insight_evidence(session.runs.get(run_id) if session else None, package_id, analyze_robustness)
     if not isinstance(report, dict):
         return report
     previous = session.robustness_plans.get(run_id, {}).get(package_id)
@@ -716,6 +813,7 @@ async def capabilities(request: Request):
     access(request)
     return reply(200, {
         "minilm_configured": request.app.state.settings.local_analysis_model_dir is not None,
+        "durable_history_configured": request.app.state.settings.workspace_persistence,
         "workspace_protocol": WORKSPACE_PROTOCOL,
         "workspace_instance": request.app.state.workspace_instance,
     })

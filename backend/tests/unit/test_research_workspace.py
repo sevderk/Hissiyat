@@ -88,12 +88,89 @@ def test_workspace_protocol_identifies_local_instance_without_a_session():
         capability = first.get(ROOT + "/capabilities", headers=LOCAL)
         data = capability.json()
         assert capability.status_code == 200
-        assert data["workspace_protocol"] == "research-workspace-v4"
+        assert data["workspace_protocol"] == "research-workspace-v5"
         assert len(data["workspace_instance"]) == 32
         assert data == first.get(ROOT + "/capabilities", headers=LOCAL).json()
         assert data["workspace_instance"] != second.get(ROOT + "/capabilities", headers=LOCAL).json()["workspace_instance"]
         assert first.get(ROOT + "/capabilities").status_code == 404
         assert not first.app.state.research_workspace.sessions
+
+
+def test_cross_run_requires_scope_confirmation_and_correct_csv(monkeypatch):
+    from app.core.workspace_history import HISTORY_HEADER
+
+    resolved = {"articles": [{"page_id": 1}], "resolved_at": "2026-09-01T00:00:00Z"}
+    resolve = Mock(return_value=resolved)
+    views = Mock(return_value={"points": [{"date": f"2026-09-0{day}", "value": day, "status": "observed"}
+                                          for day in range(1, 4)]})
+    monkeypatch.setattr("app.api.v1.research_workspace.confirm_wiki_articles", resolve)
+    monkeypatch.setattr("app.api.v1.research_workspace.run_wiki_pageviews", views)
+    explore, sample = csv_input("fictional", "a")
+    scope = {"source": "wiki_explore", "question": "Fictional comparison",
+             "wiki": {"source": "wiki_pageviews", "edition": "tr", "title": "Fictional article",
+                      "start": "2026-09-01", "end": "2026-09-03"}, "explore": explore}
+    with client() as local:
+        current, headers = draft(local, scope)
+        response = local.patch(f"{ROOT}/drafts/{current['id']}", headers=headers, json={"version": current["version"],
+                               "scope": scope | {"wiki": scope["wiki"] | {"start": "2026-08-31"}}})
+        assert response.json()["code"] == "cross_scope_mismatch"
+        assert start(local, current, headers, csv=sample, mapping_confirmed=True).json()["code"] == "wiki_preview_required"
+        resolve.assert_not_called()
+        assert local.post(f"{ROOT}/drafts/{current['id']}/wiki-preview", headers=headers,
+                          json={"version": current["version"]}).json() == resolved
+        assert start(local, current, headers, csv=sample).json()["code"] == "wiki_preview_required"
+        invalid = deepcopy(sample)
+        invalid["summaries"][0]["sha256"] = "b" * 64
+        assert start(local, current, headers, csv=invalid, mapping_confirmed=True).json()["code"] == "csv_file_changed"
+        views.assert_not_called()
+        run = wait(local, start(local, current, headers, csv=sample, mapping_confirmed=True).json(), headers)
+        assert run["result"]["kind"] == "wiki_explore"
+        assert run["result"]["data"]["paired_days"] == 2
+        views.assert_called_once()
+        save = local.post(f"{ROOT}/runs/{run['id']}/save", json={"permission": True},
+                          headers=headers | {HISTORY_HEADER: "f" * 64})
+        assert save.status_code == 503 and save.json()["code"] == "history_disabled"
+        assert "saved_at" not in read(local, run, headers).json()
+
+
+def test_saved_history_reopens_in_a_fresh_workspace_and_owner_is_separate(monkeypatch):
+    from app.core.workspace_history import HISTORY_HEADER, owner_hash
+
+    key = "e" * 64
+    records = {}
+
+    def store(_database, owner, operation, run_id=None, run=None):
+        if operation == "save":
+            saved = {**run, "saved_at": run["created_at"]}
+            records[(owner, run_id)] = saved
+            return saved
+        if operation == "read":
+            return records.get((owner, run_id))
+        if operation == "list":
+            return [value for (stored_owner, _), value in records.items() if stored_owner == owner]
+        return records.pop((owner, run_id), None) is not None
+
+    monkeypatch.setattr("app.api.v1.research_workspace.history", store)
+    explore, sample = csv_input("fictional", "a")
+    with client(workspace_persistence=True) as initial:
+        current, volatile = draft(initial, explore)
+        run = wait(initial, start(initial, current, volatile, csv=sample).json(), volatile)
+        path = f"{ROOT}/runs/{run['id']}"
+        assert initial.post(path + "/save", json={"permission": False}, headers=volatile).status_code == 400
+        assert initial.post(path + "/save", json={"permission": True},
+                            headers=volatile | {HISTORY_HEADER: key}).status_code == 200
+    with client(workspace_persistence=True) as restarted:
+        saved_owner = LOCAL | {HISTORY_HEADER: key}
+        assert restarted.get(path, headers=volatile).status_code == 404
+        assert restarted.get(path, headers=LOCAL | {HISTORY_HEADER: "f" * 64}).status_code == 404
+        assert restarted.get(path, headers=saved_owner).json()["id"] == run["id"]
+        assert restarted.get(ROOT + "/runs", headers=saved_owner).json()["runs"][0]["saved_at"]
+        evidence_path = path + "/insights/" + run["evidence"][0]["package_id"]
+        assert restarted.get(evidence_path, headers=saved_owner).status_code == 200
+        assert restarted.get(evidence_path + "/robustness", headers=saved_owner).status_code == 200
+        assert restarted.get(evidence_path + "/robustness", headers=volatile).status_code == 404
+        assert restarted.delete(path, headers=saved_owner).json() == {"deleted": True}
+    assert (owner_hash(key), run["id"]) not in records
 
 
 def test_recorded_graph_scope_releases_only_coverage_and_never_calls_provider(monkeypatch):

@@ -15,8 +15,9 @@ import type {EvidencePackage} from '@/lib/research-interpretation';
 import type {SeriesAnalysis, SeriesDecision} from '@/lib/series-analysis';
 import {SeriesAnalysisPanel} from './series-analysis';
 
-export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved}: {
+export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved, persisted = false}: {
   data: TrendsExport; sha256: string; runId: string; evidence: EvidencePackage[]; analysis?: SeriesAnalysis; saved?: SeriesDecision;
+  persisted?: boolean;
 }) {
   const t = useTranslations('TopicResearch.importedTrends');
   const r = useTranslations('ResultPresentation');
@@ -44,7 +45,7 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved
       && item.source_reference === data.url && item.facts.some(fact => fact.metric === 'csv_origin' && fact.values.sha256 === sha256));
     return {id, item, supported: line.summary.observed >= 2};
   });
-  const interpretation = matchedEvidence.flatMap(({id, item, supported}) => item && supported
+  const interpretation = matchedEvidence.flatMap(({id, item, supported}) => !persisted && item && supported
     ? [<ResearchInterpretationAI key={id} id={id} evidence={item} runId={runId} />] : []);
 
   return (
@@ -87,7 +88,7 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved
         <p><a className="entry-link" href={data.url} target="_blank" rel="noopener noreferrer">{t('original')}</a></p>
         {matchedEvidence.map(({item}) => item && <details className="product-disclosure" data-testid="previous-insights" key={item.package_id}>
           <summary>{locale === 'tr' ? 'Önceki R1 kontrolleri ve takip seçenekleri' : 'Earlier R1 checks and follow-up options'}</summary>
-          <ResearchInsights runId={runId} evidence={item} data={data} />
+          <ResearchInsights runId={runId} evidence={item} data={data} allowModel={!persisted} />
         </details>)}
       </section>}>
       <section className={styles.panel} aria-labelledby="trends-import-chart">
@@ -125,7 +126,8 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved
         </table></details>
       </section>
       {analysis && <SeriesAnalysisPanel analysis={analysis} labels={data.series.map(line => region(line.region))} runId={runId} saved={saved} />}
-      {matchedEvidence.map(({item}) => item && <ResearchRobustness key={item.package_id} runId={runId} evidence={item} data={data} />)}
+      {matchedEvidence.map(({item}) => item && <ResearchRobustness key={item.package_id} runId={runId} evidence={item} data={data}
+        allowModel={!persisted} />)}
     </ResearchResultLayout>
   );
 }

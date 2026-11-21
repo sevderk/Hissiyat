@@ -9,6 +9,7 @@ import {trendsStudyCopy} from '@/lib/trends-study-copy';
 import {TextStudyForm} from './text-study';
 import {TrendsWorkbench} from './trends-workbench';
 import {WikiPageviewsForm} from './wiki-pageviews';
+import {CrossStudyForm} from './cross-study';
 import {
   WorkspaceError, workspaceMessage, workspaceRequest,
   type Draft, type Run, type SimulationDraft, type WorkspaceCopy, type WorkspaceSource,
@@ -62,6 +63,7 @@ export function ResearchWorkspaceForm({source, draftId, copy, preparedCivil = fa
   if (!selected) return <p role={error ? 'alert' : 'status'}>{error ? workspaceMessage(copy, error) : copy.opening}</p>;
   if (selected === 'text') return <TextStudyForm key={draft?.id} initial={draft ?? undefined} preparedCivil={preparedCivil} />;
   if (selected === 'wiki_pageviews') return <WikiPageviewsForm key={draft?.id} initial={draft ?? undefined} />;
+  if (selected === 'wiki_explore') return <CrossStudyForm key={draft?.id} initial={draft ?? undefined} />;
   if (selected === 'trends_simulation' || selected === 'trends_related') {
     return <TrendsWorkbench key={draft?.id} local initial={draft ?? undefined} expanded />;
   }

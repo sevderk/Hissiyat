@@ -14,6 +14,7 @@ import {workspaceCopy} from '@/lib/research-workspace';
 import {loadCivilArchive} from '@/lib/civil-archive-server';
 import {TrendsWorkbench} from '@/components/trends-workbench';
 import {modes} from '@/lib/trends-study';
+import {crossCopy} from '@/lib/cross-study';
 
 export default async function ResearchPage({params, searchParams}: {
   params: Promise<{locale: string}>;
@@ -25,7 +26,7 @@ export default async function ResearchPage({params, searchParams}: {
   const {question, preset, collection, mode} = await searchParams;
   const copy = researchCopy[locale];
   const requestHeaders = await headers();
-  if (preset === 'explore' || preset === 'trends' || preset === 'text' || preset === 'pageviews') {
+  if (preset === 'explore' || preset === 'trends' || preset === 'text' || preset === 'pageviews' || preset === 'cross') {
     const local = isLocalCatalogRequest(requestHeaders);
     const {TopicResearch: topic, Product, ResultPresentation} = await getMessages();
     return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
@@ -33,9 +34,9 @@ export default async function ResearchPage({params, searchParams}: {
         ← {preset === 'text' ? copy.questions.text.label : preset === 'pageviews' ? copy.questions.reading.label : copy.research.importCrumb}
       </Link>
       {local ? <NextIntlClientProvider messages={{TopicResearch: topic, Product, ResultPresentation}}>
-        <ResearchWorkspaceForm source={preset === 'pageviews' ? 'wiki_pageviews' : preset} copy={workspaceCopy[locale]}
+        <ResearchWorkspaceForm source={preset === 'pageviews' ? 'wiki_pageviews' : preset === 'cross' ? 'wiki_explore' : preset} copy={workspaceCopy[locale]}
           preparedCivil={preset === 'text' && collection === 'civil'} />
-      </NextIntlClientProvider> : <header className="entry-title"><h1>{copy.sources[preset].title}</h1><p>{copy.research.readOnly}</p></header>}
+      </NextIntlClientProvider> : <header className="entry-title"><h1>{preset === 'cross' ? crossCopy[locale].title : copy.sources[preset].title}</h1><p>{copy.research.readOnly}</p></header>}
     </main>;
   }
 
@@ -53,6 +54,8 @@ export default async function ResearchPage({params, searchParams}: {
       {active && <Link className="entry-link" href="/research">{copy.p1.changeQuestion}</Link>}
     </header>
     {manifest.mode === 'read_only' && <p className="entry-note">{copy.research.readOnly}</p>}
+    {manifest.mode === 'local' && (!active || active === 'interest' || active === 'reading') &&
+      <p><Link className="entry-action" href="/research?preset=cross">{crossCopy[locale].title}</Link></p>}
     {active && <section id="compatible-sources" aria-labelledby="compatible-sources-title">
       <div className="entry-section-head"><h2 id="compatible-sources-title">{copy.p1.available}</h2></div>
       {active === 'interest' && <TrendsWorkbench key={typeof mode === 'string' ? mode : undefined}

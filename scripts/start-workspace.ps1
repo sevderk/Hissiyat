@@ -5,11 +5,12 @@ param(
     [string]$MiniLmDirectory,
     [string]$CivilEvidencePath,
     [switch]$WithoutModel,
+    [switch]$PersistentHistory,
     [switch]$NoOpenBrowser
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v4'
+$protocol = 'research-workspace-v5'
 $useDefaultPorts = !$PSBoundParameters.ContainsKey('WebPort') -and !$PSBoundParameters.ContainsKey('ApiPort')
 if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
     throw 'Web, API and model ports must be different.'
@@ -86,7 +87,8 @@ $apiStatus = {
     $status = Get-LocalJson "$apiOrigin/api/v1/local/interpretation/status" $apiHeaders
     $workspace = & $getApiWorkspace
     $status.status -eq $expectedModelStatus -and $status.prompt_version -eq 'research_interpretation_v2' -and
-        $workspace.workspace_protocol -eq $protocol -and $workspace.workspace_instance -cmatch '^[a-f0-9]{32}$'
+        $workspace.workspace_protocol -eq $protocol -and $workspace.workspace_instance -cmatch '^[a-f0-9]{32}$' -and
+        $workspace.durable_history_configured -eq [bool]$PersistentHistory
 }
 $webStatus = {
     $status = Get-LocalJson "$webOrigin/api/research-interpretation/status"
@@ -136,6 +138,7 @@ if (Test-Listening $ApiPort) {
 } else {
     $apiArgs = @('-m','app.local_workspace','--port',$ApiPort,'--model-port',$ModelPort)
     if ($WithoutModel) { $apiArgs += '--without-model' }
+    if ($PersistentHistory) { $apiArgs += '--persistent-history' }
     if ($MiniLmDirectory) {
         $miniLm = (Resolve-Path -LiteralPath $MiniLmDirectory).ProviderPath
         $apiArgs += @('--minilm', ('"' + $miniLm + '"'))
@@ -171,6 +174,7 @@ if (Test-Listening $WebPort) {
 }
 
 Write-Host "Hissiyat is ready: $webOrigin/tr"
-Write-Host 'Wikimedia pageviews, Trends CSV, verified cases and simulations are available. No Google Trends live permit is granted.'
+Write-Host 'Wikimedia pageviews, Trends CSV and cross-source research are available. No Google Trends live permit is granted.'
+if ($PersistentHistory) { Write-Host 'Saved history is configured. Saving requires a reachable, migrated local PostgreSQL database.' }
 Write-Host "Logs for services started now: $logs"
 if (!$NoOpenBrowser) { Start-Process "$webOrigin/tr" }

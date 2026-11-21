@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint, Column, DateTime, ForeignKey, ForeignKeyConstraint, Index,
     MetaData, Table, Text, UniqueConstraint, Uuid,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData(naming_convention={
     "pk": "pk_%(table_name)s",
@@ -13,6 +14,17 @@ metadata = MetaData(naming_convention={
     "uq": "uq_%(table_name)s_%(column_0_name)s",
     "ck": "ck_%(table_name)s_%(constraint_name)s",
 })
+
+workspace_saved_runs = Table(
+    "workspace_saved_runs", metadata,
+    Column("owner_hash", Text, primary_key=True),
+    Column("run_id", Text, primary_key=True),
+    Column("saved_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("snapshot", JSONB, nullable=False),
+    CheckConstraint("expires_at > saved_at", name="retention"),
+    Index("ix_workspace_saved_runs_expires_at", "expires_at"),
+)
 
 
 def nonblank(column: str) -> CheckConstraint:

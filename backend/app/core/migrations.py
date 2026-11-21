@@ -10,6 +10,7 @@ from app.core.config import Settings
 from app.core.schema import metadata
 
 INITIAL_REVISION = "0001_text_foundation"
+LATEST_REVISION = "0002_workspace_history"
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -104,14 +105,19 @@ def inspect_migration_state(connection: Connection, expected_database: str) -> s
         raise MigrationSafetyError("Unexpected schema objects exist; inspect manually before migrating.")
     if not objects:
         return "empty"
-    expected = {("public", table.name, "r") for table in metadata.tables.values()}
+    if ("public", "alembic_version", "r") not in objects:
+        raise MigrationSafetyError("Unexpected or incomplete database objects exist; no automatic repair is allowed.")
+    revisions = connection.execute(text("SELECT version_num FROM public.alembic_version")).scalars().all()
+    if revisions not in ([INITIAL_REVISION], [LATEST_REVISION]):
+        raise MigrationSafetyError("Unexpected migration history; no automatic stamping or reset is allowed.")
+    revision = revisions[0]
+    tables = [table for table in metadata.tables.values()
+              if table.name != "workspace_saved_runs" or revision == LATEST_REVISION]
+    expected = {("public", table.name, "r") for table in tables}
     expected |= {("public", "alembic_version", "r"), ("public", "alembic_version_pkc", "i")}
-    for table in metadata.tables.values():
+    for table in tables:
         expected |= {("public", item.name, "i") for item in [table.primary_key, *table.constraints, *table.indexes]
                      if item.name and (item is table.primary_key or isinstance(item, (UniqueConstraint, Index)))}
     if objects != expected:
         raise MigrationSafetyError("Unexpected or incomplete database objects exist; no automatic repair is allowed.")
-    revisions = connection.execute(text("SELECT version_num FROM public.alembic_version")).scalars().all()
-    if revisions != [INITIAL_REVISION]:
-        raise MigrationSafetyError("Unexpected migration history; no automatic stamping or reset is allowed.")
-    return INITIAL_REVISION
+    return revision

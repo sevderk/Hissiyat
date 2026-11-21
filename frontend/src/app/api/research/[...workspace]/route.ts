@@ -9,16 +9,26 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v4';
+const workspaceProtocol = 'research-workspace-v5';
+const ownerCookie = 'hissiyat_research_history';
+const ownerPattern = /^[a-f0-9]{64}$/;
 const id = '[a-f0-9]{32}';
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
-  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/${id}/(cancel|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
+  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/${id}/(save|cancel|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
   PATCH: new RegExp(`^drafts/${id}$`),
   DELETE: new RegExp(`^runs/${id}$`),
 };
 const fail = (status: number, code: string) => NextResponse.json({code}, {status, headers: noStore});
 const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+function exploreScope(scope: unknown) {
+  if (!scope || typeof scope !== 'object' || !('source' in scope) || scope.source !== 'explore'
+      || !('url' in scope) || typeof scope.url !== 'string' || !('sha256' in scope)
+      || typeof scope.sha256 !== 'string' || !ownerPattern.test(scope.sha256)
+      || Object.keys(scope).length !== 3) throw new Error('invalid_input');
+  return {source: 'explore', ...readExploreLink(scope.url), sha256: scope.sha256};
+}
 
 async function readBody(request: NextRequest, limit: number) {
   if (!request.body || request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
@@ -64,21 +74,26 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
   const incoming = request.cookies.get(sessionCookie)?.value;
   const headers: Record<string, string> = {'X-Hissiyat-Local-Research': '1'};
   if (incoming && new RegExp(`^${id}$`).test(incoming)) headers[sessionHeader] = incoming;
+  const owner = request.cookies.get(ownerCookie)?.value;
+  const isSave = method === 'POST' && path.endsWith('/save');
+  // Bind simultaneous first saves to the same owner. Subsequent saves use
+  // the dedicated cookie, which survives the volatile workspace session.
+  const historyToken = owner && ownerPattern.test(owner) ? owner : isSave && headers[sessionHeader]
+    ? createHash('sha256').update('hissiyat-history-v1:' + headers[sessionHeader]).digest('hex') : null;
+  if (historyToken) headers['X-Hissiyat-History-Owner'] = historyToken;
   let body;
   try {
     if (method === 'PATCH' || (method === 'POST' && !path.endsWith('/cancel') && !path.endsWith('/series-interpretation'))) {
       body = await readBody(request, path === 'runs' || path.endsWith('/text-preview') ? 964 * 1024 : 4096);
       headers['Content-Type'] = 'application/json';
     }
-    if (method === 'PATCH' && body?.scope && typeof body.scope === 'object' && 'source' in body.scope && body.scope.source === 'explore') {
+    if (method === 'PATCH' && body?.scope && typeof body.scope === 'object' && 'source' in body.scope) {
       const scope = body.scope;
-      if (!('url' in scope) || typeof scope.url !== 'string' || !('sha256' in scope)
-          || typeof scope.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(scope.sha256)
-          || Object.keys(scope).length !== 3) return fail(400, 'invalid_input');
-      body.scope = {source: 'explore', ...readExploreLink(scope.url), sha256: scope.sha256};
+      if (scope.source === 'explore') body.scope = exploreScope(scope);
+      if (scope.source === 'wiki_explore' && 'explore' in scope) body.scope = {...scope, explore: exploreScope(scope.explore)};
     }
     if (path === 'runs' && method === 'POST') {
-      if (!body || Object.keys(body).some(key => !['draft_id', 'version', 'permission', 'csv_base64', 'url', 'text_base64'].includes(key))) return fail(400, 'invalid_input');
+      if (!body || Object.keys(body).some(key => !['draft_id', 'version', 'permission', 'csv_base64', 'url', 'text_base64', 'mapping_confirmed'].includes(key))) return fail(400, 'invalid_input');
       if (body.permission !== true) return fail(400, 'permission_required');
       if (!Object.hasOwn(body, 'text_base64') && Buffer.byteLength(JSON.stringify(body)) > 400 * 1024) return fail(413, 'too_large');
       const {url, csv_base64, ...submission} = body;
@@ -102,6 +117,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     }
     if (path === 'capabilities') return NextResponse.json({
       minilm_configured: workspace.minilm_configured === true,
+      durable_history_configured: workspace.durable_history_configured === true,
       workspace_protocol: workspaceProtocol, workspace_proxy_protocol: workspaceProtocol,
       workspace_instance: workspace.workspace_instance,
     }, {headers: noStore});
@@ -141,6 +157,9 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       output = {...interpretation, evidence_package: evidence};
     }
     const response = NextResponse.json(output, {status: upstream.status, headers: noStore});
+    if (upstream.ok && isSave && historyToken) {
+      response.cookies.set(ownerCookie, historyToken, {httpOnly: true, sameSite: 'strict', path: '/', maxAge: 31 * 86400});
+    }
     const token = upstream.headers.get(sessionHeader);
     if (upstream.status === 201 && path === 'drafts' && token && token !== incoming && new RegExp(`^${id}$`).test(token)) {
       response.cookies.set(sessionCookie, token, {httpOnly: true, sameSite: 'strict', path: '/', maxAge: 86400});

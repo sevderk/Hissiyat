@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"] = "development"
     local_text_analysis: Literal["0", "1"] = "0"
     local_research: Literal["0", "1"] = "0"
+    workspace_persistence: bool = False
     local_interpretation: Literal["0", "1"] = "0"
     local_interpretation_model_disabled: bool = False
     local_interpretation_port: int = Field(default=8091, ge=1024, le=65535)

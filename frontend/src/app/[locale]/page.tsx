@@ -9,6 +9,7 @@ import {isLocalCatalogRequest} from '@/lib/research-catalog-server';
 import {loadCivilArchive} from '@/lib/civil-archive-server';
 import {TrendsWorkbench} from '@/components/trends-workbench';
 import {trendsStudyCopy} from '@/lib/trends-study-copy';
+import {crossCopy} from '@/lib/cross-study';
 
 export default async function HomePage({params, searchParams}: {
   params: Promise<{locale: string}>; searchParams: Promise<{source?: string | string[]}>;
@@ -27,7 +28,10 @@ export default async function HomePage({params, searchParams}: {
   const trends = trendsStudyCopy[locale];
   const savedPilot = local && Boolean(await loadCivilArchive());
   const paths = [
-    ...(local ? [{href: '/research?preset=pageviews', title: copy.sources.pageviews.title, body: copy.sources.pageviews.description}] : []),
+    ...(local ? [
+      {href: '/research?preset=cross', title: crossCopy[locale].title, body: crossCopy[locale].intro},
+      {href: '/research?preset=pageviews', title: copy.sources.pageviews.title, body: copy.sources.pageviews.description},
+    ] : []),
     {href: '/research?question=text', title: p.textTitle, body: p.textBody},
     {href: '/research?question=interest', title: t.interestTitle, body: p.interestBody},
     {href: '/catalog?view=cases', title: p.caseTitle, body: p.caseBody},

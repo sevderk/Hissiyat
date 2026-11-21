@@ -9,7 +9,9 @@ import {workspaceRequest} from '@/lib/research-workspace';
 import en from '../../messages/insights-en.json';
 import tr from '../../messages/insights-tr.json';
 
-export function ResearchInsights({runId, evidence, data}: {runId: string; evidence: EvidencePackage; data: TrendsExport}) {
+export function ResearchInsights({runId, evidence, data, allowModel = true}: {
+  runId: string; evidence: EvidencePackage; data: TrendsExport; allowModel?: boolean;
+}) {
   const locale = useLocale() === 'tr' ? 'tr' : 'en';
   const copy = locale === 'tr' ? tr : en;
   const path = `runs/${runId}/insights/${evidence.package_id}`;
@@ -22,7 +24,7 @@ export function ResearchInsights({runId, evidence, data}: {runId: string; eviden
   const [error, setError] = useState(false);
   const active = useRef<AbortController | null>(null);
   const report = raw ? projectInsightReport(raw, runId, evidence, data) : null;
-  const canPlan = Boolean(report?.candidates.length) && !(plan ?? report?.priorities);
+  const canPlan = allowModel && Boolean(report?.candidates.length) && !(plan ?? report?.priorities);
   useEffect(() => {
     const controller = new AbortController();
     workspaceRequest<unknown>(path, {method: 'GET', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])})

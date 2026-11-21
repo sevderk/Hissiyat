@@ -15,7 +15,7 @@ from app.contracts.inputs import validation_error_summary
 from app.core import schema as research_schema
 from app.core.config import Settings
 from app.core.migrations import (
-    INITIAL_REVISION, MigrationSafetyError, inspect_migration_state,
+    INITIAL_REVISION, LATEST_REVISION, MigrationSafetyError, inspect_migration_state,
     validate_connection_target, validate_target,
 )
 from app.ingestion.contracts import ImportResult, RowResult, TextImportBatch
@@ -220,7 +220,7 @@ def _apply_batch(
         _validate_connection_logging(connection)
         _validate_schema_execution_options(connection)
         with connection.begin_nested():
-            if inspect_migration_state(connection, "hissiyat_test") != INITIAL_REVISION:
+            if inspect_migration_state(connection, "hissiyat_test") not in {INITIAL_REVISION, LATEST_REVISION}:
                 raise MigrationSafetyError("The reviewed schema must already exist in the test transaction.")
             result = persist_authorized_input()
         return result
