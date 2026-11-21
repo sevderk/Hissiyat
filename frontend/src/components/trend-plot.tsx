@@ -11,7 +11,7 @@ type Props = {
 };
 
 export function TrendPlot({points, ticks, chartLabel, formatDate, formatValue, comparison, activeIndex}: Props) {
-  const position = points.map(point => Date.parse(point.date + 'T00:00:00Z'));
+  const position = points.map(point => Date.parse(point.date));
   const span = position[position.length - 1] - position[0];
   const x = (index: number) => span ? 20 + (position[index] - position[0]) * 760 / span : 400;
   const gapWidth = (index: number) => Math.min(24, (index > 0 ? x(index) - x(index - 1) : Infinity) * .8,

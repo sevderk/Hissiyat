@@ -2,8 +2,10 @@
 
 import argparse
 from pathlib import Path
+import sys
 
 import uvicorn
+from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.migrations import MigrationSafetyError, migration_settings
@@ -17,13 +19,19 @@ def main() -> None:
     parser.add_argument("--without-model", action="store_true")
     parser.add_argument("--persistent-history", action="store_true")
     parser.add_argument("--minilm", type=Path)
+    parser.add_argument("--workspace-root", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Invalid workspace backend port.")
+    if args.workspace_root is not None and args.workspace_root.resolve() != Path(__file__).resolve().parents[2]:
+        parser.error("The launcher checkout does not match the workspace module.")
     try:
         database = migration_settings("development") if args.persistent_history else None
-    except MigrationSafetyError:
-        parser.error("Persistent history requires the verified local development database configuration.")
+    except (MigrationSafetyError, ValidationError, OSError):
+        # Keep ordinary local research available without accepting another
+        # database target or exposing configuration values.
+        database = None
+        print("Saved history is unavailable because the local database configuration could not be verified.", file=sys.stderr)
     settings = Settings(
         _env_file=None, environment="development", local_research="1", local_interpretation="1",
         local_text_analysis="1", local_interpretation_port=args.model_port, local_analysis_model_dir=args.minilm,

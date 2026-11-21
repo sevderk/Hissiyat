@@ -10,9 +10,9 @@ from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.imported_evidence import CsvSummary, csv_evidence, polis_case_evidence
+from app.core.imported_evidence import CsvSummary, csv_evidence, csv_period, polis_case_evidence
 from app.core.research import ResearchRequest
 from app.core.text_study import MAX_BASE64, TextScope
 from app.core.trends_research import SummaryContract
@@ -26,7 +26,13 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v5"
+WORKSPACE_PROTOCOL = "research-workspace-v6"
+
+
+def valid_question(value):
+    if value is not None and not value.strip():
+        raise ValueError("question_required")
+    return value
 
 
 class Input(BaseModel):
@@ -45,11 +51,17 @@ class ExploreScope(Input):
     end: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     regions: list[str] = Field(min_length=1, max_length=2)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    question: str | None = Field(default=None, min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
+    geography_source: Literal["file", "owner_confirmed"] = "file"
+    reference_kind: Literal["original", "reconstructed"] = "original"
+    _validate_question = field_validator("question")(valid_question)
 
     @model_validator(mode="after")
     def verify_link(self):
         link_regions = parse_qs(urlsplit(self.url).query, keep_blank_values=True).get("geo", [""])[0]
         if self.regions != [value or "worldwide" for value in link_regions.split(",")]:
+            raise ValueError("invalid_scope")
+        if self.geography_source == "owner_confirmed" and len(self.regions) != 1:
             raise ValueError("invalid_scope")
         if tuple(map(str, CsvSummary.scope_from_url(self.url, self.regions[0]))) != (self.term, self.start, self.end):
             raise ValueError("invalid_scope")
@@ -87,9 +99,10 @@ class SimulationScope(Input):
 
 class CrossScope(Input):
     source: Literal["wiki_explore"]
-    question: str = Field(min_length=5, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
+    question: str = Field(min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
     wiki: WikiPageviewScope
     explore: ExploreScope
+    _validate_question = field_validator("question")(valid_question)
 
     def compatible(self):
         return (self.wiki.second_title is None and len(self.explore.regions) == 1
@@ -102,7 +115,7 @@ class UpdateDraft(Input):
 
 
 class Point(Input):
-    date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:00Z)?$")
     value: float | None = Field(ge=0, le=100, allow_inf_nan=False)
     status: Literal["observed", "missing", "suppressed"]
 
@@ -129,8 +142,16 @@ class ParsedCsv(Input):
         days = [point.date for point in self.series[0].points]
         if days != sorted(set(days)):
             raise ValueError("csv_scope_mismatch")
+        periods = [csv_period(day, interval) for day in days]
+        steps = [right - left for left, right in zip(periods, periods[1:])]
+        if interval == "daily" and any(step.days != 1 for step in steps):
+            raise ValueError("csv_scope_mismatch")
+        if interval == "subdaily" and (not steps or not 60 <= steps[0].total_seconds() < 86400
+                                       or any(step != steps[0] for step in steps)):
+            raise ValueError("csv_scope_mismatch")
         for line, summary in zip(self.series, self.summaries, strict=True):
             if (summary.region != line.region or summary.url != scope.url or summary.sha256 != scope.sha256
+                    or summary.geography_source != scope.geography_source or summary.reference_kind != scope.reference_kind
                     or summary.interval != interval or summary.mode != "topic"
                     or tuple(map(str, summary.scope())) != (scope.term, scope.start, scope.end)
                     or [point.date for point in line.points] != days
@@ -151,7 +172,8 @@ class ParsedCsv(Input):
                         raise ValueError("csv_scope_mismatch")
         return ({"kind": "explore", "data": {**scope.model_dump(exclude={"source", "sha256"}), "interval": interval,
                                             "series": [line.model_dump() for line in self.series]}},
-                [csv_evidence(summary).model_dump() for summary in self.summaries])
+                [csv_evidence(summary).model_dump() for summary in self.summaries
+                 if summary.geography_source == "file" and summary.reference_kind == "original"])
 
 
 class StartRun(Input):

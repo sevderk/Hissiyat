@@ -149,13 +149,14 @@ methods have a clearly labeled simulation. Read the
 The [T2 acceptance record](trends-api-acceptance-t2.md) documents the live
 diagnostic boundary and the separately gated top-query summary.
 
-Use `scripts/start-workspace.ps1` and open the loopback URL it prints.
-The launcher checks the version of the FastAPI workspace and confirms
-that the Next proxy reaches the same backend instance. If an older
-workspace occupies the default ports, the launcher can use another
-compatible port pair while leaving the old process running. Alternate
-ports have separate session cookies. Earlier in-memory sessions are not
-migrated to the new address.
+Use `scripts/start-workspace.ps1 -WithoutModel -PersistentHistory` and open
+the canonical loopback URL it prints, `http://127.0.0.1:3086/tr`. The launcher
+checks that the Next proxy reaches the same FastAPI workspace instance and
+can read the research history route. Occupied incompatible ports fail
+explicitly. Other listeners are preserved. `-RestartBackend` restarts only the
+managed FastAPI listener from this checkout and keeps the same browser origin.
+The separate saved-history cookie identifies records across the restart.
+Unsaved results remain tied to the old backend session.
 Workspace development files live in `frontend/.next-workspaces`, separately
 from production output. A production build can run without deleting assets
 from an active research session.

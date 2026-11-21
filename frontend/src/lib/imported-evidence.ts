@@ -1,4 +1,4 @@
-import {importTrendsCsv, decodeTrendsCsv, readExploreLink, summarizeInterest, maxTrendsCsvBytes} from './trends-csv.ts';
+import {importTrendsCsv, decodeTrendsCsv, inspectTrendsCsv, readExploreLink, summarizeInterest, maxTrendsCsvBytes} from './trends-csv.ts';
 
 export type ImportedEvidenceInput =
   | {source: 'historical'; question: 'wages' | 'job_opportunities'}
@@ -22,7 +22,8 @@ export function csvAggregateInput(input: unknown, hash: (bytes: Uint8Array) => s
   return describeCsvLine(data, line, v.mode, hash(raw));
 }
 
-export function parseCsvStudy(input: string, url: string, hash: (bytes: Uint8Array) => string) {
+export function parseCsvStudy(input: string, url: string, hash: (bytes: Uint8Array) => string,
+  options: {allowUnlabelledGeography?: boolean; referenceKind?: 'original' | 'reconstructed'} = {}) {
   if (!input || input.length > Math.ceil(maxTrendsCsvBytes / 3) * 4) throw new Error('file');
   let raw: Uint8Array<ArrayBuffer>;
   try {
@@ -32,9 +33,15 @@ export function parseCsvStudy(input: string, url: string, hash: (bytes: Uint8Arr
   } catch {
     throw new Error('file');
   }
-  const data = importTrendsCsv(decodeTrendsCsv(raw.buffer), readExploreLink(url));
+  const csv = decodeTrendsCsv(raw.buffer);
+  const data = importTrendsCsv(csv, readExploreLink(url), options);
+  const metadata = inspectTrendsCsv(csv);
   const sha = hash(raw);
-  return {series: data.series, summaries: data.series.map(line => describeCsvLine(data, line, 'topic', sha))};
+  return {series: data.series, summaries: data.series.map(line => ({
+    ...describeCsvLine(data, line, 'topic', sha),
+    geography_source: metadata.regions === null ? 'owner_confirmed' : 'file',
+    reference_kind: options.referenceKind ?? 'original',
+  }))};
 }
 
 function describeCsvLine(data: ReturnType<typeof importTrendsCsv>, line: ReturnType<typeof importTrendsCsv>['series'][number],

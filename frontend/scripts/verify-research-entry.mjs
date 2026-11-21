@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const baseUrl = process.env.FRONTEND_BASE_URL ?? 'http://127.0.0.1:3084';
+const baseUrl = process.env.FRONTEND_BASE_URL ?? 'http://127.0.0.1:3086';
 const productionUrl = process.env.FRONTEND_PRODUCTION_URL;
 for (const url of [baseUrl, productionUrl].filter(Boolean)) {
   const parsed = new URL(url);

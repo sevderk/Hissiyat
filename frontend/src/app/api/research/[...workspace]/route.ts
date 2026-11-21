@@ -9,7 +9,7 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v5';
+const workspaceProtocol = 'research-workspace-v6';
 const ownerCookie = 'hissiyat_research_history';
 const ownerPattern = /^[a-f0-9]{64}$/;
 const id = '[a-f0-9]{32}';
@@ -26,8 +26,11 @@ function exploreScope(scope: unknown) {
   if (!scope || typeof scope !== 'object' || !('source' in scope) || scope.source !== 'explore'
       || !('url' in scope) || typeof scope.url !== 'string' || !('sha256' in scope)
       || typeof scope.sha256 !== 'string' || !ownerPattern.test(scope.sha256)
-      || Object.keys(scope).length !== 3) throw new Error('invalid_input');
-  return {source: 'explore', ...readExploreLink(scope.url), sha256: scope.sha256};
+      || Object.keys(scope).some(key => !['source', 'url', 'sha256', 'question', 'geography_source', 'reference_kind'].includes(key))) {
+    throw new Error('invalid_input');
+  }
+  const {url, ...declared} = scope as Record<string, unknown> & {url: string};
+  return {...declared, ...readExploreLink(url)};
 }
 
 async function readBody(request: NextRequest, limit: number) {
@@ -93,12 +96,18 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       if (scope.source === 'wiki_explore' && 'explore' in scope) body.scope = {...scope, explore: exploreScope(scope.explore)};
     }
     if (path === 'runs' && method === 'POST') {
-      if (!body || Object.keys(body).some(key => !['draft_id', 'version', 'permission', 'csv_base64', 'url', 'text_base64', 'mapping_confirmed'].includes(key))) return fail(400, 'invalid_input');
+      if (!body || Object.keys(body).some(key => !['draft_id', 'version', 'permission', 'csv_base64', 'url', 'text_base64',
+        'mapping_confirmed', 'allow_unlabelled_geography', 'reference_kind'].includes(key))) return fail(400, 'invalid_input');
       if (body.permission !== true) return fail(400, 'permission_required');
       if (!Object.hasOwn(body, 'text_base64') && Buffer.byteLength(JSON.stringify(body)) > 400 * 1024) return fail(413, 'too_large');
-      const {url, csv_base64, ...submission} = body;
-      if (typeof csv_base64 === 'string' && typeof url === 'string' && !Object.hasOwn(submission, 'text_base64')) body = {...submission, csv: parseCsvStudy(csv_base64, url, sha)};
-      else if (url !== undefined || csv_base64 !== undefined) return fail(400, 'invalid_input');
+      const {url, csv_base64, allow_unlabelled_geography, reference_kind, ...submission} = body;
+      if (allow_unlabelled_geography !== undefined && allow_unlabelled_geography !== true
+          || reference_kind !== undefined && reference_kind !== 'original' && reference_kind !== 'reconstructed') return fail(400, 'invalid_input');
+      if (typeof csv_base64 === 'string' && typeof url === 'string' && !Object.hasOwn(submission, 'text_base64')) {
+        body = {...submission, csv: parseCsvStudy(csv_base64, url, sha, {
+          allowUnlabelledGeography: allow_unlabelled_geography === true, referenceKind: reference_kind,
+        })};
+      } else if ([url, csv_base64, allow_unlabelled_geography, reference_kind].some(value => value !== undefined)) return fail(400, 'invalid_input');
     }
   } catch (error) {
     const code = error instanceof TrendsCsvError ? `csv_${error.code}`

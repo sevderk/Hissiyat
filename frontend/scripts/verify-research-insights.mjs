@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const baseUrl = process.env.FRONTEND_BASE_URL ?? 'http://127.0.0.1:3084';
+const baseUrl = process.env.FRONTEND_BASE_URL ?? 'http://127.0.0.1:3086';
 const productionUrl = process.env.FRONTEND_PRODUCTION_URL;
 for (const url of [baseUrl, productionUrl].filter(Boolean)) {
   const parsed = new URL(url);
@@ -99,10 +99,10 @@ try {
     const field = document.querySelector('#study-link');
     return field && Object.keys(field).some(key => key.startsWith('__reactProps$'));
   })()`, 'CSV form hydrated');
+  await evaluate('document.querySelector("#research-question").focus()');
+  await call('Input.insertText', {text: 'Research the search-interest evidence'});
   await evaluate('document.querySelector("#study-link").focus(); document.querySelector("#study-link").select()');
   await call('Input.insertText', {text:link});
-  await click('.study-inline button');
-  await evaluateUntil('!!document.querySelector(".study-preview")','scope preview');
   const doc = await call('DOM.getDocument');
   const file = await call('DOM.querySelector', {nodeId:doc.root.nodeId, selector:'#study-file'});
   let input = realPath || new URL('./fixtures/fictional-trends-insights.csv', import.meta.url);
@@ -114,10 +114,11 @@ try {
   }
   const filePath = realpathSync(input);
   await call('DOM.setFileInputFiles', {nodeId:file.nodeId, files:[filePath]});
-  await evaluateUntil('document.querySelector("#study-file").files.length === 1','CSV selected');
-  await click('.study-consent input');
-  await evaluateUntil('document.querySelector(".study-consent input").checked','file permission accepted');
-  await click('.study-form button[type=submit]');
+  await evaluateUntil('!!document.querySelector("[data-testid=explore-file-scope]")','file scope detected');
+  await click('.study-inline button');
+  await click('#explore-use-file');
+  await evaluateUntil('document.querySelector("#explore-use-file").checked','file permission accepted');
+  await click('#topic-research button[type=submit]');
   const first = await evaluateUntil('location.pathname.match(/\\/results\\/[a-f0-9]{32}$/) && location.pathname','existing B2 run route');
   await evaluateUntil(`!!document.querySelector('${panel} details')`,'R1 analysis from B2-held data');
   const runId = first.split('/').at(-1);

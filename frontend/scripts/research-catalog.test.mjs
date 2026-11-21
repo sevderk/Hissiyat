@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {catalog, isSourceId, makeCatalog, matchCatalogTopic, navigationContext, questions} from '../src/lib/research-catalog.ts';
+import {emptyJourney, isResearchMethod, readJourneyInput} from '../src/lib/research-journey-scope.ts';
 
 test('topic discovery accepts bounded bilingual synonyms and refuses contemporary AI experiences', () => {
   assert.deepEqual(matchCatalogTopic('  Asgari  ÜCRET  '), ['text']);
@@ -48,6 +49,15 @@ test('language switching retains cross-source research without carrying private 
   assert.deepEqual(navigationContext('/research', search, ''), {
     pathname: '/research', query: {preset: 'cross'}, hash: undefined,
   });
+});
+
+test('a research draft keeps short Unicode questions and a separate bounded article and date scope', () => {
+  const input = {question: 'maç', start: '2026-10-01', end: '2026-11-18', article: 'Futbol', secondArticle: 'Türkiye', edition: 'tr'};
+  assert.deepEqual(readJourneyInput(JSON.stringify({...input, csvBase64: 'disallowed'})), input);
+  assert.deepEqual(readJourneyInput('corrupted session value'), emptyJourney);
+  assert.equal(isResearchMethod('wiki-compare'), true);
+  assert.equal(isResearchMethod('trends'), false);
+  assert.equal(navigationContext('/research', new URLSearchParams('preset=wiki-compare'), '').query.preset, 'wiki-compare');
 });
 
 test('language navigation keeps only the route-specific context and public anchors', () => {

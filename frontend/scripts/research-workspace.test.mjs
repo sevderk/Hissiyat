@@ -23,6 +23,6 @@ test('one server parse produces aligned display series and separate evidence sou
 });
 
 test('the server parser rejects a mismatched source and malformed upload', () => {
-  assert.throws(() => parseCsvStudy(fixture.toString('base64'), url.replace('US%2CCA', 'US%2CTR'), hash), {message: 'metadata'});
+  assert.throws(() => parseCsvStudy(fixture.toString('base64'), url.replace('US%2CCA', 'US%2CTR'), hash), {message: 'geography_mismatch'});
   assert.throws(() => parseCsvStudy('x%%', url, hash), {message: 'file'});
 });

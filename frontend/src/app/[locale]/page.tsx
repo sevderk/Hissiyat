@@ -40,7 +40,6 @@ export default async function HomePage({params, searchParams}: {
     <section className="entry-hero" aria-labelledby="product-title">
       <div className="entry-hero-copy">
         <h1 id="product-title">{trends.headline}</h1><p>{trends.intro}</p>
-        <TrendsWorkbench local={local} />
         <div className="entry-hero-actions">
           <Link className="product-primary" href="/research">{t.start}</Link>
           <Link href="/catalog" className="entry-link">{p.browse}</Link>
@@ -55,6 +54,10 @@ export default async function HomePage({params, searchParams}: {
       </Link></li>)}</ul>
     </section>
     <p className="entry-boundary">{t.boundary}</p>
+    <details className="product-disclosure">
+      <summary>{locale === 'tr' ? 'Arama ilgisi kaynakları ve erişim durumu' : 'Search-interest sources and access status'}</summary>
+      <TrendsWorkbench local={local} />
+    </details>
     {savedPilot && <aside className="product-result-card entry-pilot-callout">
       <h2>{p.archiveTitle}</h2><p>{p.archiveBody}</p>
       <Link className="entry-link" href="/research/civil-pilot">{p.archiveAction}</Link>

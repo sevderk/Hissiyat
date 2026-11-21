@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {compareInterest, decodeTrendsCsv, importTrendsCsv, maxTrendsCsvBytes, readExploreLink, summarizeInterest} from '../src/lib/trends-csv.ts';
+import {buildExploreLink, compareInterest, decodeTrendsCsv, importTrendsCsv, inspectTrendsCsv,
+  maxTrendsCsvBytes, readExploreLink, summarizeInterest} from '../src/lib/trends-csv.ts';
 import {isTrendsPreview, trendPath} from '../src/lib/trends-research.ts';
 
 const root = 'https://trends.google.com/trends/explore';
@@ -47,10 +48,10 @@ test('separate country files remain separate and a pair requires one set of alig
   const ca = csv('Week,career planning: (Canada)', '2025-01-05,100');
   assert.equal(compareInterest(importTrendsCsv(us, first)), null);
   assert.equal(compareInterest(importTrendsCsv(ca, second)), null);
-  assert.throws(() => importTrendsCsv(us, scope), error('metadata'));
+  assert.throws(() => importTrendsCsv(us, scope), error('geography_mismatch'));
   assert.throws(() => importTrendsCsv(us + '\n' + ca, first), error('format'));
-  assert.throws(() => importTrendsCsv(file.replace('(Canada)', '(Mexico)'), scope), error('metadata'));
-  assert.throws(() => importTrendsCsv(file.replace('career planning:', 'job outlook:'), scope), error('metadata'));
+  assert.throws(() => importTrendsCsv(file.replace('(Canada)', '(Mexico)'), scope), error('geography_mismatch'));
+  assert.throws(() => importTrendsCsv(file.replace('career planning:', 'job outlook:'), scope), error('term_mismatch'));
 });
 
 test('links with credentials, other origins or ambiguous scopes fail with fixed codes', () => {
@@ -62,8 +63,8 @@ test('links with credentials, other origins or ambiguous scopes fail with fixed 
   for (const url of [
     query('career planning,job outlook'), query(undefined, 'US,US'), query(undefined, 'US,ZZ'),
     query(undefined, 'US,US-CA'), query(undefined, 'US,'), query(undefined, 'US,CA', 'today 12-m'),
-    query(undefined, 'US,CA', range + ',2025-01-06 2025-02-16'), query(undefined, 'US,CA', '2025-01-05 2025-01-20'),
-    query(undefined, 'US,CA', '2025-02-30 2025-04-01'), query(undefined, 'US,CA', '2026-09-01 2026-11-18'),
+    query(undefined, 'US,CA', range + ',2025-01-06 2025-02-16'), query(undefined, 'US,CA', '2025-01-20 2025-01-05'),
+    query(undefined, 'US,CA', '2025-02-30 2025-04-01'), query(undefined, 'US,CA', '2026-09-01 2026-11-19'),
     query('/m/fictional', 'US'), query() + '&gprop=youtube', query() + '&cat=12',
   ]) assert.throws(() => readExploreLink(url, today), error('scope'));
 });
@@ -92,7 +93,8 @@ test('rejects reordered, irregular and invalid periods rather than inventing cov
   for (const date of ['2025-01-05', '2025-01-18', '2025-02-30', '2025-01-04']) {
     assert.throws(() => importTrendsCsv(file.replace('2025-01-12', date), scope), error('periods'));
   }
-  assert.throws(() => importTrendsCsv(file.replace('2025-01-12', '2025-02-23'), scope), error('metadata'));
+  const threeWeekScope = readExploreLink(query(undefined, 'US,CA', '2025-01-05 2025-01-26'), today);
+  assert.throws(() => importTrendsCsv(file, threeWeekScope), error('date_mismatch'));
   assert.throws(() => importTrendsCsv(file.replace('Week,', 'Date,'), scope), error('structure'));
   assert.throws(() => importTrendsCsv(file.replace('All categories', 'Sensitive category'), scope), error('structure'));
 });
@@ -137,8 +139,8 @@ test('original Turkish header, unquoted country column and ISO day rows work reg
     assert.deepEqual(result.series[0].points.map(point => [point.status, point.value]),
       [['observed', 22], ['observed', 0], ['suppressed', null], ['missing', null], ['observed', 72]]);
   }
-  assert.throws(() => importTrendsCsv(tr, readExploreLink(query('kurgusal araştırma', 'DE'), today)), error('metadata'));
-  assert.throws(() => importTrendsCsv(tr.replace('kurgusal araştırma:', 'bambaşka terim:'), readExploreLink(link, today)), error('metadata'));
+  assert.throws(() => importTrendsCsv(tr, readExploreLink(query('kurgusal araştırma', 'DE'), today)), error('geography_mismatch'));
+  assert.throws(() => importTrendsCsv(tr.replace('kurgusal araştırma:', 'bambaşka terim:'), readExploreLink(link, today)), error('term_mismatch'));
 });
 
 test('encoding, malformed rows, unsupported layouts and metadata disagreements have distinct error categories', () => {
@@ -146,7 +148,7 @@ test('encoding, malformed rows, unsupported layouts and metadata disagreements h
   assert.throws(() => importTrendsCsv(file.replace('23.000001,25', '"23.000001,25'), scope), error('format'));
   assert.throws(() => importTrendsCsv(file.replace('23.000001,25', '23.000001'), scope), error('format'));
   assert.throws(() => importTrendsCsv(file.replace('Week,', 'Gün,'), scope), error('structure'));
-  assert.throws(() => importTrendsCsv(file.replace('(Canada)', '(Türkiye)'), scope), error('metadata'));
+  assert.throws(() => importTrendsCsv(file.replace('(Canada)', '(Türkiye)'), scope), error('geography_mismatch'));
   assert.equal(importTrendsCsv(file.replace('Category: All categories', '"Category: All categories"'), scope).interval, 'weekly');
 });
 
@@ -161,5 +163,59 @@ test('recognized Turkish period headers use the same calendar and keep the link 
     const result = importTrendsCsv(tr, settings);
     assert.equal(result.interval, interval);
     assert.equal(result.series[0].region, 'DE');
+  }
+});
+
+test('the Time header reports dates and exact term but requires separate geography confirmation', () => {
+  const data = 'Time,maç\n2025-01-05,21\n2025-01-06,<1\n2025-01-07,0\n2025-01-08,100';
+  const meta = inspectTrendsCsv(data);
+  assert.deepEqual(meta, {term: 'maç', regions: null, interval: 'daily', start: '2025-01-05', end: '2025-01-08', observations: 4, usable: 2});
+  const matched = readExploreLink(buildExploreLink({term: meta.term, start: meta.start, end: meta.end, region: 'TR'}, today), today);
+  assert.throws(() => importTrendsCsv(data, matched), error('geography_required'));
+  const trusted = {allowUnlabelledGeography: true};
+  assert.equal(importTrendsCsv(data, matched, trusted).series[0].region, 'TR');
+  assert.throws(() => importTrendsCsv(data, {...matched, term: 'başka'}, trusted), error('term_mismatch'));
+  assert.throws(() => importTrendsCsv(data, {...matched, start: '2025-01-06'}, trusted), error('date_mismatch'));
+  assert.throws(() => importTrendsCsv(data, {...matched, regions: ['TR', 'US']}, trusted), error('geography_mismatch'));
+  assert.throws(() => inspectTrendsCsv(data.replace('2025-01-07', '2025-02-07')), error('periods'));
+  assert.throws(() => inspectTrendsCsv(data.replace('maç', 'maç,spor')), error('structure'));
+  assert.throws(() => inspectTrendsCsv(data.replace(',100', ',101')), error('values'));
+  assert.throws(() => inspectTrendsCsv('Time,maç\n2025-01-05,21'), error('structure'));
+});
+
+test('generated short Explore scopes encode raw NFC Unicode once and reject double-encoded links', () => {
+  for (const term of ['maç', 'türkiye', 'çığ öğüş']) {
+    const url = buildExploreLink({term: term.normalize('NFD'), start: '2025-01-05', end: '2025-01-06', region: 'TR', language: 'tr'}, today);
+    const parsed = readExploreLink(url, today);
+    assert.equal(parsed.term, term);
+    assert.equal(new URL(url).searchParams.get('q'), term);
+    assert.equal(new URL(url).searchParams.get('date'), '2025-01-05 2025-01-06');
+    assert.doesNotMatch(url, /%25/i);
+    const doubleEncoded = new URL(url);
+    doubleEncoded.searchParams.set('q', encodeURIComponent(term));
+    assert.throws(() => readExploreLink(doubleEncoded.href, today), error('link_encoding'));
+  }
+});
+
+test('structured files retain detected country independently of any URL', () => {
+  assert.deepEqual(inspectTrendsCsv(file).regions, ['US', 'CA']);
+  assert.throws(() => inspectTrendsCsv(file.replace('(Canada)', '(fictional country)')), error('geography_mismatch'));
+});
+
+test('a regular Time series preserves true UTC subdaily timestamps including crossing midnight', () => {
+  const data = 'Time,maç\n2025-01-05T23:44:00Z,22\n2025-01-06T00:00:00Z,<1\n2025-01-06T00:16:00Z,66';
+  const meta = inspectTrendsCsv(data);
+  assert.deepEqual(meta, {term: 'maç', regions: null, interval: 'subdaily', start: '2025-01-05T23:44:00Z',
+    end: '2025-01-06T00:16:00Z', observations: 3, usable: 2, stepMinutes: 16});
+  const linkToday = '2025-01-06';
+  const link = buildExploreLink({term: meta.term, start: meta.start.slice(0, 10), end: meta.end.slice(0, 10), region: 'TR'}, linkToday);
+  const scope = readExploreLink(link, linkToday);
+  const actual = importTrendsCsv(data, scope, {allowUnlabelledGeography: true});
+  assert.deepEqual(actual.series[0].points.map(point => point.date), [meta.start, '2025-01-06T00:00:00Z', meta.end]);
+  assert.throws(() => importTrendsCsv(data, {...scope, end: '2025-01-05'}, {allowUnlabelledGeography: true}), error('date_mismatch'));
+  assert.throws(() => importTrendsCsv(data, scope), error('geography_required'));
+  for (const malformed of ['2025-01-06T00:17:00Z', '2025-01-06T00:16:20Z', '2025-01-06T03:16:00+03:00',
+    '2025-01-06', '2025-01-06T24:00:00Z', '9999-01-06T00:16:00Z', '2025-01-06T00:00:00Z']) {
+    assert.throws(() => inspectTrendsCsv(data.replace(meta.end, malformed)), error('periods'));
   }
 });

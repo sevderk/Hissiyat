@@ -1,0 +1,37 @@
+export const researchMethods = ['pageviews', 'wiki-compare', 'explore', 'cross'] as const;
+export type ResearchMethod = typeof researchMethods[number];
+
+export function isResearchMethod(value: unknown): value is ResearchMethod {
+  return typeof value === 'string' && researchMethods.some(method => method === value);
+}
+
+export type JourneyScope = {
+  question: string;
+  start: string;
+  end: string;
+  article: string;
+  edition?: 'en' | 'tr';
+  secondArticle: string;
+  setDates(start: string, end: string): void;
+  setArticle(article: string, edition: 'en' | 'tr'): void;
+  setSecondArticle(title: string): void;
+};
+
+export type JourneyInput = Pick<JourneyScope, 'question' | 'start' | 'end' | 'article' | 'edition' | 'secondArticle'>;
+export const emptyJourney: JourneyInput = {question: '', start: '', end: '', article: '', secondArticle: ''};
+
+export function readJourneyInput(raw: string | null): JourneyInput {
+  try {
+    const input: unknown = JSON.parse(raw ?? 'null');
+    if (!input || typeof input !== 'object' || !('question' in input) || !('start' in input) || !('end' in input)) return emptyJourney;
+    const date = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+    const title = (value: unknown) => typeof value === 'string' ? value.slice(0, 200) : '';
+    return {question: typeof input.question === 'string' ? input.question.slice(0, 240) : '',
+      start: date(input.start), end: date(input.end), article: title('article' in input ? input.article : ''),
+      secondArticle: title('secondArticle' in input ? input.secondArticle : ''),
+      ...('edition' in input && (input.edition === 'tr' || input.edition === 'en') && {edition: input.edition}),
+    };
+  } catch {
+    return emptyJourney;
+  }
+}

@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import unicodedata
 from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -18,6 +19,19 @@ REPORT = Path(__file__).resolve().parents[3] / "frontend/src/lib/civil-compariso
 REPORT_SHA256 = "132ecadd10b5bde4dfd60a44d84bce3d0d03e31e8df0fc2738c96dd5bf33232f"
 POLIS_CASE = REPORT.with_name("polis-case.json")
 POLIS_CASE_SHA256 = "ec209f97b88f8922d2268d7f747686147a4f5b6b9c9b467d10f1a1408dea72cb"
+
+UTC_MINUTE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z")
+
+
+def csv_period(value, interval):
+    if interval != "subdaily":
+        return date.fromisoformat(value)
+    if not UTC_MINUTE.fullmatch(value):
+        raise ValueError("invalid_periods")
+    moment = datetime.fromisoformat(value)
+    if moment > datetime.now(UTC):
+        raise ValueError("invalid_periods")
+    return moment
 
 
 class Extreme(BaseModel):
@@ -34,7 +48,7 @@ class CsvSummary(BaseModel):
     region: str = Field(pattern=r"(?:[A-Z]{2}|worldwide)")
     mode: Literal["topic", "event"]
     sha256: str = Field(pattern=r"[a-f0-9]{64}")
-    interval: Literal["daily", "weekly", "monthly", "yearly"]
+    interval: Literal["daily", "weekly", "monthly", "yearly", "subdaily"]
     observations: int = Field(ge=1, le=2000)
     observed: int = Field(ge=0, le=2000)
     missing: int = Field(ge=0, le=2000)
@@ -47,16 +61,20 @@ class CsvSummary(BaseModel):
     first: Extreme | None
     last: Extreme | None
     change: float | None = Field(ge=-100, le=100, allow_inf_nan=False)
+    geography_source: Literal["file", "owner_confirmed"] = "file"
+    reference_kind: Literal["original", "reconstructed"] = "original"
 
     @model_validator(mode="after")
     def coherent_summary(self):
-        term, start, end = self.scope()
-        first, last = date.fromisoformat(self.first_period), date.fromisoformat(self.last_period)
-        if first > last or last > end or first > end or last < start:
+        _, start, end = self.scope()
+        first, last = csv_period(self.first_period, self.interval), csv_period(self.last_period, self.interval)
+        first_day, last_day = (first.date(), last.date()) if self.interval == "subdaily" else (first, last)
+        if first > last or last_day > end or first_day > end or last_day < start:
             raise ValueError("invalid_periods")
         # The first exported bucket may overlap the requested start.
-        allowance = {"daily": 0, "weekly": 6, "monthly": 30, "yearly": 365}[self.interval]
-        if (start - first).days > allowance:
+        allowance = {"daily": 0, "weekly": 6, "monthly": 30, "yearly": 365, "subdaily": 0}[self.interval]
+        if (start - first_day).days > allowance or (self.interval == "subdaily"
+                and (self.geography_source != "owner_confirmed" or self.observations < 2)):
             raise ValueError("invalid_periods")
         if self.observed + self.missing + self.suppressed != self.observations or self.ambiguous_zero > self.observed:
             raise ValueError("invalid_counts")
@@ -68,7 +86,7 @@ class CsvSummary(BaseModel):
             if any(item is None for item in extremes):
                 raise ValueError("incomplete_summary")
             for item in extremes:
-                if not first <= date.fromisoformat(item.date) <= last or item.periods > self.observed:
+                if not first <= csv_period(item.date, self.interval) <= last or item.periods > self.observed:
                     raise ValueError("invalid_extreme")
             if not self.trough.value <= self.first.value <= self.peak.value or not self.trough.value <= self.last.value <= self.peak.value:
                 raise ValueError("invalid_extreme")
@@ -85,7 +103,7 @@ class CsvSummary(BaseModel):
     @staticmethod
     def scope_from_url(url, region):
         url = urlsplit(url)
-        if url.scheme != "https" or url.netloc != "trends.google.com" or url.path != "/trends/explore" or url.fragment:
+        if url.scheme != "https" or url.netloc != "trends.google.com" or url.path not in {"/trends/explore", "/explore"} or url.fragment:
             raise ValueError("invalid_source")
         params = parse_qs(url.query, keep_blank_values=True)
         if set(params) - {"date", "geo", "q", "hl", "cat", "gprop"} or any(len(v) != 1 for v in params.values()):
@@ -102,11 +120,13 @@ class CsvSummary(BaseModel):
             raise ValueError("invalid_scope")
         if not re.fullmatch(r"[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,3}", value("hl", "en")):
             raise ValueError("invalid_language_metadata")
-        term = terms[0]
-        if not 2 <= len(term) <= 120 or term.strip() != term or any(not (c.isalnum() or c in " '’-" or 0x300 <= ord(c) <= 0x36f) for c in term):
+        term = unicodedata.normalize("NFC", terms[0])
+        categories = {"L", "M", "N"}
+        if (not 2 <= len(term) <= 120 or term.strip() != term or unicodedata.category(term[0])[0] not in categories
+                or any(unicodedata.category(c)[0] not in categories and c not in " '’-" for c in term)):
             raise ValueError("invalid_query")
         start, end = map(date.fromisoformat, ranges[0].split(" "))
-        if start < date(2004, 1, 1) or (end - start).days < 29 or end >= datetime.now(UTC).date():
+        if start < date(2004, 1, 1) or end < start or end > datetime.now(UTC).date():
             raise ValueError("invalid_scope")
         return term, start, end
 

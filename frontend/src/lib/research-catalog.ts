@@ -1,4 +1,5 @@
 import {modes} from './trends-study.ts';
+import {researchMethods} from './research-journey-scope.ts';
 
 export const questions = ['reading', 'opinion', 'interest', 'text'] as const;
 export type Question = typeof questions[number];
@@ -64,7 +65,7 @@ export function makeCatalog(local: boolean, state: TrendsLocalStatus) {
 export type ResearchCatalog = ReturnType<typeof makeCatalog>;
 
 const permittedContext = {
-  research: {preset: ['explore', 'trends', 'text', 'pageviews', 'cross'], question: questions},
+  research: {preset: [...researchMethods, 'trends', 'text'], question: questions},
   catalog: {view: ['cases']},
   lab: {preset: ['community']},
 } as const;

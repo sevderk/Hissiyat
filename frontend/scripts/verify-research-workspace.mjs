@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const baseUrl = process.env.FRONTEND_BASE_URL ?? 'http://127.0.0.1:3084';
+const baseUrl = process.env.FRONTEND_BASE_URL ?? 'http://127.0.0.1:3086';
 const productionUrl = process.env.FRONTEND_PRODUCTION_URL;
 for (const url of [baseUrl, productionUrl].filter(Boolean)) {
   const parsed = new URL(url);
@@ -133,10 +133,13 @@ try {
     return await resultPath();
   }
   async function prepare(url, file) {
+    if (await evaluate('!!document.querySelector("#research-question")')) {
+      await type('#research-question', file === tableCompare ? 'career planning' : 'kurgusal araştırma');
+    }
     await type('#study-link', url);
-    await click('.study-inline button');
-    await waitFor(() => evaluate('!!document.querySelector(".study-preview")'), 'verified Explore link preview');
     await selectFixture(file);
+    await waitFor(() => evaluate('!!document.querySelector("[data-testid=explore-file-scope]")'), 'Explore file metadata');
+    await click('.study-inline button');
   }
 
   async function rejectedProvider(scenario) {
@@ -162,21 +165,21 @@ try {
 
     await open('/tr', 390);
     await click('.entry-hero .product-primary');
-    await waitFor(() => evaluate('!!document.querySelector(".entry-questions")'), 'B1 question chooser');
-    await click('.entry-questions a[href*="question=interest"]');
-    await click('[data-source=explore] .entry-action');
+    await waitFor(() => evaluate('!!document.querySelector("#research-question")'), 'question-first research entry');
+    await click('[data-method=explore]');
     await hydrated('#study-link');
+    await selectFixture(tableTr);
+    await waitFor(() => evaluate('!!document.querySelector("[data-testid=explore-file-scope]")'), 'file metadata');
     await type('#study-link', csvTr.replace('2025-02-16', '2025-01-10'));
     await key('Tab', 9);
     assert.ok(await evaluate('document.activeElement === document.querySelector(".study-inline button") && document.activeElement.matches(":focus-visible")'));
     await key('Enter', 13);
     assert.ok(await alert());
-    await prepare(csvTr, tableCompare);
+    await prepare(csvTr, tableTr);
     await click('.study-form button[type=submit]');
     const permission = await alert();
     assert.ok(permission.includes('yetkinizi'));
-    await click('.study-consent input');
-    await click('.study-form button[type=submit]');
+    await prepare(csvTr, tableCompare);
     const metadata = await alert();
     assert.notEqual(metadata, permission);
     await evaluate(`(() => {
@@ -186,19 +189,20 @@ try {
       input.files = files.files;
       input.dispatchEvent(new Event('change', {bubbles:true}));
     })()`);
-    await click('.study-form .product-actions button[type=button]');
     assert.notEqual(await alert(), metadata);
     await selectFixture(tableTr);
-    await click('.study-form .product-actions button[type=button]');
-    const draftPath = await waitFor(() => evaluate("location.pathname.match(/\\/research\\/[a-f0-9]{32}$/) && location.pathname"), 'saved draft identity');
+    await type('#study-link', csvTr);
+    await type('#research-question', 'kurgusal araştırma');
+    await waitFor(() => evaluate('!!document.querySelector("[data-testid=explore-file-scope]")'), 'correct file metadata');
+    await click('#topic-research .product-actions button[type=button]');
+    const draftId = await waitFor(() => evaluate('document.querySelector("#topic-research").dataset.draftId'), 'saved draft identity');
+    const draftPath = '/tr/research/' + draftId;
     await waitFor(() => evaluate('document.querySelector(".study-form [role=status]")?.textContent.includes("önizlemesi")'), 'saved draft preview');
     await type('#study-link', csvTr.replace('geo=TR', 'geo=US'));
     await click('.study-inline button');
-    await click('.study-form .product-actions button[type=button]');
-    assert.equal(await alert(), metadata);
-    assert.equal(await evaluate('location.pathname'), draftPath);
+    assert.match(await alert(), /coğrafya|ülke|uyuşmuyor|eşleşmiyor/i);
     await open(draftPath, 320);
-    await waitFor(() => evaluate('!!document.querySelector(".study-preview")'), 'restore draft scope');
+    await waitFor(() => evaluate('document.querySelector("#study-link")?.value'), 'restore draft scope');
     assert.equal(await evaluate('document.querySelector("#study-file").files.length'), 0);
     await selectFixture(tableTr);
     const first = await confirmAndRun();
@@ -955,10 +959,10 @@ try {
 
   async function w2Journey() {
     async function enterWiki(first, second, language = 'tr', dates = ['2025-10-01', '2025-10-31']) {
-      await open('/' + language + '/research?preset=pageviews');
+      await open('/' + language + '/research?preset=' + (second ? 'wiki-compare' : 'pageviews'));
+      await type('#research-question', second ? first + ' / ' + second : first);
       await type('#wiki-title', first);
       if (second) {
-        await click('#wiki-compare');
         await type('#wiki-second', second);
       }
       await type('#wiki-start', dates[0], true);
@@ -1048,14 +1052,15 @@ try {
   async function w2RealCsv() {
     await open('/tr/research?preset=explore');
     const scope = 'https://trends.google.com/trends/explore?date=2026-09-01%202026-10-31&geo=TR&q=yapay%20zeka&hl=en-US';
+    await type('#research-question', 'Yapay zekâ arama ilgisi');
     await type('#study-link', scope);
-    await click('.study-inline button');
     await hydrated('#study-file');
     const doc = await call('DOM.getDocument');
     const el = await call('DOM.querySelector', {nodeId: doc.root.nodeId, selector: '#study-file'});
     const file = realpathSync(process.env.HISSIYAT_W2_CSV);
     assert.equal(file.toLowerCase(), 'c:\\users\\asus\\downloads\\multitimeline.csv');
     await call('DOM.setFileInputFiles', {nodeId: el.nodeId, files: [file]});
+    await waitFor(() => evaluate('!!document.querySelector("[data-testid=explore-file-scope]")'), 'authentic file metadata');
     const path = await confirmAndRun();
     await waitFor(() => evaluate('!!document.querySelector("[data-testid=measured-window-comparison]")'), 'real CSV window analysis');
     const counts = await evaluate(`fetch('/api/research/runs/${path.split('/').at(-1)}').then(r=>r.json()).then(run=>{

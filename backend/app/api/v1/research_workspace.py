@@ -251,7 +251,7 @@ async def preview_wiki(request: Request, draft_id: str):
     try:
         resolved = await asyncio.to_thread(confirm_wiki_articles, wiki)
     except ResearchError as error:
-        return problem(error.status, error.code)
+        return problem(error.status, "wiki_provider_unavailable" if error.code == "provider_unavailable" else error.code)
     if access(request)[1] is not session or session.drafts.get(draft_id) is not draft or value.version != draft["version"]:
         return problem(409, "draft_changed")
     draft["wiki_preview"] = resolved
@@ -399,6 +399,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
                 "source", "term", "requested_geography", "start_month", "end_month", "measurement", "summary")},
                 "profile": profile.reference}
         sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope, CrossScope))
+                      else any(summary.observed >= 2 for summary in csv.summaries) if isinstance(scope, ExploreScope)
                       else response["status"] == "completed" if isinstance(scope, TextScope)
                       else bool(response["matches"]) if isinstance(scope, RelatedScope)
                       else any(item["status"] == "exploratory" for item in evidence))
@@ -409,7 +410,9 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
     except TextStudyError as error:
         outcome = {"status": "failed", "code": str(error)}
     except ResearchError as error:
-        outcome = {"status": "failed", "code": error.code}
+        code = ("wiki_provider_unavailable" if error.code == "provider_unavailable"
+                and isinstance(scope, (WikiPageviewScope, CrossScope)) else error.code)
+        outcome = {"status": "failed", "code": code}
     except ValueError:
         outcome = {"status": "failed", "code": "csv_scope_mismatch" if isinstance(scope, (ExploreScope, CrossScope)) else "invalid_response"}
     except Exception:
@@ -444,7 +447,7 @@ async def start_run(request: Request):
     scope = draft["scope"]
     wiki_preview = draft.get("wiki_preview")
     if isinstance(scope, CrossScope) and (not wiki_preview or value.mapping_confirmed is not True):
-        return problem(409, "wiki_preview_required")
+        return problem(409, "cross_mapping_required")
     if not isinstance(scope, CrossScope) and value.mapping_confirmed is not None:
         return problem(400, "invalid_input")
     if isinstance(scope, WikiPageviewScope) and scope.second_title and not wiki_preview:
@@ -475,6 +478,13 @@ async def start_run(request: Request):
         if ([line.region for line in value.csv.series] != csv_scope.regions or
                 any(summary.url != csv_scope.url for summary in value.csv.summaries)):
             return problem(422, "csv_scope_mismatch")
+        if isinstance(scope, CrossScope):
+            try:
+                cross_csv(scope, value.csv)
+            except ResearchError as error:
+                return problem(error.status, error.code)
+            except ValueError:
+                return problem(422, "csv_scope_mismatch")
     elif value.csv is not None:
         return problem(400, "invalid_input")
     # A draft revision is a single execution intent. Nothing yields between
@@ -547,7 +557,8 @@ async def list_runs(request: Request):
         ({"fictional": run["fictional"]} if "fictional" in run else {}) |
         {"term": (run["scope"]["terms"][0] if run["scope"]["terms"] else run["scope"]["day"])
          if run["source"] == "trends_simulation" else (run["scope"]["title"] + " / " + run["scope"]["second_title"])
-         if run["scope"].get("second_title") else run["scope"].get("term", run["scope"].get("title", run["scope"].get("question")))} for run in records]})
+         if run["scope"].get("second_title") else run["scope"].get("question")
+         or run["scope"].get("term", run["scope"].get("title"))} for run in records]})
 
 
 @router.get("/runs/{run_id}")

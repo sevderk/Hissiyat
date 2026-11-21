@@ -12,20 +12,18 @@ After installing the local frontend dependencies and backend virtual environment
 below, run from the repository root:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-workspace.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-workspace.ps1 -WithoutModel -PersistentHistory
 ```
 
-The launcher opens <http://127.0.0.1:3084/tr>. It verifies and reuses a healthy
-approved Qwen session on port 8091, or starts the existing verified local runtime
-and model if the port is free. It also verifies the backend and browser proxy
-before opening the workspace. Missing dependencies and incompatible listeners
-produce a specific error. Existing default development services can stay running
-on ports 3000 and 8000. Use `-WebPort`, `-ApiPort` or `-ModelPort` to choose other
-free loopback ports and `-NoOpenBrowser` for checks without opening a window.
-Use `-WithoutModel` to disable Qwen for the workspace, including when a model
-is already listening locally. Results, evidence and NMF remain available. To
-switch modes, restart that workspace or choose free `-WebPort` and `-ApiPort`
-values. Different web ports use separate Next.js development outputs.
+The canonical workspace opens at <http://127.0.0.1:3086/tr>. The launcher
+verifies the FastAPI workspace and its matching Next research proxy, and reports
+an incompatible listener without silently choosing another port. Use
+`-NoOpenBrowser` to validate startup without opening a window. Keep Qwen disabled
+for this research flow. With `-PersistentHistory`, a migrated local PostgreSQL
+database makes saved results available in the same browser profile. The
+launcher reports when the store is unavailable and research remains usable.
+Add `-RestartBackend` to restart this checkout's managed FastAPI process on
+the same URL. Unsaved results are lost during a backend restart.
 
 Choose **Choose a research question** to see which sources can answer it.
 **Sources** includes the prepared Pol.is and Civil Comments cases and the
@@ -51,9 +49,9 @@ a fictional CSV export and checks existing B0 restrictions. Set
 See the [B3 route and interaction matrix](docs/research-workspace.md#b3-chrome-acceptance)
 for the expanded stabilization and real-model checks.
 
-The launcher grants no live-provider permissions, configures the workspace
-backend independently of the project's `.env`, and works without Docker or PostgreSQL. It starts
-no downloads. Use `-MiniLmDirectory` only with an existing verified local MiniLM
+The launcher grants no new provider permissions and starts no downloads or
+database services. It reads the verified local database configuration only when
+`-PersistentHistory` is selected. Use `-MiniLmDirectory` only with an existing verified local MiniLM
 directory. Scoped provider runs remain separately configured as documented in
 [topic and event research](docs/topic-event-research.md). The launcher prints the
 location of local startup logs. Re-running it checks and reuses its healthy

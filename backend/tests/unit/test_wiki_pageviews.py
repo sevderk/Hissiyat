@@ -18,6 +18,7 @@ def row(day, views, **changes):
 @pytest.mark.parametrize("changes", [
     {"title": "Fictional|other"}, {"edition": "invalid"}, {"start": "2025-10-04"},
     {"start": "2015-06-30"}, {"start": "2025-02-30"}, {"end": "2026-12-12"},
+    {"question": " "}, {"question": "two\nlines"}, {"question": "x" * 241},
 ])
 def test_scope_rejects_invalid_input_before_transport(changes):
     with pytest.raises(ValidationError):
@@ -40,7 +41,8 @@ def test_resolution_requires_exact_article_or_documented_redirect():
 
 
 def test_gaps_are_distinct_from_observed_zeros_and_totals_remain_traceable():
-    scope = WikiPageviewScope.model_validate(SCOPE)
+    scope = WikiPageviewScope.model_validate(SCOPE | {"question": "maç"})
+    assert scope.question == "maç"
     points, summary = collect_points({"items": [row(3, 19), row(1, 0)]}, scope, "Fictional_article")
     assert points == [{"date": "2025-10-01", "value": 0, "status": "observed"},
                       {"date": "2025-10-02", "value": None, "status": "missing"},

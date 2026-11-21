@@ -2,6 +2,7 @@ import type {TrendPoint} from './trends-research';
 
 export type WikiPageviewScope = {
   source: 'wiki_pageviews'; edition: 'tr' | 'en'; title: string; start: string; end: string; second_title?: string | null;
+  question?: string | null;
 };
 
 export type WikiPageviewResult = {
@@ -63,6 +64,9 @@ export function matchesWikiResult(scope: WikiPageviewScope, data: WikiPageviewRe
 export const wikiCopy = {
   tr: {
     title: 'Wikipedia’da sayfa ilgisi', intro: 'Bir Wikipedia makalesinin seçtiğiniz dönemdeki günlük görüntüleme sayısını inceleyin.',
+    questionField: 'Araştırma sorusu veya konu', questionRequired: 'Araştırma sorusunu veya konuyu yazın.',
+    followSingle: 'Aynı makalenin önceki dönemdeki görüntülemeleri nasıl değişti?',
+    followComparison: 'İki makalenin görüntüleme farkı önceki dönemde de görüldü mü?',
     article: 'Tam makale başlığı', articleHelp: 'İlgili dilde Wikipedia’da görünen başlığı girin.',
     compare: 'İki makaleyi karşılaştır', second: 'İkinci makalenin tam başlığı', resolve: 'Makale başlıklarını doğrula',
     matched: 'Kullanılacak makaleler', compareRun: 'Bu iki makaleyi karşılaştır',
@@ -88,6 +92,9 @@ export const wikiCopy = {
   },
   en: {
     title: 'Wikipedia pageviews', intro: 'See how many daily views a Wikipedia article received in a period you choose.',
+    questionField: 'Research question or topic', questionRequired: 'Enter a research question or topic.',
+    followSingle: 'How did views of this article change in the preceding period?',
+    followComparison: 'Did the difference between the two articles also appear in the preceding period?',
     article: 'Exact article title', articleHelp: 'Enter the title shown on Wikipedia in the relevant language.',
     compare: 'Compare two articles', second: 'Exact title of the second article', resolve: 'Verify article titles',
     matched: 'Articles to use', compareRun: 'Compare these two articles',

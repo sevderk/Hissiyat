@@ -7,6 +7,7 @@ import {routing} from '@/i18n/routing';
 import {SourceCards} from '@/components/research-catalog';
 import {ResearchTopicFinder} from '@/components/research-topic-finder';
 import {ResearchWorkspaceForm} from '@/components/research-workspace-form';
+import {ResearchJourney} from '@/components/research-journey';
 import {questions} from '@/lib/research-catalog';
 import {getResearchCatalog, isLocalCatalogRequest} from '@/lib/research-catalog-server';
 import {researchCopy} from '@/lib/research-copy';
@@ -15,6 +16,7 @@ import {loadCivilArchive} from '@/lib/civil-archive-server';
 import {TrendsWorkbench} from '@/components/trends-workbench';
 import {modes} from '@/lib/trends-study';
 import {crossCopy} from '@/lib/cross-study';
+import {isResearchMethod} from '@/lib/research-journey-scope';
 
 export default async function ResearchPage({params, searchParams}: {
   params: Promise<{locale: string}>;
@@ -26,17 +28,18 @@ export default async function ResearchPage({params, searchParams}: {
   const {question, preset, collection, mode} = await searchParams;
   const copy = researchCopy[locale];
   const requestHeaders = await headers();
-  if (preset === 'explore' || preset === 'trends' || preset === 'text' || preset === 'pageviews' || preset === 'cross') {
+  if (isResearchMethod(preset) || preset === 'trends' || preset === 'text') {
     const local = isLocalCatalogRequest(requestHeaders);
     const {TopicResearch: topic, Product, ResultPresentation} = await getMessages();
     return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
-      <Link className="entry-link entry-back" href={preset === 'text' ? '/research?question=text' : preset === 'pageviews' ? '/research?question=reading' : '/research?question=interest'}>
-        ← {preset === 'text' ? copy.questions.text.label : preset === 'pageviews' ? copy.questions.reading.label : copy.research.importCrumb}
-      </Link>
+      {!isResearchMethod(preset) && <Link className="entry-link entry-back" href={preset === 'text' ? '/research?question=text' : '/research?question=interest'}>
+        ← {preset === 'text' ? copy.questions.text.label : copy.research.importCrumb}
+      </Link>}
       {local ? <NextIntlClientProvider messages={{TopicResearch: topic, Product, ResultPresentation}}>
-        <ResearchWorkspaceForm source={preset === 'pageviews' ? 'wiki_pageviews' : preset === 'cross' ? 'wiki_explore' : preset} copy={workspaceCopy[locale]}
-          preparedCivil={preset === 'text' && collection === 'civil'} />
-      </NextIntlClientProvider> : <header className="entry-title"><h1>{preset === 'cross' ? crossCopy[locale].title : copy.sources[preset].title}</h1><p>{copy.research.readOnly}</p></header>}
+        {isResearchMethod(preset) ? <ResearchJourney preset={preset} /> :
+          <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]} preparedCivil={preset === 'text' && collection === 'civil'} />}
+      </NextIntlClientProvider> : <header className="entry-title"><h1>{preset === 'cross' ? crossCopy[locale].title
+        : copy.sources[preset === 'wiki-compare' ? 'pageviews' : preset].title}</h1><p>{copy.research.readOnly}</p></header>}
     </main>;
   }
 
@@ -47,14 +50,30 @@ export default async function ResearchPage({params, searchParams}: {
   const simulations = manifest.sources.filter(source => source.question === active && source.tier === 'simulation' && source.next);
   const trends = manifest.sources.filter(source => source.id === 'trends' && active === 'interest');
   const savedPilot = active === 'text' && manifest.mode === 'local' && Boolean(await loadCivilArchive());
+  const startJourney = !active && manifest.mode === 'local';
+  const messages = startJourney ? await getMessages() : null;
+  const otherQuestions = !active && <>
+    <section id="questions" aria-labelledby="question-list-title">
+      <h2 id="question-list-title" className="entry-section-title">{copy.research.select}</h2>
+      <ul className="entry-questions">{questions.map(item => <li key={item}>
+        <Link href={{pathname: '/research', query: {question: item}, hash: '#compatible-sources'}}>
+          <strong>{copy.questions[item].title}</strong><span>{copy.questions[item].body}</span>
+        </Link>
+      </li>)}</ul>
+    </section>
+    <ResearchTopicFinder copy={copy.research} topics={copy.questions} local={manifest.mode === 'local'} />
+  </>;
   return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
-    <header className="entry-title">
+    {startJourney && messages ? <NextIntlClientProvider messages={{TopicResearch: messages.TopicResearch,
+      Product: messages.Product, ResultPresentation: messages.ResultPresentation}}>
+      <ResearchJourney />
+    </NextIntlClientProvider> : <header className="entry-title">
       <h1>{active ? copy.questions[active].title : copy.research.title}</h1>
       <p>{active ? copy.questions[active].body : copy.research.intro}</p>
       {active && <Link className="entry-link" href="/research">{copy.p1.changeQuestion}</Link>}
-    </header>
+    </header>}
     {manifest.mode === 'read_only' && <p className="entry-note">{copy.research.readOnly}</p>}
-    {manifest.mode === 'local' && (!active || active === 'interest' || active === 'reading') &&
+    {manifest.mode === 'local' && (active === 'interest' || active === 'reading') &&
       <p><Link className="entry-action" href="/research?preset=cross">{crossCopy[locale].title}</Link></p>}
     {active && <section id="compatible-sources" aria-labelledby="compatible-sources-title">
       <div className="entry-section-head"><h2 id="compatible-sources-title">{copy.p1.available}</h2></div>
@@ -74,16 +93,9 @@ export default async function ResearchPage({params, searchParams}: {
         <SourceCards sources={[...trends, ...simulations]} copy={copy} />
       </details>}
     </section>}
-    {!active && <>
-      <section id="questions" aria-labelledby="question-list-title">
-        <h2 id="question-list-title" className="entry-section-title">{copy.research.select}</h2>
-        <ul className="entry-questions">{questions.map(item => <li key={item}>
-          <Link href={{pathname: '/research', query: {question: item}, hash: '#compatible-sources'}}>
-            <strong>{copy.questions[item].title}</strong><span>{copy.questions[item].body}</span>
-          </Link>
-        </li>)}</ul>
-      </section>
-      <ResearchTopicFinder copy={copy.research} topics={copy.questions} local={manifest.mode === 'local'} />
-    </>}
+    {startJourney ? <details className="product-disclosure">
+      <summary>{locale === 'tr' ? 'Diğer araştırma yolları ve arşivler' : 'Other research paths and archives'}</summary>
+      {otherQuestions}
+    </details> : otherQuestions}
   </main>;
 }

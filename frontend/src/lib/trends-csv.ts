@@ -2,7 +2,7 @@ import {type TrendPoint, cadences} from './trends-research.ts';
 import {isExploreCountry} from './explore-geography.ts';
 
 export const maxTrendsCsvBytes = 256 * 1024;
-type Cadence = typeof cadences[number];
+type Cadence = typeof cadences[number] | 'subdaily';
 type ExportScope = {term: string; start: string; end: string; regions: string[]; url: string};
 export type TrendsExport = ExportScope & {
   source: 'google_trends_website_csv';
@@ -13,7 +13,8 @@ export type TrendsExport = ExportScope & {
 
 export class TrendsCsvError extends Error {
   readonly code: 'link' | 'scope' | 'file' | 'encoding' | 'format' | 'structure' | 'metadata' |
-    'periods' | 'values' | 'size' | 'parser';
+    'periods' | 'values' | 'size' | 'parser' | 'term_mismatch' | 'geography_mismatch' |
+    'date_mismatch' | 'geography_required' | 'link_encoding';
 
   constructor(code: TrendsCsvError['code']) {
     super(code);
@@ -21,7 +22,6 @@ export class TrendsCsvError extends Error {
   }
 }
 
-const DAY = 86400000;
 const layouts = [
   {category: 'Category: All categories', periods: {Day: 'daily', Week: 'weekly', Month: 'monthly', Year: 'yearly'},
     names: new Intl.DisplayNames('en-US', {type: 'region', fallback: 'none'}), worldwide: 'Worldwide'},
@@ -36,6 +36,11 @@ function canonicalDate(value: string): string | null {
   return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === value ? value : null;
 }
 
+function validTerm(term: string) {
+  return term.trim() === term && Array.from(term).length <= 120 &&
+    /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}'’ -]+$/u.test(term);
+}
+
 export function readExploreLink(input: string, today = new Date().toISOString().slice(0, 10)): ExportScope {
   let url: URL;
   try {
@@ -44,7 +49,7 @@ export function readExploreLink(input: string, today = new Date().toISOString().
   } catch {
     throw new TrendsCsvError('link');
   }
-  if (url.origin !== 'https://trends.google.com' || url.pathname !== '/trends/explore' ||
+  if (url.origin !== 'https://trends.google.com' || !['/trends/explore', '/explore'].includes(url.pathname) ||
       url.username || url.password || url.hash ||
       [...url.searchParams.keys()].some(key => !allowedParams.has(key) || url.searchParams.getAll(key).length !== 1)) {
     throw new TrendsCsvError('link');
@@ -53,11 +58,11 @@ export function readExploreLink(input: string, today = new Date().toISOString().
   if ((params.get('cat') ?? '0') !== '0' || (params.get('gprop') ?? '') !== '' ||
       !/^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,3}$/.test(params.get('hl') ?? 'en')) throw new TrendsCsvError('scope');
 
-  const terms = (params.get('q') ?? '').split(',');
+  const query = params.get('q') ?? '';
+  if (/%[0-9a-f]{2}/i.test(query)) throw new TrendsCsvError('link_encoding');
+  const terms = query.normalize('NFC').split(',');
   const term = terms[0];
-  if (terms.length > 2 || terms.some(other => other !== term) ||
-      term.trim() !== term || term.length < 2 || term.length > 120 ||
-      !/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}'’ -]+$/u.test(term)) throw new TrendsCsvError('scope');
+  if (terms.length > 2 || terms.some(other => other !== term) || !validTerm(term)) throw new TrendsCsvError('scope');
 
   const regions = (params.get('geo') ?? '').split(',').map(code => code || 'worldwide');
   if (regions.length !== terms.length || new Set(regions).size !== regions.length ||
@@ -66,9 +71,20 @@ export function readExploreLink(input: string, today = new Date().toISOString().
   const dates = (params.get('date') ?? '').split(',');
   const [start, end, ...extra] = dates[0].split(' ');
   if ((dates.length !== 1 && dates.length !== terms.length) || dates.some(range => range !== dates[0]) ||
-      extra.length || !canonicalDate(start) || !canonicalDate(end) || start < '2004-01-01' || end >= today ||
-      Date.parse(end) - Date.parse(start) < 29 * DAY) throw new TrendsCsvError('scope');
+      extra.length || !canonicalDate(start) || !canonicalDate(end) || start < '2004-01-01' || end > today ||
+      end < start) throw new TrendsCsvError('scope');
   return {term, start, end, regions, url: url.href};
+}
+
+export function buildExploreLink({term, start, end, region, language}: {
+  term: string; start: string; end: string; region: string; language?: 'tr' | 'en';
+}, today?: string): string {
+  const url = new URL('https://trends.google.com/trends/explore');
+  url.searchParams.set('q', term.normalize('NFC'));
+  url.searchParams.set('date', `${start} ${end}`);
+  url.searchParams.set('geo', region === 'worldwide' ? '' : region);
+  if (language) url.searchParams.set('hl', language);
+  return readExploreLink(url.href, today).url;
 }
 
 function readRow(line: string): string[] {
@@ -100,6 +116,15 @@ function nextPeriod(value: string, interval: Cadence) {
   return next.toISOString().slice(0, 10);
 }
 
+function minuteTimestamp(value: string, now: number) {
+  const timestamp = Date.parse(value);
+  if (!/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/.test(value) || !Number.isFinite(timestamp) ||
+      new Date(timestamp).toISOString().replace('.000Z', 'Z') !== value || timestamp > now) {
+    throw new TrendsCsvError('periods');
+  }
+  return timestamp;
+}
+
 function point(date: string, raw: string): TrendPoint {
   if (raw === '') return {date, value: null, status: 'missing'};
   if (raw === '<1') return {date, value: null, status: 'suppressed'};
@@ -107,12 +132,23 @@ function point(date: string, raw: string): TrendPoint {
   return {date, value: Number(raw), status: 'observed'};
 }
 
-function columnMatches(column: string, term: string, region: string, layout: typeof layouts[number]) {
-  const area = region === 'worldwide' ? layout.worldwide : layout.names.of(region);
-  const label = column.normalize('NFC');
-  const query = term.normalize('NFC');
-  return label === `${query}: (${area})` ||
-    (layout === layouts[0] && region === 'TR' && label === `${query}: (Turkey)`);
+type Layout = typeof layouts[number];
+const countries = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ').flatMap(first =>
+  Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', second => first + second)).filter(isExploreCountry);
+const regionNames = new Map<Layout, Map<string, string>>();
+
+function columnRegion(area: string, layout: Layout) {
+  let names = regionNames.get(layout);
+  if (!names) {
+    names = new Map([[layout.worldwide, 'worldwide']]);
+    for (const region of countries) {
+      const name = layout.names.of(region)?.normalize('NFC');
+      if (name) names.set(name, names.has(name) ? '' : region);
+    }
+    if (layout === layouts[0]) names.set('Turkey', 'TR');
+    regionNames.set(layout, names);
+  }
+  return names.get(area);
 }
 
 export function decodeTrendsCsv(bytes: ArrayBuffer): string {
@@ -123,36 +159,83 @@ export function decodeTrendsCsv(bytes: ArrayBuffer): string {
   }
 }
 
-export function importTrendsCsv(csv: string, scope: ExportScope): TrendsExport {
+function readCsv(csv: string) {
   if (csv.length > maxTrendsCsvBytes || new TextEncoder().encode(csv).length > maxTrendsCsvBytes) throw new TrendsCsvError('size');
   if (/[\0\u202a-\u202e\u2066-\u2069]/.test(csv)) throw new TrendsCsvError('format');
   const lines = csv.replace(/^\uFEFF/, '').replace(/(?:\r?\n)+$/, '').split(/\r?\n/);
-  const category = readRow(lines[0].normalize('NFC'));
-  const layout = layouts.find(item => category.length === 1 && item.category === category[0]);
-  if (!layout) throw new TrendsCsvError('structure');
-  const headerIndex = lines.findIndex((line, index) => index > 0 && line !== '');
-  if (headerIndex === -1) throw new TrendsCsvError('structure');
-  const [dateColumn, ...columns] = readRow(lines[headerIndex].normalize('NFC'));
-  const periods: Record<string, Cadence> = layout.periods;
+  const first = readRow(lines[0].normalize('NFC'));
+  const timeHeader = first[0] === 'Time' && first.length === 2;
+  const layout = layouts.find(item => first.length === 1 && item.category === first[0]);
+  if (!timeHeader && !layout) throw new TrendsCsvError('structure');
+  const headerIndex = timeHeader ? 0 : lines.findIndex((line, index) => index > 0 && line !== '');
+  if (headerIndex < 0) throw new TrendsCsvError('structure');
+  const [dateColumn, ...columns] = headerIndex === 0 ? first : readRow(lines[headerIndex].normalize('NFC'));
+  const periods: Record<string, Cadence> = layout?.periods ?? {Time: 'daily'};
   if (!Object.hasOwn(periods, dateColumn) || !columns.length) throw new TrendsCsvError('structure');
-  const interval = periods[dateColumn];
-  if (columns.length !== scope.regions.length || columns.some((column, index) =>
-    !columnMatches(column, scope.term, scope.regions[index], layout))) throw new TrendsCsvError('metadata');
+  const terms: string[] = [];
+  const regions: string[] | null = layout ? [] : null;
+  for (const column of columns) {
+    if (!layout) {
+      terms.push(column);
+      continue;
+    }
+    const match = /^(.+): \((.+)\)$/.exec(column);
+    if (!match) throw new TrendsCsvError('metadata');
+    const region = columnRegion(match[2], layout);
+    if (!region) throw new TrendsCsvError('geography_mismatch');
+    regions!.push(region);
+    terms.push(match[1]);
+  }
+  const term = terms[0];
+  if (!validTerm(term)) throw new TrendsCsvError('metadata');
+  if (terms.some(other => other !== term)) throw new TrendsCsvError('term_mismatch');
+  if (regions && (new Set(regions).size !== regions.length || (regions.length > 1 && regions.includes('worldwide')))) {
+    throw new TrendsCsvError('geography_mismatch');
+  }
 
   const rows = lines.slice(headerIndex + 1);
-  if (rows.length === 0) throw new TrendsCsvError('structure');
+  if (rows.length < (timeHeader ? 2 : 1)) throw new TrendsCsvError('structure');
   if (rows.length > 2000) throw new TrendsCsvError('size');
-  const series = scope.regions.map(region => ({region, points: [] as TrendPoint[]}));
+  const interval = timeHeader && readRow(rows[0])[0].includes('T') ? 'subdaily' : periods[dateColumn];
+  const points: TrendPoint[][] = columns.map(() => []);
+  const now = Date.now();
   let previous = '';
+  let previousTime: number | undefined;
+  let stepMinutes: number | undefined;
   for (const row of rows) {
     const [dateText, ...values] = readRow(row);
     if (values.length !== columns.length) throw new TrendsCsvError('format');
-    const date = periodStart(dateText, interval);
-    if (date > scope.end || nextPeriod(date, interval) <= scope.start) throw new TrendsCsvError('metadata');
-    if (previous && nextPeriod(previous, interval) !== date) throw new TrendsCsvError('periods');
-    values.forEach((value, index) => series[index].points.push(point(date, value)));
+    const date = interval === 'subdaily' ? dateText : periodStart(dateText, interval);
+    if (interval === 'subdaily') {
+      const time = minuteTimestamp(date, now);
+      if (previousTime !== undefined) {
+        const step = (time - previousTime) / 60_000;
+        if (step <= 0 || step >= 1_440 || (stepMinutes !== undefined && stepMinutes !== step)) throw new TrendsCsvError('periods');
+        stepMinutes = step;
+      }
+      previousTime = time;
+    } else if (previous && nextPeriod(previous, interval) !== date) throw new TrendsCsvError('periods');
+    values.forEach((value, index) => points[index].push(point(date, value)));
     previous = date;
   }
+  return {term, regions, interval, start: points[0][0].date, end: previous, observations: rows.length,
+    usable: points[0].filter(item => item.status === 'observed' && item.value !== 0).length, stepMinutes, points};
+}
+
+export function inspectTrendsCsv(csv: string) {
+  const {term, regions, interval, start, end, observations, usable, stepMinutes} = readCsv(csv);
+  return {term, regions, interval, start, end, observations, usable, ...(stepMinutes === undefined ? {} : {stepMinutes})};
+}
+
+export function importTrendsCsv(csv: string, scope: ExportScope, options?: {allowUnlabelledGeography?: boolean}): TrendsExport {
+  const {term, regions, interval, start, end, points} = readCsv(csv);
+  if (term !== scope.term.normalize('NFC')) throw new TrendsCsvError('term_mismatch');
+  if (regions ? regions.length !== scope.regions.length || regions.some((region, index) => region !== scope.regions[index])
+    : scope.regions.length !== 1) throw new TrendsCsvError('geography_mismatch');
+  if (!regions && !options?.allowUnlabelledGeography) throw new TrendsCsvError('geography_required');
+  const beforeScope = interval === 'subdaily' ? start.slice(0, 10) < scope.start : nextPeriod(start, interval) <= scope.start;
+  if (beforeScope || end.slice(0, 10) > scope.end) throw new TrendsCsvError('date_mismatch');
+  const series = scope.regions.map((region, index) => ({region, points: points[index]}));
   return {...scope, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100', interval, series};
 }
 

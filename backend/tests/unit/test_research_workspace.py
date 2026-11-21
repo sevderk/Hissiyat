@@ -88,7 +88,7 @@ def test_workspace_protocol_identifies_local_instance_without_a_session():
         capability = first.get(ROOT + "/capabilities", headers=LOCAL)
         data = capability.json()
         assert capability.status_code == 200
-        assert data["workspace_protocol"] == "research-workspace-v5"
+        assert data["workspace_protocol"] == "research-workspace-v6"
         assert len(data["workspace_instance"]) == 32
         assert data == first.get(ROOT + "/capabilities", headers=LOCAL).json()
         assert data["workspace_instance"] != second.get(ROOT + "/capabilities", headers=LOCAL).json()["workspace_instance"]
@@ -106,7 +106,7 @@ def test_cross_run_requires_scope_confirmation_and_correct_csv(monkeypatch):
     monkeypatch.setattr("app.api.v1.research_workspace.confirm_wiki_articles", resolve)
     monkeypatch.setattr("app.api.v1.research_workspace.run_wiki_pageviews", views)
     explore, sample = csv_input("fictional", "a")
-    scope = {"source": "wiki_explore", "question": "Fictional comparison",
+    scope = {"source": "wiki_explore", "question": "maç",
              "wiki": {"source": "wiki_pageviews", "edition": "tr", "title": "Fictional article",
                       "start": "2026-09-01", "end": "2026-09-03"}, "explore": explore}
     with client() as local:
@@ -114,11 +114,11 @@ def test_cross_run_requires_scope_confirmation_and_correct_csv(monkeypatch):
         response = local.patch(f"{ROOT}/drafts/{current['id']}", headers=headers, json={"version": current["version"],
                                "scope": scope | {"wiki": scope["wiki"] | {"start": "2026-08-31"}}})
         assert response.json()["code"] == "cross_scope_mismatch"
-        assert start(local, current, headers, csv=sample, mapping_confirmed=True).json()["code"] == "wiki_preview_required"
+        assert start(local, current, headers, csv=sample, mapping_confirmed=True).json()["code"] == "cross_mapping_required"
         resolve.assert_not_called()
         assert local.post(f"{ROOT}/drafts/{current['id']}/wiki-preview", headers=headers,
                           json={"version": current["version"]}).json() == resolved
-        assert start(local, current, headers, csv=sample).json()["code"] == "wiki_preview_required"
+        assert start(local, current, headers, csv=sample).json()["code"] == "cross_mapping_required"
         invalid = deepcopy(sample)
         invalid["summaries"][0]["sha256"] = "b" * 64
         assert start(local, current, headers, csv=invalid, mapping_confirmed=True).json()["code"] == "csv_file_changed"
@@ -130,6 +130,57 @@ def test_cross_run_requires_scope_confirmation_and_correct_csv(monkeypatch):
         save = local.post(f"{ROOT}/runs/{run['id']}/save", json={"permission": True},
                           headers=headers | {HISTORY_HEADER: "f" * 64})
         assert save.status_code == 503 and save.json()["code"] == "history_disabled"
+        assert "saved_at" not in read(local, run, headers).json()
+
+        wider = scope | {"wiki": scope["wiki"] | {"end": "2026-09-04"}}
+        other, owner = draft(local, wider)
+        assert local.post(f"{ROOT}/drafts/{other['id']}/wiki-preview", headers=owner,
+                          json={"version": other["version"]}).status_code == 200
+        outside = start(local, other, owner, csv=sample, mapping_confirmed=True)
+        assert outside.status_code == 422 and outside.json()["code"] == "cross_csv_dates"
+        views.assert_called_once()
+
+
+@pytest.mark.parametrize(("provider_code", "expected"), [
+    ("wiki_article_unsupported", "wiki_article_unsupported"),
+    ("provider_unavailable", "wiki_provider_unavailable"),
+])
+def test_cross_wiki_identity_failure_is_independent_of_trends(monkeypatch, provider_code, expected):
+    from app.core.research import ResearchError
+
+    resolve = Mock(side_effect=ResearchError(provider_code, 422 if provider_code.startswith("wiki_") else 503))
+    graph = Mock(side_effect=AssertionError("A cross-source run never uses the official Google API"))
+    monkeypatch.setattr("app.api.v1.research_workspace.confirm_wiki_articles", resolve)
+    monkeypatch.setattr("app.api.v1.research_workspace.run_workspace_trends", graph)
+    explore, _ = csv_input("maç", "a")
+    scope = {"source": "wiki_explore", "question": "maç",
+             "wiki": {"source": "wiki_pageviews", "edition": "tr", "title": "Fictional article",
+                      "start": "2026-09-01", "end": "2026-09-03"}, "explore": explore}
+    with client() as local:
+        current, headers = draft(local, scope)
+        response = local.post(f"{ROOT}/drafts/{current['id']}/wiki-preview", headers=headers,
+                              json={"version": current["version"]})
+        assert response.json()["code"] == expected
+        resolve.assert_called_once()
+        graph.assert_not_called()
+
+
+def test_explore_attested_geography_is_not_promoted_to_verified_evidence():
+    browse, sample = csv_input("türkiye", "a")
+    scope = browse | {"question": "türkiye", "geography_source": "owner_confirmed", "reference_kind": "reconstructed"}
+    with client(workspace_persistence=True) as local:
+        current, headers = draft(local, scope)
+        wrong = wait(local, start(local, current, headers, csv=sample).json(), headers)
+        assert wrong["code"] == "csv_scope_mismatch"
+        updated, headers = draft(local, scope, headers)
+        sample["summaries"][0].update(geography_source="owner_confirmed", reference_kind="reconstructed")
+        run = wait(local, start(local, updated, headers, csv=sample).json(), headers)
+        assert run["status"] == "completed" and run["evidence"] == []
+        assert run["scope"]["geography_source"] == "owner_confirmed"
+        from app.core.workspace_history import HISTORY_HEADER
+        failure = local.post(f"{ROOT}/runs/{run['id']}/save", json={"permission": True},
+                             headers=headers | {HISTORY_HEADER: "e" * 64})
+        assert failure.status_code == 503 and failure.json()["code"] == "history_unavailable"
         assert "saved_at" not in read(local, run, headers).json()
 
 

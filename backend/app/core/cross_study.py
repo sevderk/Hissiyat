@@ -15,6 +15,8 @@ def cross_csv(scope, csv):
     if data["interval"] != "daily":
         raise ResearchError("cross_daily_required", 422)
     points = data["series"][0]["points"]
+    if scope.wiki.start < points[0]["date"] or scope.wiki.end > points[-1]["date"]:
+        raise ResearchError("cross_csv_dates", 422)
     if not any(scope.wiki.start <= item["date"] <= scope.wiki.end and usable(item, EXPLORE) is not None
                for item in points):
         raise ResearchError("cross_no_overlap", 422)

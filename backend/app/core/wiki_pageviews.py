@@ -37,6 +37,7 @@ class WikiPageviewScope(BaseModel):
     edition: Literal["en", "tr"]
     title: str
     second_title: str | None = None
+    question: str | None = Field(default=None, min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
     start: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     end: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
@@ -44,6 +45,13 @@ class WikiPageviewScope(BaseModel):
     @classmethod
     def validate_title(cls, value):
         return article_title(value) if value is not None else None
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("question_required")
+        return value
 
     @model_validator(mode="after")
     def validate_window(self):
