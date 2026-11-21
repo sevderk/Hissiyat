@@ -35,6 +35,14 @@ test('read-only view offers prepared cases without private execution actions', (
   assert.equal(result.trends.execution, 'read_only');
 });
 
+test('Wikimedia is a distinct local workflow and language switching retains its form', () => {
+  const local = makeCatalog(true, 'unknown').sources.find(item => item.id === 'pageviews');
+  assert.equal(local.status, 'ready');
+  assert.equal(local.next, '/research?preset=pageviews');
+  assert.equal(makeCatalog(false, 'read_only').sources.find(item => item.id === 'pageviews').next, null);
+  assert.equal(navigationContext('/research', new URLSearchParams('preset=pageviews'), '').query.preset, 'pageviews');
+});
+
 test('language navigation keeps only the route-specific context and public anchors', () => {
   const search = new URLSearchParams('view=cases&question=text&preset=untrusted&token=fictional');
   assert.deepEqual(navigationContext('/research', search, '#compatible-sources'), {

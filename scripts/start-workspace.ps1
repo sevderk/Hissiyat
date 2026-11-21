@@ -9,7 +9,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v2'
+$protocol = 'research-workspace-v3'
 $useDefaultPorts = !$PSBoundParameters.ContainsKey('WebPort') -and !$PSBoundParameters.ContainsKey('ApiPort')
 if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
     throw 'Web, API and model ports must be different.'
@@ -170,6 +170,6 @@ if (Test-Listening $WebPort) {
 }
 
 Write-Host "Hissiyat is ready: $webOrigin/tr"
-Write-Host 'Trends CSV, verified cases and simulations are available. This launcher grants no live provider permits.'
+Write-Host 'Wikimedia pageviews, Trends CSV, verified cases and simulations are available. No Google Trends live permit is granted.'
 Write-Host "Logs for services started now: $logs"
 if (!$NoOpenBrowser) { Start-Process "$webOrigin/tr" }

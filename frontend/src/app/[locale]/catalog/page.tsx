@@ -18,6 +18,7 @@ export default async function CatalogPage({params, searchParams}: {
   const copy = researchCopy[locale];
   const manifest = await getResearchCatalog(await headers());
   const cases = manifest.sources.filter(source => source.tier === 'available');
+  const live = manifest.sources.filter(source => source.tier === 'live');
   const files = manifest.sources.filter(source => source.tier === 'file');
   const optional = manifest.sources.filter(source => source.tier === 'pending' || source.tier === 'simulation');
   return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
@@ -28,6 +29,8 @@ export default async function CatalogPage({params, searchParams}: {
       <Link href="/catalog?view=cases" aria-current={casesOnly ? 'page' : undefined}>{copy.catalog.casesTitle}</Link>
     </nav>
     {casesOnly ? <SourceCards copy={copy} sources={cases} /> : <>
+      <div className="entry-section-head"><h2>{copy.kind.official}</h2></div>
+      <SourceCards copy={copy} sources={live} />
       <div className="entry-section-head"><h2>{copy.kind.user_file}</h2></div>
       <SourceCards copy={copy} sources={files} />
       <div className="entry-section-head"><h2>{copy.catalog.casesTitle}</h2></div>

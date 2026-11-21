@@ -877,7 +877,84 @@ try {
       : 'PASS T2 repair in TR/EN: recorded scope, invalid range, date-free comparison and related queries, series, reload, history and clear Next dev tools');
   }
 
-  if (process.env.HISSIYAT_T2_REPAIR === '1') await repairJourney();
+  async function liveWikiJourney() {
+    async function edition(value) {
+      await hydrated('#wiki-edition');
+      await evaluate(`(() => {
+        const select = document.querySelector('#wiki-edition');
+        select.value = ${JSON.stringify(value)};
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+      })()`);
+    }
+    async function result(expectedTitle, expectedEdition, file) {
+      await click('#wiki-pageviews button[type=submit]');
+      const path = await resultPath();
+      await waitFor(() => evaluate('!!document.querySelector("#wiki-pageviews-result,main .study-error")'), 'Wikimedia result');
+      const error = await evaluate('document.querySelector("main .study-error")?.textContent');
+      assert.ok(!error, error);
+      const run = await evaluate(`fetch('/api/research/runs/${path.split('/').at(-1)}').then(reply=>reply.json())`, true);
+      assert.equal(run.result.kind, 'wiki_pageviews');
+      const data = run.result.data;
+      assert.equal(data.title, expectedTitle);
+      assert.equal(data.edition, expectedEdition);
+      assert.equal(data.source, 'wikimedia_analytics');
+      assert.equal(data.measurement, 'article_pageviews');
+      assert.equal(data.points.length, 31);
+      const values = data.points.filter(point => point.status === 'observed').map(point => point.value);
+      assert.ok(values.length > 0 && values.every(Number.isSafeInteger));
+      assert.equal(data.summary.total, values.reduce((sum, value) => sum + value, 0));
+      assert.equal(data.summary.peak_views, Math.max(...values));
+      assert.equal(data.summary.observed_days, values.length);
+      assert.deepEqual(run.evidence, []);
+      assert.match(await evaluate('document.querySelector("[aria-labelledby=wiki-pageviews-result] header").textContent'), /Wikimedia Analytics API/);
+      assert.equal(await evaluate('document.querySelector("[aria-labelledby=wiki-pageviews-result] .trend-plot svg")?.getAttribute("aria-label")'),
+        path.startsWith('/tr/') ? 'Günlük sayfa görüntülemeleri (UTC)' : 'Daily pageviews (UTC)');
+      assert.ok(await evaluate("!![...document.querySelectorAll('.result-details a')].find(link => link.href.startsWith('https://wikimedia.org/api/rest_v1/metrics/pageviews'))"));
+      await hydrated('#wiki-chart-day');
+      await evaluate('document.querySelector("#wiki-chart-day").focus()');
+      await key('ArrowRight', 39);
+      await waitFor(() => evaluate('document.querySelector("#wiki-chart-day").value === "1"'), 'keyboard chart interaction');
+      await shot(file);
+      console.log(JSON.stringify({source: data.source, edition: data.edition, title: data.title, page_id: data.page_id,
+        start: data.start, end: data.end, api_url: data.api_url, summary: data.summary, run: path}));
+      return {path, data};
+    }
+    await open('/tr', 1440);
+    await click('.entry-paths a[href*="preset=pageviews"]');
+    await type('#wiki-title', 'Solar energy');
+    await edition('en');
+    await type('#wiki-start', '2025-10-01', true);
+    await type('#wiki-end', '2025-09-30', true);
+    const prior = requests.filter(url => url.includes('/api/research/runs')).length;
+    await click('#wiki-pageviews button[type=submit]');
+    assert.equal(await alert(), 'Bitiş günü başlangıç gününden sonra olmalı.');
+    assert.equal(requests.filter(url => url.includes('/api/research/runs')).length, prior);
+    await shot('wiki-invalid-tr');
+    await type('#wiki-end', '2025-10-31', true);
+    const first = await result('Solar energy', 'en', 'wiki-solar-tr');
+    await click('.product-header a[lang=en]');
+    const firstEnglish = '/en' + first.path.slice(3);
+    await waitFor(() => evaluate(`location.pathname === ${JSON.stringify(firstEnglish)} && !!document.querySelector("#wiki-pageviews-result")`), 'translated actual result');
+    await call('Page.reload');
+    await waitFor(() => evaluate('!!document.querySelector("#wiki-pageviews-result")'), 'same actual result after reload');
+    await shot('wiki-solar-en');
+    await click('.result-next a[href*="preset=pageviews"]');
+    await type('#wiki-title', 'Yanardağ');
+    await edition('tr');
+    await type('#wiki-start', '2025-10-01', true);
+    await type('#wiki-end', '2025-10-31', true);
+    const second = await result('Yanardağ', 'tr', 'wiki-volcano-en');
+    assert.notEqual(first.data.summary.total, second.data.summary.total);
+    assert.notDeepEqual(first.data.points.map(point => point.value), second.data.points.map(point => point.value));
+    await open('/en/results', 390);
+    await click(`.study-history a[href="${firstEnglish}"]`);
+    await waitFor(() => evaluate('!!document.querySelector("#wiki-pageviews-result")'), 'first actual result from history');
+    assert.equal(await evaluate('location.pathname'), firstEnglish);
+    console.log('PASS live Wikimedia for two titles, invalid range without submission, provenance, keyboard, locale, reload and session history');
+  }
+
+  if (process.env.HISSIYAT_LIVE_WIKI === '1') await liveWikiJourney();
+  else if (process.env.HISSIYAT_T2_REPAIR === '1') await repairJourney();
   else if (process.env.HISSIYAT_T2) await relatedJourney(process.env.HISSIYAT_T2);
   else if (process.env.HISSIYAT_T1) await apiFirstJourney(process.env.HISSIYAT_T1);
   else if (process.env.HISSIYAT_P1 === '1') await productJourneys();

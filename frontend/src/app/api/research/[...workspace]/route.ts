@@ -9,7 +9,7 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v2';
+const workspaceProtocol = 'research-workspace-v3';
 const id = '[a-f0-9]{32}';
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),

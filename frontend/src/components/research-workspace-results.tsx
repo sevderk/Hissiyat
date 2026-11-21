@@ -16,6 +16,8 @@ import {projectEvidencePackage, type EvidencePackage} from '@/lib/research-inter
 import {workspaceMessage, workspaceRequest, type Draft, type Run, type RunItem, type WorkspaceCopy} from '@/lib/research-workspace';
 import {TextStudyResult} from './text-study';
 import {textCopy} from '@/lib/text-study';
+import {wikiCopy} from '@/lib/wiki-pageviews';
+import {WikiPageviewsResult} from './wiki-pageviews';
 
 function formatDate(value: string, locale: string, dateStyle: 'short' | 'medium' = 'medium') {
   return new Intl.DateTimeFormat(locale, {dateStyle, timeZone: 'UTC'}).format(new Date(value));
@@ -45,7 +47,8 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
       : !items.length ? <p className="entry-note">{copy.empty}</p>
       : <ul className="entry-source-list study-history">{items.map(item => <li className="entry-source" key={item.id}>
         <div className="entry-source-copy">
-          <p className="entry-meta">{item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV'
+          <p className="entry-meta">{item.source === 'wiki_pageviews' ? wikiCopy[locale === 'tr' ? 'tr' : 'en'].source
+            : item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV'
             : item.source === 'trends_simulation' || item.fictional ? trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'].fiction
             : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
           <h2><Link className="entry-link" href={'/results/' + item.id}>{item.source === 'text'
@@ -188,6 +191,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
       {run.result.kind === 'trends_related' && run.scope.source === 'trends_related' &&
         <TrendsRelatedResult result={run.result.data} scope={run.scope} copy={copy} />}
       {run.result.kind === 'text' && run.scope.source === 'text' && <TextStudyResult scope={run.scope} result={run.result.data} />}
+      {run.result.kind === 'wiki_pageviews' && run.scope.source === 'wiki_pageviews' &&
+        <WikiPageviewsResult key={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&
         <TrendsStudyResultView scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'simulation' && (localSimulation && simulationEvidence

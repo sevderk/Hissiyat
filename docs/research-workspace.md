@@ -2,6 +2,68 @@
 
 ## Run research
 
+### Wikipedia pageviews
+
+Run `.\scripts\start-workspace.ps1 -WithoutModel` from the project root.
+The verified browser address is
+[http://127.0.0.1:3084/tr](http://127.0.0.1:3084/tr). Use the address printed
+by the launcher if the port is already occupied by an incompatible
+workspace. Select **Wikipedia pageviews**, enter the exact title from
+the selected Turkish or English edition, choose 2–90 days, and run.
+The window is inclusive in UTC and starts no earlier than 2015-07-01.
+Hissiyat imposes the 90-day limit and a two-day availability buffer.
+
+The backend first checks the title, article namespace and any documented
+normalization or redirect via the official
+[MediaWiki Action API](https://www.mediawiki.org/wiki/API:Query). It then
+requests the resolved page's daily counts, `all-access/user`, from the
+[Wikimedia Analytics API](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/reference/page-views.html#_get-number-of-page-views-for-a-page).
+It makes those two GETs in sequence with an identifying User-Agent and
+does not follow HTTP redirects or retry provider errors. Invalid
+windows stop locally. Missing titles and disambiguation pages cannot
+be replaced by a fuzzy search result.
+
+The chart and summary use exact pageview counts. The total covers only
+days returned by Wikimedia. Missing dates appear as gaps, distinct
+from observed zero. The peak is the greatest reported daily count,
+with the earliest date used for ties. Redirect aliases are not added to
+the canonical article's series. The current title is resolved at run
+time, so a historical rename can affect coverage. A view count measures
+page requests. It does not identify readers, their location, search
+interest or opinions. [Wikimedia's definition](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/concepts/page-views.html).
+
+Only the title, language edition and dates are sent to Wikimedia. No
+article text or user records are retrieved. Validated aggregates and
+provenance stay in the existing bounded in-memory session. The source
+links identify the article and exact analytics query. The Analytics
+data is [CC0 1.0](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html).
+No provider key, database or AI interpretation is needed. This flow
+does not change Google Trends eligibility.
+
+#### Live verification on 2026-11-21
+
+The original GDELT DOC 2.0 `TimelineVolRaw` request for `"solar energy"`
+over the last seven days returned HTTP 429 without a Retry-After header.
+It was not retried. Wikimedia's article lookup and per-article analytics
+both returned HTTP 200. In Chrome on the normal launcher address, both of
+these user-entered scopes produced validated results. No sample data was
+substituted.
+
+| Article and edition | UTC window | Returned days | Total pageviews | Peak daily count |
+| --- | --- | ---: | ---: | --- |
+| Solar energy, English | 2025-10-01 to 2025-10-31 | 31 | 12,759 | 683 on 2025-10-14 |
+| Yanardağ, Turkish | 2025-10-01 to 2025-10-31 | 31 | 1,577 | 97 on 2025-10-19 |
+
+Chrome checked the sum and peak against returned observations, the
+provider link, chart units, keyboard selection, and an invalid range
+before submission. Locale switching, reload and the result history
+preserved the same result. The task used nine public requests in total:
+one GDELT request, two Wikimedia probe requests, two requests for the
+first successful browser result, and four for the final two-topic
+browser verification. No Google Trends request was made.
+
+### Existing sources
+
 Start with a question on **Home** or open **Research → Search interest**.
 For an eligible scope, T1 offers the official API check first. Unavailable
 methods have a clearly labeled simulation. Read the

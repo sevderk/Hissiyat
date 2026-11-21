@@ -25,15 +25,15 @@ export default async function ResearchPage({params, searchParams}: {
   const {question, preset, collection, mode} = await searchParams;
   const copy = researchCopy[locale];
   const requestHeaders = await headers();
-  if (preset === 'explore' || preset === 'trends' || preset === 'text') {
+  if (preset === 'explore' || preset === 'trends' || preset === 'text' || preset === 'pageviews') {
     const local = isLocalCatalogRequest(requestHeaders);
     const {TopicResearch: topic, Product, ResultPresentation} = await getMessages();
     return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
-      <Link className="entry-link entry-back" href={preset === 'text' ? '/research?question=text' : '/research?question=interest'}>
-        ← {preset === 'text' ? copy.questions.text.label : copy.research.importCrumb}
+      <Link className="entry-link entry-back" href={preset === 'text' ? '/research?question=text' : preset === 'pageviews' ? '/research?question=reading' : '/research?question=interest'}>
+        ← {preset === 'text' ? copy.questions.text.label : preset === 'pageviews' ? copy.questions.reading.label : copy.research.importCrumb}
       </Link>
       {local ? <NextIntlClientProvider messages={{TopicResearch: topic, Product, ResultPresentation}}>
-        <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]}
+        <ResearchWorkspaceForm source={preset === 'pageviews' ? 'wiki_pageviews' : preset} copy={workspaceCopy[locale]}
           preparedCivil={preset === 'text' && collection === 'civil'} />
       </NextIntlClientProvider> : <header className="entry-title"><h1>{copy.sources[preset].title}</h1><p>{copy.research.readOnly}</p></header>}
     </main>;
@@ -41,7 +41,7 @@ export default async function ResearchPage({params, searchParams}: {
 
   const active = questions.find(item => item === question);
   const manifest = await getResearchCatalog(requestHeaders);
-  const sources = manifest.sources.filter(source => source.question === active && (source.tier === 'available' || source.tier === 'file'))
+  const sources = manifest.sources.filter(source => source.question === active && (source.tier === 'available' || source.tier === 'file' || source.tier === 'live'))
     .sort((first, second) => Number(second.tier === 'file') - Number(first.tier === 'file'));
   const simulations = manifest.sources.filter(source => source.question === active && source.tier === 'simulation' && source.next);
   const trends = manifest.sources.filter(source => source.id === 'trends' && active === 'interest');

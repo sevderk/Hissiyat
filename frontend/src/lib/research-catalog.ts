@@ -1,10 +1,11 @@
 import {modes} from './trends-study.ts';
 
-export const questions = ['opinion', 'interest', 'text'] as const;
+export const questions = ['reading', 'opinion', 'interest', 'text'] as const;
 export type Question = typeof questions[number];
 export type CatalogStatus = 'ready' | 'input_required' | 'approval_required' | 'semantics_unverified' | 'display_unverified' | 'unavailable';
 
 const subjects: Record<Question, string[]> = {
+  reading: ['wikipedia', 'pageviews', 'sayfa görüntüleme'],
   opinion: ['pest control', 'biodiversity', 'zararlı kontrolü', 'biyoçeşitlilik', 'pol.is'],
   interest: ['search interest', 'google trends', 'arama ilgisi', 'artificial intelligence', 'yapay zekâ', 'ai'],
   text: ['wages', 'minimum wage', 'job opportunities', 'civil comments', 'ücretler', 'asgari ücret', 'iş fırsatları'],
@@ -20,6 +21,7 @@ export function matchCatalogTopic(topic: string) {
 }
 
 export const catalog = {
+  pageviews: {question: 'reading', kind: 'official', revision: 'wikimedia-aqs-per-article-v1', next: '/research?preset=pageviews', tier: 'live'},
   polis: {question: 'opinion', kind: 'historical', revision: 'hivemind-2019-92', next: '/cases/polis', tier: 'available'},
   civil: {question: 'text', kind: 'historical', revision: 'policy-comparison-v2', next: '/cases/comments', tier: 'available'},
   text: {question: 'text', kind: 'user_file', revision: 'local-text-study-v1', next: '/research?preset=text', tier: 'file'},
@@ -62,7 +64,7 @@ export function makeCatalog(local: boolean, state: TrendsLocalStatus) {
 export type ResearchCatalog = ReturnType<typeof makeCatalog>;
 
 const permittedContext = {
-  research: {preset: ['explore', 'trends', 'text'], question: questions},
+  research: {preset: ['explore', 'trends', 'text', 'pageviews'], question: questions},
   catalog: {view: ['cases']},
   lab: {preset: ['community']},
 } as const;

@@ -27,6 +27,7 @@ export default async function HomePage({params, searchParams}: {
   const trends = trendsStudyCopy[locale];
   const savedPilot = local && Boolean(await loadCivilArchive());
   const paths = [
+    ...(local ? [{href: '/research?preset=pageviews', title: copy.sources.pageviews.title, body: copy.sources.pageviews.description}] : []),
     {href: '/research?question=text', title: p.textTitle, body: p.textBody},
     {href: '/research?question=interest', title: t.interestTitle, body: p.interestBody},
     {href: '/catalog?view=cases', title: p.caseTitle, body: p.caseBody},

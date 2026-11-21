@@ -38,6 +38,11 @@
     "readOnly": "Bu görünümde hazır vakalar okunabilir. Dosya araştırması ve simülasyon, yerel çalışma alanında açılır."
   },
   "questions": {
+    "reading": {
+      "title": "Bir Wikipedia makalesi bu dönemde kaç kez görüntülendi?",
+      "body": "Bir başlık ve dönem seçip Wikimedia’nın günlük sayımlarını inceleyin.",
+      "label": "Wikipedia görüntülemeleri"
+    },
     "opinion": {
       "title": "Katılımcılar bir ifadeye nasıl yanıt verdi?",
       "body": "Tarihsel bir Pol.is oylamasında katılma, katılmama ve pas dağılımı.",
@@ -87,6 +92,7 @@
     "candidate": "Gerçek · aday"
   },
   "actions": {
+    "pageviews": "Görüntüleme araştırması yap",
     "polis": "Pol.is vakasını aç",
     "civil": "Civil Comments vakasını aç",
     "text": "Yerel metin koleksiyonunu kontrol et",
@@ -118,6 +124,15 @@
     "methods": "Yöntemi ve diğer yerel araçları incele"
   },
   "sources": {
+    "pageviews": {
+      "title": "Wikipedia sayfa görüntülemeleri",
+      "description": "Seçtiğiniz makale ve dönem için Wikimedia’dan gerçek günlük görüntüleme sayıları.",
+      "measure": "Günlük makale görüntülemeleri. Wikimedia’nın kullanıcı olarak sınıflandırdığı trafik, tüm erişim türleri.",
+      "coverage": "Türkçe ve İngilizce Wikipedia. 1 Temmuz 2015’ten başlayan 2–90 günlük tarih aralığı.",
+      "inputs": "Tam makale başlığı, Wikipedia dil sürümü ve tarih aralığı.",
+      "access": "Yerel çalışma alanından Wikimedia’nın herkese açık API’si. Hesap veya anahtar gerekmez.",
+      "limits": "Görüntülemeler farklı kişileri, konumu veya arama ilgisini ölçmez."
+    },
     "polis": {
       "title": "Pol.is · Biyoçeşitlilik oturumu",
       "description": "92 numaralı ifadeye verilen kayıtlı yanıtların dağılımı.",

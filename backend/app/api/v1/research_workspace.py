@@ -25,6 +25,7 @@ from app.core.research_workspace import (
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
 from app.core.trends_related import RelatedScope
+from app.core.wiki_pageviews import WikiPageviewScope, run_wiki_pageviews
 from app.trends_preview import run_workspace_top_queries, run_workspace_trends, valid_key
 
 router = APIRouter(prefix="/local/workspace", include_in_schema=False)
@@ -304,6 +305,9 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related)
         elif isinstance(scope, TrendsSimulationScope):
             result = {"kind": "trends_simulation", "data": simulate_trends_study(scope)}
             evidence = []
+        elif isinstance(scope, WikiPageviewScope):
+            result = {"kind": "wiki_pageviews", "data": await asyncio.to_thread(run_wiki_pageviews, scope)}
+            evidence = []
         elif isinstance(scope, RelatedScope):
             response = await asyncio.to_thread(run_workspace_top_queries, scope, key, related)
             result = {"kind": "trends_related", "data": response}
@@ -321,7 +325,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related)
             result = {"kind": "trends", "data": {key: response[key] for key in (
                 "source", "term", "requested_geography", "start_month", "end_month", "measurement", "summary")},
                 "profile": profile.reference}
-        sufficient = (True if isinstance(scope, TrendsSimulationScope)
+        sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope))
                       else response["status"] == "completed" if isinstance(scope, TextScope)
                       else bool(response["matches"]) if isinstance(scope, RelatedScope)
                       else any(item["status"] == "exploratory" for item in evidence))
@@ -448,7 +452,7 @@ async def list_runs(request: Request):
         "id", "source", "status", "created_at", "expires_at") } |
         ({"fictional": run["fictional"]} if "fictional" in run else {}) |
         {"term": (run["scope"]["terms"][0] if run["scope"]["terms"] else run["scope"]["day"])
-         if run["source"] == "trends_simulation" else run["scope"].get("term", run["scope"].get("question"))} for run in records]})
+         if run["source"] == "trends_simulation" else run["scope"].get("term", run["scope"].get("title", run["scope"].get("question")))} for run in records]})
 
 
 @router.get("/runs/{run_id}")

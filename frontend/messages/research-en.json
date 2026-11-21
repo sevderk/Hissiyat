@@ -38,6 +38,11 @@
     "readOnly": "You can read the prepared cases here. File research and simulation run in the local workspace."
   },
   "questions": {
+    "reading": {
+      "title": "How many views did a Wikipedia article receive?",
+      "body": "Choose a title and period to examine Wikimedia’s daily counts.",
+      "label": "Wikipedia pageviews"
+    },
     "opinion": {
       "title": "How did participants respond to a statement?",
       "body": "See agreement, disagreement, and passes in a historical Pol.is vote.",
@@ -87,6 +92,7 @@
     "candidate": "Real · candidate"
   },
   "actions": {
+    "pageviews": "Research pageviews",
     "polis": "Open Pol.is case",
     "civil": "Open Civil Comments case",
     "text": "Check a local text collection",
@@ -118,6 +124,15 @@
     "methods": "Explore methods and other local tools"
   },
   "sources": {
+    "pageviews": {
+      "title": "Wikipedia pageviews",
+      "description": "Real daily counts from Wikimedia for the article and period you choose.",
+      "measure": "Daily article pageviews. All access types for traffic classified as user by Wikimedia.",
+      "coverage": "Turkish and English Wikipedia. Windows of 2–90 days, from July 1, 2015.",
+      "inputs": "Exact article title, Wikipedia language edition, and date range.",
+      "access": "Wikimedia’s public API from the local workspace. No account or key required.",
+      "limits": "Views do not measure distinct people, location, or search interest."
+    },
     "polis": {
       "title": "Pol.is · Biodiversity session",
       "description": "Recorded responses to statement 92.",

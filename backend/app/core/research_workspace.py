@@ -18,6 +18,7 @@ from app.core.text_study import MAX_BASE64, TextScope
 from app.core.trends_research import SummaryContract
 from app.core.trends_related import RelatedScope
 from app.core.trends_study import TrendsSimulationScope
+from app.core.wiki_pageviews import WikiPageviewScope
 
 TTL = 24 * 60 * 60
 MAX_SESSIONS = 8
@@ -25,7 +26,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v2"
+WORKSPACE_PROTOCOL = "research-workspace-v3"
 
 
 class Input(BaseModel):
@@ -33,7 +34,7 @@ class Input(BaseModel):
 
 
 class StartDraft(Input):
-    source: Literal["explore", "trends", "simulation", "text", "trends_simulation", "trends_related"]
+    source: Literal["explore", "trends", "simulation", "text", "trends_simulation", "trends_related", "wiki_pageviews"]
 
 
 class ExploreScope(Input):
@@ -86,7 +87,7 @@ class SimulationScope(Input):
 
 class UpdateDraft(Input):
     version: int = Field(ge=1)
-    scope: ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope | RelatedScope = Field(discriminator="source")
+    scope: ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope | RelatedScope | WikiPageviewScope = Field(discriminator="source")
 
 
 class Point(Input):

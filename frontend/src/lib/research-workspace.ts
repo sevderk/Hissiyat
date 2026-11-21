@@ -3,15 +3,16 @@ import tr from '../../messages/workspace-tr.json';
 import type {TrendsExport} from './trends-csv';
 import type {TextScope, TextResult} from './text-study';
 import type {TrendsStudyScope, TrendsStudyResult} from './trends-study';
+import type {WikiPageviewScope, WikiPageviewResult} from './wiki-pageviews';
 
 export const workspaceCopy = {en, tr};
 export type WorkspaceCopy = typeof tr;
-export type WorkspaceSource = 'explore' | 'trends' | 'simulation' | 'text' | 'trends_simulation' | 'trends_related';
+export type WorkspaceSource = DraftScope['source'];
 export type ExploreDraft = {source: 'explore'; url: string; term: string; start: string; end: string; regions: string[]; sha256: string};
 export type TrendsDraft = {source: 'trends'; term: string; start: string; end: string; geography: 'TR'};
 export type RelatedDraft = {source: 'trends_related'; term: string};
 export type SimulationDraft = {source: 'simulation'; term: string; content: 'mixed' | 'posts' | 'comments'; mode: 'topic' | 'event'};
-export type DraftScope = ExploreDraft | TrendsDraft | SimulationDraft | TextScope | TrendsStudyScope | RelatedDraft;
+export type DraftScope = ExploreDraft | TrendsDraft | SimulationDraft | TextScope | TrendsStudyScope | RelatedDraft | WikiPageviewScope;
 export type Draft = {id: string; source: WorkspaceSource; version: number; scope: DraftScope | null; expires_at: string; access: string; fictional: boolean};
 export type RunState = keyof WorkspaceCopy['states'];
 export type RunItem = {id: string; source: WorkspaceSource; status: RunState; created_at: string; expires_at: string; term: string; fictional?: boolean};
@@ -30,6 +31,7 @@ type RunResult = {kind: 'explore'; data: Omit<TrendsExport, 'source' | 'measurem
   | {kind: 'text'; data: TextResult}
   | {kind: 'trends_simulation'; data: TrendsStudyResult}
   | {kind: 'trends_related'; data: RelatedSummary}
+  | {kind: 'wiki_pageviews'; data: WikiPageviewResult}
   | {kind: 'trends'; profile: string; data: {source: 'google_trends_research' | 'fictional_trends_research';
     term: string; requested_geography: 'TR'; start_month: string; end_month: string;
     measurement: 'consistently_scaled_search_interest'; summary: ApiSummary}};
