@@ -9,7 +9,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v3'
+$protocol = 'research-workspace-v4'
 $useDefaultPorts = !$PSBoundParameters.ContainsKey('WebPort') -and !$PSBoundParameters.ContainsKey('ApiPort')
 if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
     throw 'Web, API and model ports must be different.'
@@ -72,7 +72,7 @@ if ($WithoutModel) {
     Write-Host "Reusing Qwen at $modelOrigin"
 } else {
     $modelScript = Join-Path $PSScriptRoot 'start-local-ai.ps1'
-    $powershell = (Get-Command powershell.exe).Source
+    $powershell = (Get-Process -Id $PID).Path
     $modelProcess = Start-LocalProcess 'model' $powershell @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $modelScript + '"'),'-Port',$ModelPort) $root
     Wait-Local 'Qwen' $approvedModel $modelProcess
 }
@@ -150,6 +150,7 @@ if (Test-Listening $WebPort) {
 } else {
     $webEnvironment = @{
         NEXT_TELEMETRY_DISABLED = '1'; HISSIYAT_WORKSPACE_DEV = '1'; HISSIYAT_WORKSPACE_WEB_PORT = "$WebPort"
+        HISSIYAT_WORKSPACE_BUILD_VERSION = $protocol.Split('-')[-1]
         HISSIYAT_LOCAL_RESEARCH = '1'; HISSIYAT_LOCAL_RESEARCH_PORT = "$ApiPort"; HISSIYAT_LOCAL_ANALYSIS_PORT = "$ApiPort"
         HISSIYAT_LOCAL_TEXT_ANALYSIS = '1'; HISSIYAT_RESEARCH_PREVIEW = '1'; HISSIYAT_DEMO_API_ORIGIN = $apiOrigin
         HISSIYAT_CIVIL_AGGREGATE_FILE = $civilFile

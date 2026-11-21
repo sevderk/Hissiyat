@@ -20,12 +20,14 @@ from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
     MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, CivilPilotClaim, ExploreScope,
-    OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, UpdateDraft, retire_run, timestamp,
+    OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, UpdateDraft, WikiPreview, retire_run, timestamp,
 )
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
 from app.core.trends_related import RelatedScope
-from app.core.wiki_pageviews import WikiPageviewScope, run_wiki_pageviews
+from app.core.wiki_pageviews import WikiPageviewScope, confirm_wiki_articles, run_wiki_pageviews
+from app.core.series_analysis import analyze_series
+from app.core.series_interpretation import MODEL_REVIEWED, choose_interpretation
 from app.trends_preview import run_workspace_top_queries, run_workspace_trends, valid_key
 
 router = APIRouter(prefix="/local/workspace", include_in_schema=False)
@@ -194,7 +196,33 @@ async def update_draft(request: Request, draft_id: str):
     if draft["scope"] != data.scope:
         draft.update(version=draft["version"] + 1, scope=data.scope)
         draft.pop("text_preview_version", None)
+        draft.pop("wiki_preview", None)
     return reply(200, draft_view(request, draft))
+
+
+@router.post("/drafts/{draft_id}/wiki-preview")
+async def preview_wiki(request: Request, draft_id: str):
+    _, session = access(request)
+    draft = session.drafts.get(draft_id) if session else None
+    if not draft or draft["source"] != "wiki_pageviews":
+        return problem(404, "not_found")
+    try:
+        value = await read_input(request, WikiPreview, 256)
+    except ValueError as error:
+        return invalid(error)
+    scope = draft["scope"]
+    if not isinstance(scope, WikiPageviewScope) or not scope.second_title or value.version != draft["version"]:
+        return problem(409, "draft_changed")
+    if "wiki_preview" in draft:
+        return reply(200, draft["wiki_preview"])
+    try:
+        resolved = await asyncio.to_thread(confirm_wiki_articles, scope)
+    except ResearchError as error:
+        return problem(error.status, error.code)
+    if access(request)[1] is not session or session.drafts.get(draft_id) is not draft or value.version != draft["version"]:
+        return problem(409, "draft_changed")
+    draft["wiki_preview"] = resolved
+    return reply(200, resolved)
 
 
 def civil_descriptor(pilot):
@@ -283,12 +311,15 @@ async def bounded_text(state, work):
             task.add_done_callback(release)
 
 
-async def complete(request, session, run, scope, csv, key, text, pilot, related):
+async def complete(request, session, run, scope, csv, key, text, pilot, related, wiki_preview):
     workspace = request.app.state.research_workspace
     result = None
+    analysis = None
     try:
         if isinstance(scope, ExploreScope):
             result, evidence = await asyncio.to_thread(csv.result_for, scope)
+            data = result["data"]
+            analysis = analyze_series([item["points"] for item in data["series"]], "explore_index_points", data["interval"])
         elif isinstance(scope, TextScope):
             response = await bounded_text(request.app.state, lambda: analyze_text_study(scope, text))
             if pilot is not None:
@@ -306,7 +337,10 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related)
             result = {"kind": "trends_simulation", "data": simulate_trends_study(scope)}
             evidence = []
         elif isinstance(scope, WikiPageviewScope):
-            result = {"kind": "wiki_pageviews", "data": await asyncio.to_thread(run_wiki_pageviews, scope)}
+            response = await asyncio.to_thread(run_wiki_pageviews, scope, wiki_preview)
+            result = {"kind": "wiki_comparison" if scope.second_title else "wiki_pageviews", "data": response}
+            lines = response["articles"] if scope.second_title else [response]
+            analysis = analyze_series([item["points"] for item in lines], "pageviews", "daily")
             evidence = []
         elif isinstance(scope, RelatedScope):
             response = await asyncio.to_thread(run_workspace_top_queries, scope, key, related)
@@ -330,6 +364,9 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related)
                       else bool(response["matches"]) if isinstance(scope, RelatedScope)
                       else any(item["status"] == "exploratory" for item in evidence))
         outcome = {"status": "completed" if sufficient else "insufficient", "result": result, "evidence": evidence}
+        if analysis is not None:
+            outcome["analysis"] = {**analysis, "ai_reviewed": MODEL_REVIEWED,
+                                   "ai_available": MODEL_REVIEWED and not request.app.state.settings.local_interpretation_model_disabled}
     except TextStudyError as error:
         outcome = {"status": "failed", "code": str(error)}
     except ResearchError as error:
@@ -366,6 +403,9 @@ async def start_run(request: Request):
     if draft["version"] != value.version or draft["scope"] is None:
         return problem(409, "draft_changed")
     scope = draft["scope"]
+    wiki_preview = draft.get("wiki_preview")
+    if isinstance(scope, WikiPageviewScope) and scope.second_title and not wiki_preview:
+        return problem(409, "wiki_preview_required")
     text = None
     pilot = None
     if isinstance(scope, TextScope):
@@ -440,7 +480,7 @@ async def start_run(request: Request):
         asyncio.get_running_loop().call_later(max(0, expires_at - time()), workspace.expire_run, token, run_id)
     if isinstance(scope, (SimulationScope, TextScope)):
         request.app.state.text_analysis_busy = True
-    workspace.launch(session, complete(request, session, run, scope, value.csv, key, text, pilot, related))
+    workspace.launch(session, complete(request, session, run, scope, value.csv, key, text, pilot, related, wiki_preview))
     return reply(202, run)
 
 
@@ -452,7 +492,8 @@ async def list_runs(request: Request):
         "id", "source", "status", "created_at", "expires_at") } |
         ({"fictional": run["fictional"]} if "fictional" in run else {}) |
         {"term": (run["scope"]["terms"][0] if run["scope"]["terms"] else run["scope"]["day"])
-         if run["source"] == "trends_simulation" else run["scope"].get("term", run["scope"].get("title", run["scope"].get("question")))} for run in records]})
+         if run["source"] == "trends_simulation" else (run["scope"]["title"] + " / " + run["scope"]["second_title"])
+         if run["scope"].get("second_title") else run["scope"].get("term", run["scope"].get("title", run["scope"].get("question")))} for run in records]})
 
 
 @router.get("/runs/{run_id}")
@@ -509,6 +550,43 @@ async def interpret_run(request: Request, run_id: str):
         return problem(409, "evidence_expired")
     return await interpret_package(request, EvidencePackage.model_validate(stored), selection.language,
                                    lambda: access(request)[1] is session and session.runs.get(run_id) is run)
+
+
+@router.post("/runs/{run_id}/series-interpretation")
+async def interpret_series(request: Request, run_id: str):
+    _, session = access(request)
+    state = request.app.state
+    if state.settings.local_interpretation != "1":
+        return problem(404, "not_found")
+    run = session.runs.get(run_id) if session else None
+    if not run:
+        return problem(404, "not_found")
+    report = run.get("analysis")
+    if not report:
+        return problem(422, "interpretation_not_supported")
+    if not MODEL_REVIEWED or state.settings.local_interpretation_model_disabled:
+        return problem(503, "model_disabled")
+    previous = run.get("series_interpretation")
+    if previous:
+        return reply(200, previous)
+    if getattr(state, "text_analysis_busy", False):
+        return problem(429, "busy")
+    state.text_analysis_busy = True
+    try:
+        decision = await asyncio.to_thread(choose_interpretation, report, state.settings.local_interpretation_port)
+        if access(request)[1] is not session or session.runs.get(run_id) is not run:
+            return problem(409, "evidence_expired")
+        result = {"run_id": run_id, "model": MODEL_ALIAS, **decision}
+        run["series_interpretation"] = result
+        if session.completed_bytes() > MAX_RESULT_BYTES:
+            run.pop("series_interpretation")
+            return problem(429, "result_limit")
+        return reply(200, result)
+    except InterpretationError as error:
+        status = 422 if error.code in {"unsupported_claim", "invalid_model_output", "no_matching_evidence"} else 503
+        return problem(504 if error.code == "model_timeout" else status, error.code)
+    finally:
+        state.text_analysis_busy = False
 
 
 def insight_evidence(session, run_id, package_id, analyze=analyze_export):

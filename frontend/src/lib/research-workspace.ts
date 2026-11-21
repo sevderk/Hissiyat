@@ -3,7 +3,8 @@ import tr from '../../messages/workspace-tr.json';
 import type {TrendsExport} from './trends-csv';
 import type {TextScope, TextResult} from './text-study';
 import type {TrendsStudyScope, TrendsStudyResult} from './trends-study';
-import type {WikiPageviewScope, WikiPageviewResult} from './wiki-pageviews';
+import type {WikiPageviewScope, WikiPageviewResult, WikiComparison} from './wiki-pageviews';
+import type {SeriesAnalysis, SeriesDecision} from './series-analysis';
 
 export const workspaceCopy = {en, tr};
 export type WorkspaceCopy = typeof tr;
@@ -32,10 +33,12 @@ type RunResult = {kind: 'explore'; data: Omit<TrendsExport, 'source' | 'measurem
   | {kind: 'trends_simulation'; data: TrendsStudyResult}
   | {kind: 'trends_related'; data: RelatedSummary}
   | {kind: 'wiki_pageviews'; data: WikiPageviewResult}
+  | {kind: 'wiki_comparison'; data: WikiComparison}
   | {kind: 'trends'; profile: string; data: {source: 'google_trends_research' | 'fictional_trends_research';
     term: string; requested_geography: 'TR'; start_month: string; end_month: string;
     measurement: 'consistently_scaled_search_interest'; summary: ApiSummary}};
-export type Run = Omit<RunItem, 'term'> & {draft_id: string; version: number; scope: DraftScope; code?: string; result?: RunResult; evidence?: unknown[]};
+export type Run = Omit<RunItem, 'term'> & {draft_id: string; version: number; scope: DraftScope; code?: string; result?: RunResult;
+  evidence?: unknown[]; analysis?: SeriesAnalysis; series_interpretation?: SeriesDecision};
 
 export class WorkspaceError extends Error {}
 

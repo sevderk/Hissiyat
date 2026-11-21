@@ -4,7 +4,9 @@ import createNextIntlPlugin from 'next-intl/plugin';
 
 const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 const workspacePort = process.env.HISSIYAT_WORKSPACE_WEB_PORT;
-const workspaceDir = `.next-workspaces/${workspacePort && /^\d{4,5}$/.test(workspacePort) ? workspacePort : 'default'}`;
+const workspaceVersion = process.env.HISSIYAT_WORKSPACE_BUILD_VERSION;
+const workspaceDir = `.next-workspaces/${workspacePort && /^\d{4,5}$/.test(workspacePort) ? workspacePort : 'default'}`
+  + (workspaceVersion && /^v\d+$/.test(workspaceVersion) ? `-${workspaceVersion}` : '');
 
 const nextConfig: NextConfig = {
   turbopack: {root: resolve(__dirname, '..')},

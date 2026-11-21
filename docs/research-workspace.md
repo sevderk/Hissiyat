@@ -4,9 +4,9 @@
 
 ### Wikipedia pageviews
 
-Run `.\scripts\start-workspace.ps1 -WithoutModel` from the project root.
+Run `.\scripts\start-workspace.ps1` from the project root.
 The verified browser address is
-[http://127.0.0.1:3084/tr](http://127.0.0.1:3084/tr). Use the address printed
+[http://127.0.0.1:3085/tr](http://127.0.0.1:3085/tr) for W2. Use the address printed
 by the launcher if the port is already occupied by an incompatible
 workspace. Select **Wikipedia pageviews**, enter the exact title from
 the selected Turkish or English edition, choose 2–90 days, and run.
@@ -39,6 +39,84 @@ links identify the article and exact analytics query. The Analytics
 data is [CC0 1.0](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/documentation/access-policy.html).
 No provider key, database or AI interpretation is needed. This flow
 does not change Google Trends eligibility.
+
+### W2 compares two articles and analyzes measured periods
+
+In Wikipedia pageviews, select **Compare two articles**. Enter both exact
+titles, one edition, and one UTC range. Confirm the resolved articles
+before starting. Two different aliases of the same page cannot be
+compared. Resolutions are bound to that draft and version. Changing
+title, edition or dates invalidates the confirmation. A repeat of the
+same confirmation or run in the same session reuses its stored record.
+The result shows both the title resolution time and the analytics
+retrieval time. Refreshing a result or opening it from History does
+not fetch again. Results are retained by the existing bounded session
+and expire or disappear when its backend restarts.
+The launcher gives W2 its own v4 development build directory. Reusing
+an older development cache on the same port caused Chrome to reload
+before hydration. The compatible pair at the documented address was
+verified after isolating the cache.
+
+Both lines use daily `all-access/user` observations in one Wikipedia
+edition. Wikimedia separates traffic it classifies as automated or
+spider. The app does not count distinct people. Absolute differences
+are based only on dates with observations for both articles. Per-series
+totals, means, medians and extrema describe each series' own usable
+observations and can have different denominators. Exact source links
+and the edition are bound to the result.
+
+Wikimedia and Explore CSV share the same descriptive analysis code.
+The difference between first and last seven-day means is shown only
+for two non-overlapping complete daily windows. Percentage change is
+limited to pageviews with a positive first-window mean. Explore stays
+in relative index points within one export. Reported Explore zeros with
+ambiguous meaning and suppressed or missing points are excluded from
+this analysis. An observed Wikimedia zero remains zero. A daily move
+is flagged when its absolute difference reaches three times the
+median absolute change, with a floor of 10 pageviews or 5 index points.
+Only adjacent usable dates are compared. The last three complete,
+consecutive seven-day means describe sustained movement when each
+step has the same direction. This is descriptive and implies no
+significance or cause.
+
+The W2 assistant sends only verified descriptive facts, time bounds,
+and measurement context to the local Qwen model. Output is restricted
+to compatible observation and follow-up IDs. The view keeps the
+measured facts available if the model fails. In the twelve-case test,
+Qwen selected the expected focus and follow-up in 8 cases, versus 11
+for the deterministic selection. Eleven model outputs passed the
+evidence check. One incompatible pair was rejected. Qwen also missed
+the key limitation in a missing-window case and a zero-baseline
+case. The W2 AI panel stays unavailable to users because the model
+did not improve on the baseline. Existing supported V2 interpretation
+paths are unchanged.
+
+#### W2 browser acceptance on 2026-11-21
+
+Chrome used the normal workspace on port 3085. Both comparisons
+matched all 31 UTC dates (2025-10-01 to 2025-10-31). The official title
+resolver mapped the entered Rüzgâr enerjisi title to Rüzgâr gücü.
+
+| Turkish Wikipedia articles | First article views | Second article views | Absolute difference |
+| --- | ---: | ---: | ---: |
+| Yanardağ and Deprem | 1,577 | 10,445 | 8,868 |
+| Güneş enerjisi and Rüzgâr gücü | 1,239 | 322 | 917 |
+
+The two paired runs each made two title lookups and two daily series
+requests. Mercury was rejected after one title lookup as a
+disambiguation page. The existing COVID-19 pandemic article and a 2015
+period were used to verify an empty analytics result in two requests.
+The reversed date range stopped before submission. There were eleven
+Wikimedia requests in total. Reload, locale switching and history
+returned the same result without new provider requests.
+
+The owner's authorized Explore export for `yapay zeka`, Türkiye,
+2026-09-01 to 2026-10-31, had 61 usable daily records in the original
+0–100 index. The first seven days averaged 69.14 and the last seven
+averaged 76.86, a difference of 7.71 index points. The browser computed
+the means independently from the validated series. The source file
+and individual values were not copied into this repository or
+verification record. No Google Trends API request was made.
 
 #### Live verification on 2026-11-21
 

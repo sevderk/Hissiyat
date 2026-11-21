@@ -26,7 +26,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v3"
+WORKSPACE_PROTOCOL = "research-workspace-v4"
 
 
 class Input(BaseModel):
@@ -154,6 +154,10 @@ class StartRun(Input):
 class PreviewText(Input):
     version: int = Field(ge=1)
     text_base64: str | None = Field(default=None, max_length=MAX_BASE64)
+
+
+class WikiPreview(Input):
+    version: int = Field(ge=1)
 
 
 class CivilPilotClaim(Input):

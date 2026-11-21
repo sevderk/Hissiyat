@@ -953,7 +953,139 @@ try {
     console.log('PASS live Wikimedia for two titles, invalid range without submission, provenance, keyboard, locale, reload and session history');
   }
 
-  if (process.env.HISSIYAT_LIVE_WIKI === '1') await liveWikiJourney();
+  async function w2Journey() {
+    async function enterWiki(first, second, language = 'tr', dates = ['2025-10-01', '2025-10-31']) {
+      await open('/' + language + '/research?preset=pageviews');
+      await type('#wiki-title', first);
+      if (second) {
+        await click('#wiki-compare');
+        await type('#wiki-second', second);
+      }
+      await type('#wiki-start', dates[0], true);
+      await type('#wiki-end', dates[1], true);
+    }
+    const submit = () => click('#wiki-pageviews button[type=submit]');
+    async function readRun(path) {
+      return evaluate(`fetch('/api/research/runs/${path.split('/').at(-1)}').then(r=>r.json())`, true);
+    }
+    async function compare(first, second, screenshot) {
+      await enterWiki(first, second);
+      await submit();
+      await waitFor(() => evaluate('!!document.querySelector("[data-testid=wiki-confirmed-articles],.study-error")'), 'exact title confirmation');
+      assert.ok(!await evaluate('!!document.querySelector(".study-error")'));
+      assert.equal(await evaluate('document.querySelectorAll("[data-testid=wiki-confirmed-articles] li").length'), 2);
+      await submit();
+      const path = await resultPath();
+      await waitFor(() => evaluate('!!document.querySelector("#wiki-comparison-result,.study-error")'), 'actual comparison result');
+      assert.ok(!await evaluate('!!document.querySelector(".study-error")'));
+      const result = await readRun(path);
+      assert.equal(result.result.kind, 'wiki_comparison');
+      const {articles, collected_at} = result.result.data;
+      const {analysis} = result;
+      assert.equal(analysis.unit, 'pageviews');
+      assert.deepEqual(articles.map(item => item.requested_title), [first, second]);
+      assert.deepEqual(articles.map(item => item.edition), ['tr', 'tr']);
+      assert.notEqual(articles[0].page_id, articles[1].page_id);
+      assert.deepEqual(articles[0].points.map(item => item.date), articles[1].points.map(item => item.date));
+      assert.equal(articles[0].points.length, 31);
+      const totals = articles.map(item => item.points.reduce((sum, point) => sum + (point.value ?? 0), 0));
+      const paired = articles[0].points.flatMap((point, index) => point.value !== null && articles[1].points[index].value !== null
+        ? [point.value - articles[1].points[index].value] : []);
+      assert.equal(analysis.aligned.days, paired.length);
+      assert.equal(analysis.aligned.total_difference, paired.reduce((sum, value) => sum + value, 0));
+      for (const [index, article] of articles.entries()) {
+        const observed = article.points.filter(point => point.value !== null);
+        assert.equal(analysis.series[index].total, totals[index]);
+        assert.equal(analysis.series[index].peak.value, Math.max(...observed.map(point => point.value)));
+        if (analysis.series[index].windows) {
+          assert.equal(analysis.series[index].windows.first.mean, article.points.slice(0, 7).reduce((sum, point) => sum + point.value, 0) / 7);
+          assert.equal(analysis.series[index].windows.last.mean, article.points.slice(-7).reduce((sum, point) => sum + point.value, 0) / 7);
+        }
+      }
+      assert.equal(await evaluate('document.querySelectorAll(".trend-plot svg g").length'), 2);
+      assert.equal(await evaluate("Array.from(document.querySelectorAll('.result-details a')).filter(a=>a.href.includes('/metrics/pageviews/per-article/')).length"), 2);
+      await hydrated('#wiki-chart-day'); await evaluate('document.querySelector("#wiki-chart-day").focus()'); await key('ArrowRight', 39);
+      await waitFor(() => evaluate('document.querySelector("#wiki-chart-day").value === "1"'), 'comparison chart keyboard');
+      await shot(screenshot);
+      console.log(JSON.stringify({operation: 'wiki_comparison', path, collected_at, aligned: analysis.aligned,
+        articles: articles.map((article, index) => ({title: article.title, url: article.api_url, ...analysis.series[index]}))}));
+      return {path, result};
+    }
+    await enterWiki('Yanardağ', 'Deprem', 'tr', ['2025-10-01', '2025-09-30']);
+    const networkBefore = requests.filter(url => url.includes('/api/research/drafts')).length;
+    await submit();
+    assert.equal(await alert(), 'Bitiş günü başlangıç gününden sonra olmalı.');
+    assert.equal(requests.filter(url => url.includes('/api/research/drafts')).length, networkBefore);
+    const first = await compare('Yanardağ', 'Deprem', 'w2-wiki-earth-tr');
+    await click('.product-header a[lang=en]');
+    const english = '/en' + first.path.slice(3);
+    await waitFor(() => evaluate(`location.pathname === ${JSON.stringify(english)} && !!document.querySelector("#wiki-comparison-result")`), 'same result in English');
+    await call('Page.reload');
+    await waitFor(() => evaluate('!!document.querySelector("#wiki-comparison-result")'), 'comparison reload');
+    await shot('w2-wiki-earth-en');
+    const second = await compare('Güneş enerjisi', 'Rüzgâr enerjisi', 'w2-wiki-energy-tr');
+    assert.notDeepEqual(first.result.analysis.series.map(item => item.total), second.result.analysis.series.map(item => item.total));
+    await open('/en/results', 390);
+    await click(`.study-history a[href="${english}"]`);
+    await waitFor(() => evaluate('!!document.querySelector("#wiki-comparison-result")'), 'comparison from history');
+    const model = await evaluate(`fetch('/api/research/runs/${first.path.split('/').at(-1)}/series-interpretation',
+      {method:"POST"}).then(async r=>({status:r.status,data:await r.json()}))`, true);
+    if (first.result.analysis.ai_available) assert.equal(model.status, 200);
+    else assert.deepEqual(model, {status: 503, data: {code: 'model_disabled'}});
+    assert.ok(await evaluate('!!document.querySelector("[data-testid=measured-series-analysis]")'));
+    await enterWiki('Mercury', 'Solar energy', 'en');
+    await submit();
+    assert.match(await alert(), /disambiguation/);
+    assert.ok(!await evaluate('!!document.querySelector("[data-testid=wiki-confirmed-articles]")'));
+    await enterWiki('COVID-19 pandemic', null, 'en', ['2015-10-01', '2015-10-14']);
+    await submit();
+    await resultPath();
+    assert.match(await alert(), /returned no pageviews/);
+    assert.ok(!await evaluate('!!document.querySelector(".trend-plot")'));
+    console.log('PASS W2 genuine comparisons, title confirmation, ambiguity, missing coverage, language, reload, history, and model fallback');
+  }
+
+  async function w2RealCsv() {
+    await open('/tr/research?preset=explore');
+    const scope = 'https://trends.google.com/trends/explore?date=2026-09-01%202026-10-31&geo=TR&q=yapay%20zeka&hl=en-US';
+    await type('#study-link', scope);
+    await click('.study-inline button');
+    await hydrated('#study-file');
+    const doc = await call('DOM.getDocument');
+    const el = await call('DOM.querySelector', {nodeId: doc.root.nodeId, selector: '#study-file'});
+    const file = realpathSync(process.env.HISSIYAT_W2_CSV);
+    assert.equal(file.toLowerCase(), 'c:\\users\\asus\\downloads\\multitimeline.csv');
+    await call('DOM.setFileInputFiles', {nodeId: el.nodeId, files: [file]});
+    const path = await confirmAndRun();
+    await waitFor(() => evaluate('!!document.querySelector("[data-testid=measured-window-comparison]")'), 'real CSV window analysis');
+    const counts = await evaluate(`fetch('/api/research/runs/${path.split('/').at(-1)}').then(r=>r.json()).then(run=>{
+      const points = run.result.data.series[0].points, a = run.analysis.series[0], usable = points.filter(x => x.status === 'observed' && x.value !== 0);
+      const mean = rows => rows.reduce((sum, point) => sum + point.value, 0) / rows.length;
+      return {unit:run.analysis.unit, cadence:run.analysis.cadence, usable:usable.length, calculated:mean(usable), mean:a.mean,
+        slots:a.slots, used:a.used, window:a.windows, first:mean(points.slice(0,7)), last:mean(points.slice(-7))};
+    })`, true);
+    assert.equal(counts.unit, 'explore_index_points');
+    assert.equal(counts.cadence, 'daily');
+    assert.equal(counts.mean, counts.calculated);
+    assert.equal(counts.used, counts.usable);
+    assert.equal(counts.window.first.mean, counts.first);
+    assert.equal(counts.window.last.mean, counts.last);
+    assert.equal(counts.window.relative_percent, null);
+    if (shots) {
+      const clip = await evaluate(`(() => {
+        const e = document.querySelector('[data-testid=measured-window-comparison]');
+        e.scrollIntoView({block:'center'});
+        const b=e.getBoundingClientRect();
+        return {x:b.left+scrollX,y:b.top+scrollY,width:b.width,height:b.height,scale:1};
+      })()`);
+      writeFileSync(join(shots, 'w2-real-csv-window.png'), Buffer.from((await call('Page.captureScreenshot', {format:'png',clip,captureBeyondViewport:true})).data, 'base64'));
+    }
+    console.log(JSON.stringify({operation:'verified_explore_import', slots:counts.slots, usable:counts.used, mean:counts.mean, windows:counts.window}));
+  }
+
+  if (process.env.HISSIYAT_W2_CSV) await w2RealCsv();
+  else if (process.env.HISSIYAT_W2_LIVE === '1') await w2Journey();
+  else if (process.env.HISSIYAT_LIVE_WIKI === '1') await liveWikiJourney();
   else if (process.env.HISSIYAT_T2_REPAIR === '1') await repairJourney();
   else if (process.env.HISSIYAT_T2) await relatedJourney(process.env.HISSIYAT_T2);
   else if (process.env.HISSIYAT_T1) await apiFirstJourney(process.env.HISSIYAT_T1);

@@ -9,11 +9,11 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v3';
+const workspaceProtocol = 'research-workspace-v4';
 const id = '[a-f0-9]{32}';
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
-  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/text-preview|runs|runs/${id}/(cancel|interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
+  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/${id}/(cancel|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
   PATCH: new RegExp(`^drafts/${id}$`),
   DELETE: new RegExp(`^runs/${id}$`),
 };
@@ -66,7 +66,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
   if (incoming && new RegExp(`^${id}$`).test(incoming)) headers[sessionHeader] = incoming;
   let body;
   try {
-    if (method === 'PATCH' || (method === 'POST' && !path.endsWith('/cancel'))) {
+    if (method === 'PATCH' || (method === 'POST' && !path.endsWith('/cancel') && !path.endsWith('/series-interpretation'))) {
       body = await readBody(request, path === 'runs' || path.endsWith('/text-preview') ? 964 * 1024 : 4096);
       headers['Content-Type'] = 'application/json';
     }
@@ -114,7 +114,8 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     }
     const upstream = await fetch(`${localApi}/workspace/${path}`, {
       method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
-      signal: AbortSignal.timeout(path.endsWith('/interpretation') ? 160000 : path.endsWith('/text-preview') ? 20000 : 10000),
+      signal: AbortSignal.timeout(path.endsWith('/interpretation') || path.endsWith('/series-interpretation') ? 160000
+        : path.endsWith('/wiki-preview') ? 27000 : path.endsWith('/text-preview') ? 20000 : 10000),
     });
     const value = await upstream.json().catch(() => undefined);
     if (value === undefined) return fail(502, 'invalid_response');

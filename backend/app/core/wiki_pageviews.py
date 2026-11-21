@@ -36,13 +36,14 @@ class WikiPageviewScope(BaseModel):
     source: Literal["wiki_pageviews"]
     edition: Literal["en", "tr"]
     title: str
+    second_title: str | None = None
     start: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     end: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
-    @field_validator("title")
+    @field_validator("title", "second_title")
     @classmethod
     def validate_title(cls, value):
-        return article_title(value)
+        return article_title(value) if value is not None else None
 
     @model_validator(mode="after")
     def validate_window(self):
@@ -50,6 +51,8 @@ class WikiPageviewScope(BaseModel):
         latest = datetime.now(UTC).date() - timedelta(days=2)
         if not FIRST_DAY <= first < last <= latest or (last - first).days >= MAX_DAYS:
             raise ValueError("invalid_pageview_period")
+        if self.second_title and self.second_title == self.title:
+            raise ValueError("same_wiki_article")
         return self
 
 
@@ -140,23 +143,49 @@ def collect_points(payload, scope, slug):
                     "peak_day": peak_days[0], "peak_ties": len(peak_days)}
 
 
-def run_wiki_pageviews(scope):
+def resolve_scope_article(scope, title):
+    host = f"https://{scope.edition}.wikipedia.org"
+    params = urlencode({"action": "query", "format": "json", "formatversion": 2, "prop": "info|pageprops",
+                        "ppprop": "disambiguation", "redirects": 1, "titles": title, "maxlag": 5})
+    resolved, pageid = resolve_article(read_json(f"{host}/w/api.php?{params}"), title)
+    encoded = quote(resolved.replace(" ", "_"), safe="")
+    return {"title": resolved, "requested_title": title, "page_id": pageid, "article_url": f"{host}/wiki/{encoded}"}
+
+
+def confirm_wiki_articles(scope):
+    if not _active.acquire(blocking=False):
+        raise ResearchError("busy", 429)
+    try:
+        first = resolve_scope_article(scope, scope.title)
+        second = resolve_scope_article(scope, scope.second_title)
+        if first["page_id"] == second["page_id"]:
+            raise ResearchError("same_wiki_article", 422)
+        return {"articles": [first, second], "resolved_at": datetime.now(UTC).isoformat()}
+    finally:
+        _active.release()
+
+
+def fetch_wiki_series(scope, article):
+    slug = article["title"].replace(" ", "_")
+    encoded = quote(slug, safe="")
+    start, end = (value.replace("-", "") + "00" for value in (scope.start, scope.end))
+    api_url = f"{ANALYTICS}/{scope.edition}.wikipedia/all-access/user/{encoded}/daily/{start}/{end}"
+    points, summary = collect_points(read_json(api_url), scope, slug)
+    return {"source": "wikimedia_analytics", "measurement": "article_pageviews", "edition": scope.edition,
+            "start": scope.start, "end": scope.end, "access": "all-access", "agent": "user",
+            "api_url": api_url, "points": points, "summary": summary, **article}
+
+
+def run_wiki_pageviews(scope, confirmed=None):
     # Keep requests sequential even if a browser cancels while I/O is active.
     if not _active.acquire(blocking=False):
         raise ResearchError("busy", 429)
     try:
-        host = f"https://{scope.edition}.wikipedia.org"
-        params = urlencode({"action": "query", "format": "json", "formatversion": 2, "prop": "info|pageprops",
-                            "ppprop": "disambiguation", "redirects": 1, "titles": scope.title, "maxlag": 5})
-        title, pageid = resolve_article(read_json(f"{host}/w/api.php?{params}"), scope.title)
-        slug = title.replace(" ", "_")
-        encoded = quote(slug, safe="")
-        start, end = (value.replace("-", "") + "00" for value in (scope.start, scope.end))
-        api_url = f"{ANALYTICS}/{scope.edition}.wikipedia/all-access/user/{encoded}/daily/{start}/{end}"
-        points, summary = collect_points(read_json(api_url), scope, slug)
-        return {"source": "wikimedia_analytics", "measurement": "article_pageviews", "edition": scope.edition,
-                "requested_title": scope.title, "title": title, "page_id": pageid,
-                "start": scope.start, "end": scope.end, "access": "all-access", "agent": "user",
-                "article_url": f"{host}/wiki/{encoded}", "api_url": api_url, "points": points, "summary": summary}
+        if scope.second_title:
+            if not confirmed:
+                raise ResearchError("wiki_preview_required", 409)
+            return {"articles": [fetch_wiki_series(scope, article) for article in confirmed["articles"]],
+                    "resolved_at": confirmed["resolved_at"], "collected_at": datetime.now(UTC).isoformat()}
+        return fetch_wiki_series(scope, resolve_scope_article(scope, scope.title))
     finally:
         _active.release()

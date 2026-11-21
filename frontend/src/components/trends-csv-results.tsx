@@ -12,8 +12,12 @@ import {ResearchInsights} from './research-insights';
 import {ResearchRobustness} from './research-robustness';
 import {ResearchResultLayout} from './research-result-layout';
 import type {EvidencePackage} from '@/lib/research-interpretation';
+import type {SeriesAnalysis, SeriesDecision} from '@/lib/series-analysis';
+import {SeriesAnalysisPanel} from './series-analysis';
 
-export function TrendsCsvResults({data, sha256, runId, evidence}: {data: TrendsExport; sha256: string; runId: string; evidence: EvidencePackage[]}) {
+export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved}: {
+  data: TrendsExport; sha256: string; runId: string; evidence: EvidencePackage[]; analysis?: SeriesAnalysis; saved?: SeriesDecision;
+}) {
   const t = useTranslations('TopicResearch.importedTrends');
   const r = useTranslations('ResultPresentation');
   const format = useFormatter();
@@ -120,6 +124,7 @@ export function TrendsCsvResults({data, sha256, runId, evidence}: {data: TrendsE
           ))}</tbody>
         </table></details>
       </section>
+      {analysis && <SeriesAnalysisPanel analysis={analysis} labels={data.series.map(line => region(line.region))} runId={runId} saved={saved} />}
       {matchedEvidence.map(({item}) => item && <ResearchRobustness key={item.package_id} runId={runId} evidence={item} data={data} />)}
     </ResearchResultLayout>
   );

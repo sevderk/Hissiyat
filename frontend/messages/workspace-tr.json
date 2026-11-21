@@ -90,6 +90,8 @@
     "provider_auth_required": "Google kimlik doğrulamasını tamamlayamadı. Yerel anahtarın yapılandırmasını kontrol edin.",
     "provider_denied": "Google bu sağlayıcı isteğini reddetti. Proje izinleri kontrol edilmeli.",
     "wiki_article_missing": "Bu tam başlıkta makale bulunamadı. Wikipedia’da başlığı ve dil sürümünü kontrol edin.",
+    "wiki_preview_required": "Önce iki makalenin başlığını doğrulayın.",
+    "same_wiki_article": "İki farklı Wikipedia makalesi seçin.",
     "wiki_article_unsupported": "Bir anlam ayrımı sayfası veya makale dışı sayfa yerine Wikipedia makalesi seçin.",
     "wiki_no_data": "Wikimedia bu başlık ve dönem için görüntüleme verisi döndürmedi.",
     "wiki_access_denied": "Wikimedia isteği reddetti. Otomatik tekrar denenmedi.",

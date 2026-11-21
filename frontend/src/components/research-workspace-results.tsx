@@ -17,7 +17,7 @@ import {workspaceMessage, workspaceRequest, type Draft, type Run, type RunItem, 
 import {TextStudyResult} from './text-study';
 import {textCopy} from '@/lib/text-study';
 import {wikiCopy} from '@/lib/wiki-pageviews';
-import {WikiPageviewsResult} from './wiki-pageviews';
+import {WikiComparisonResult, WikiPageviewsResult} from './wiki-pageviews';
 
 function formatDate(value: string, locale: string, dateStyle: 'short' | 'medium' = 'medium') {
   return new Intl.DateTimeFormat(locale, {dateStyle, timeZone: 'UTC'}).format(new Date(value));
@@ -186,13 +186,17 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     {run?.result && <div className="study-run-content">
       {run.result.kind === 'explore' && run.scope.source === 'explore' &&
         <TrendsCsvResults data={{...run.result.data, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100'}}
-          sha256={run.scope.sha256} runId={run.id} evidence={evidence} />}
+          sha256={run.scope.sha256} runId={run.id} evidence={evidence} analysis={run.analysis} saved={run.series_interpretation} />}
       {run.result.kind === 'trends' && <ApiResult run={run} copy={copy} evidence={evidence} />}
       {run.result.kind === 'trends_related' && run.scope.source === 'trends_related' &&
         <TrendsRelatedResult result={run.result.data} scope={run.scope} copy={copy} />}
       {run.result.kind === 'text' && run.scope.source === 'text' && <TextStudyResult scope={run.scope} result={run.result.data} />}
       {run.result.kind === 'wiki_pageviews' && run.scope.source === 'wiki_pageviews' &&
-        <WikiPageviewsResult key={run.id} scope={run.scope} data={run.result.data} />}
+        <WikiPageviewsResult key={run.id} scope={run.scope} data={run.result.data}
+          analysis={run.analysis} runId={run.id} saved={run.series_interpretation} />}
+      {run.result.kind === 'wiki_comparison' && run.scope.source === 'wiki_pageviews' && run.analysis &&
+        <WikiComparisonResult key={run.id} scope={run.scope} data={run.result.data}
+          analysis={run.analysis} runId={run.id} saved={run.series_interpretation} />}
       {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&
         <TrendsStudyResultView scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'simulation' && (localSimulation && simulationEvidence

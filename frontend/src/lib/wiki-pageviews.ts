@@ -1,7 +1,7 @@
 import type {TrendPoint} from './trends-research';
 
 export type WikiPageviewScope = {
-  source: 'wiki_pageviews'; edition: 'tr' | 'en'; title: string; start: string; end: string;
+  source: 'wiki_pageviews'; edition: 'tr' | 'en'; title: string; start: string; end: string; second_title?: string | null;
 };
 
 export type WikiPageviewResult = {
@@ -10,6 +10,8 @@ export type WikiPageviewResult = {
   access: 'all-access'; agent: 'user'; article_url: string; api_url: string; points: TrendPoint[];
   summary: {total: number; observed_days: number; missing_days: number; peak_views: number; peak_day: string; peak_ties: number};
 };
+export type WikiPreview = {articles: Pick<WikiPageviewResult, 'title' | 'requested_title' | 'article_url' | 'page_id'>[]; resolved_at: string};
+export type WikiComparison = {articles: WikiPageviewResult[]; resolved_at: string; collected_at: string};
 
 const dayMillis = 86400000;
 export const firstWikiDay = '2015-07-01';
@@ -62,6 +64,12 @@ export const wikiCopy = {
   tr: {
     title: 'Wikipedia’da sayfa ilgisi', intro: 'Bir Wikipedia makalesinin seçtiğiniz dönemdeki günlük görüntüleme sayısını inceleyin.',
     article: 'Tam makale başlığı', articleHelp: 'İlgili dilde Wikipedia’da görünen başlığı girin.',
+    compare: 'İki makaleyi karşılaştır', second: 'İkinci makalenin tam başlığı', resolve: 'Makale başlıklarını doğrula',
+    matched: 'Kullanılacak makaleler', compareRun: 'Bu iki makaleyi karşılaştır',
+    compareQuestion: '“{first}” ve “{second}” bu dönemde nasıl farklılaştı?',
+    comparisonAnswer: 'Ortak {days} günde “{first}” {a}, “{second}” {b} görüntüleme aldı.',
+    comparisonGap: 'Ortak kullanılabilir gün yok. Her seri kendi kapsamıyla gösteriliyor.',
+    elapsed: 'Veri alındı', checkedAt: 'Başlıklar doğrulandı',
     edition: 'Wikipedia dil sürümü', editions: {en: 'İngilizce Wikipedia', tr: 'Türkçe Wikipedia'},
     start: 'Başlangıç günü', end: 'Bitiş günü', window: 'UTC. 1 Temmuz 2015’ten itibaren 2–90 gün seçin. Son iki gün için veri gecikebilir.',
     notice: 'Çalıştırdığınızda makale başlığı ve tarih aralığı Wikimedia’ya gönderilir.',
@@ -81,6 +89,12 @@ export const wikiCopy = {
   en: {
     title: 'Wikipedia pageviews', intro: 'See how many daily views a Wikipedia article received in a period you choose.',
     article: 'Exact article title', articleHelp: 'Enter the title shown on Wikipedia in the relevant language.',
+    compare: 'Compare two articles', second: 'Exact title of the second article', resolve: 'Verify article titles',
+    matched: 'Articles to use', compareRun: 'Compare these two articles',
+    compareQuestion: 'How did “{first}” and “{second}” differ during this period?',
+    comparisonAnswer: 'Across {days} shared days, “{first}” had {a} views and “{second}” had {b}.',
+    comparisonGap: 'No days had data for both articles. Each series is shown with its own coverage.',
+    elapsed: 'Data retrieved', checkedAt: 'Titles verified',
     edition: 'Wikipedia language edition', editions: {en: 'English Wikipedia', tr: 'Turkish Wikipedia'},
     start: 'Start day', end: 'End day', window: 'UTC. Choose 2–90 days from July 1, 2015. Data for the most recent days can be delayed.',
     notice: 'Running sends the article title and date range to Wikimedia.',

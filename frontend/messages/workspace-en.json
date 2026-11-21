@@ -88,6 +88,8 @@
     "approval_required": "There is no active local server approval for this exact scope. New scopes need a new approval.",
     "trends_not_configured": "Account access is available. Configure the credential on the local server.",
     "wiki_article_missing": "That exact article title was not found. Check the title and language edition on Wikipedia.",
+    "wiki_preview_required": "Verify both article titles first.",
+    "same_wiki_article": "Choose two different Wikipedia articles.",
     "wiki_article_unsupported": "Choose a Wikipedia article rather than a disambiguation or non-article page.",
     "wiki_no_data": "Wikimedia returned no pageviews for this title and period.",
     "wiki_access_denied": "Wikimedia denied this request. No automatic retry was attempted.",

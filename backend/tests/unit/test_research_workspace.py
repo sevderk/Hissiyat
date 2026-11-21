@@ -65,12 +65,30 @@ def read(local, run, headers):
     return local.get(f"{ROOT}/runs/{run['id']}", headers=headers)
 
 
+def test_wiki_comparison_requires_confirmed_version_and_caches_resolution(monkeypatch):
+    resolve = Mock(return_value={"articles": [{"page_id": 1}, {"page_id": 2}], "resolved_at": "2025-10-31T00:00:00+00:00"})
+    monkeypatch.setattr("app.api.v1.research_workspace.confirm_wiki_articles", resolve)
+    scope = {"source": "wiki_pageviews", "edition": "tr", "title": "Fictional one", "second_title": "Fictional two",
+             "start": "2025-10-01", "end": "2025-10-31"}
+    with client() as local:
+        current, headers = draft(local, scope)
+        endpoint = f"{ROOT}/drafts/{current['id']}/wiki-preview"
+        assert start(local, current, headers).json()["code"] == "wiki_preview_required"
+        assert local.post(endpoint, json={"version": current["version"]}, headers=LOCAL).status_code == 404
+        for _ in range(2):
+            assert local.post(endpoint, json={"version": current["version"]}, headers=headers).status_code == 200
+        resolve.assert_called_once()
+        changed = local.patch(f"{ROOT}/drafts/{current['id']}", json={
+            "version": current["version"], "scope": scope | {"end": "2025-10-30"}}, headers=headers).json()
+        assert start(local, changed, headers).json()["code"] == "wiki_preview_required"
+
+
 def test_workspace_protocol_identifies_local_instance_without_a_session():
     with client() as first, client() as second:
         capability = first.get(ROOT + "/capabilities", headers=LOCAL)
         data = capability.json()
         assert capability.status_code == 200
-        assert data["workspace_protocol"] == "research-workspace-v3"
+        assert data["workspace_protocol"] == "research-workspace-v4"
         assert len(data["workspace_instance"]) == 32
         assert data == first.get(ROOT + "/capabilities", headers=LOCAL).json()
         assert data["workspace_instance"] != second.get(ROOT + "/capabilities", headers=LOCAL).json()["workspace_instance"]
