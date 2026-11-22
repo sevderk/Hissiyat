@@ -14,7 +14,7 @@ const copy = {
     unusual: 'Olağandışı günlük değişimler', threshold: 'Ardışık kullanılabilir günlerin mutlak farkı için eşik',
     sustained: 'Son üç tam haftanın ortalamaları', rising: 'Ardışık artış', falling: 'Ardışık düşüş', mixed: 'Tek yönlü hareket yok',
     aligned: 'Ortak kullanılabilir dönemler', alignedDelta: 'İlk seri eksi ikinci seri', absolute: 'Mutlak toplam fark', gaps: 'Eksik veya kapsam dışı dönemler',
-    index: 'endeks puanı', views: 'görüntüleme',
+    index: 'endeks puanı', trendsIndex: 'arama ilgisi endeksi', views: 'görüntüleme',
   },
   en: {
     title: 'Period analysis', measured: 'Verified observation', mean: 'Mean', median: 'Median',
@@ -26,7 +26,7 @@ const copy = {
     unusual: 'Unusually large daily changes', threshold: 'Absolute-change threshold for consecutive usable days',
     sustained: 'Means of the last three complete weeks', rising: 'Consecutive increases', falling: 'Consecutive decreases', mixed: 'No consistent direction',
     aligned: 'Periods usable for both series', alignedDelta: 'First series minus second series', absolute: 'Absolute difference in totals', gaps: 'Missing or excluded periods',
-    index: 'index points', views: 'pageviews',
+    index: 'index points', trendsIndex: 'search-interest index', views: 'pageviews',
   },
 };
 
@@ -37,7 +37,7 @@ export function SeriesAnalysisPanel({analysis, labels}: {
   const t = copy[language];
   const number = new Intl.NumberFormat(language, {maximumFractionDigits: 2});
   const format = (value: number | null) => value === null ? '—' : number.format(value);
-  const unit = analysis.unit === 'pageviews' ? t.views : t.index;
+  const unit = analysis.unit === 'pageviews' ? t.views : analysis.unit === 'trends_api_index' ? t.trendsIndex : t.index;
   const date = new Intl.DateTimeFormat(language, {dateStyle: 'medium', timeZone: 'UTC'});
   const day = (value: string) => date.format(new Date(value));
   return <section className="product-result-card" aria-label={t.title} data-testid="measured-series-analysis">

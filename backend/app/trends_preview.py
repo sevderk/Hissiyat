@@ -1,6 +1,8 @@
 """Owner-operated, one-query entry point for a local Trends preview."""
 
 import argparse
+from collections import OrderedDict
+from copy import deepcopy
 from datetime import UTC, datetime
 import getpass
 from http.client import HTTPConnection
@@ -8,18 +10,62 @@ import json
 import logging
 from pathlib import Path
 import sys
+from threading import Lock
+from time import monotonic
 from urllib.parse import urlsplit
 import warnings
 
 from app.core.config import Settings
 from app.core.research import ResearchError, upstream_error
 from app.core.trends_capabilities import PlannedScope, build_operation
-from app.core.trends_research import TERM, DocumentedFields, GraphError, adapt_graph, graph_line, summarize_graph
+from app.core.trends_research import (
+    TERM, DocumentedFields, GraphError, adapt_graph, graph_line, parse_v1beta_graph, summarize_graph,
+)
 from app.core.trends_related import project_top_queries
 
 HOST = "trends.googleapis.com"
 DISCOVERY = f"https://{HOST}/$discovery/rest?version=v1beta"
 MAX_BYTES = 1024 * 1024
+CACHE_TTL_SECONDS = 900
+CACHE_MAX_ENTRIES = 64
+_CACHE_LOCK = Lock()
+_TRENDS_CACHE: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
+
+
+def clear_trends_cache() -> None:
+    """Clear the in-memory Trends response cache."""
+    with _CACHE_LOCK:
+        _TRENDS_CACHE.clear()
+
+
+def _cache_key(method: str, parameters: dict) -> tuple:
+    items = []
+    for key, value in sorted(parameters.items()):
+        normalized = tuple(value) if isinstance(value, list) else value
+        items.append((key, normalized))
+    return (method, tuple(items))
+
+
+def _cache_get(key: tuple) -> dict | None:
+    now = monotonic()
+    with _CACHE_LOCK:
+        entry = _TRENDS_CACHE.get(key)
+        if entry is None:
+            return None
+        expires_at, data = entry
+        if expires_at <= now:
+            _TRENDS_CACHE.pop(key, None)
+            return None
+        _TRENDS_CACHE.move_to_end(key)
+        return deepcopy(data)
+
+
+def _cache_put(key: tuple, data: dict) -> None:
+    with _CACHE_LOCK:
+        _TRENDS_CACHE[key] = (monotonic() + CACHE_TTL_SECONDS, deepcopy(data))
+        _TRENDS_CACHE.move_to_end(key)
+        while len(_TRENDS_CACHE) > CACHE_MAX_ENTRIES:
+            _TRENDS_CACHE.popitem(last=False)
 SHAPE_FIELDS = frozenset({"lines", "term", "points", "date", "time", "timestamp", "startDate", "startTime",
                           "geo", "region", "regionCode", "geography", "granularity", "aggregation", "value",
                           "status", "valueStatus", "isMissing", "isSuppressed", "hasData", "metadata", "scale", "unit"})
@@ -147,6 +193,36 @@ def shape_summary(payload):
             "point_count": len(points) if isinstance(points, list) else None}
 
 
+def run_live_trends_graph(terms: list[str], geography: str, start_month: str, end_month: str, key, *,
+                          property: str | None = None, category: str | None = None,
+                          graph=None, use_cache: bool = True, fictional: bool = False):
+    """Run Google Trends Research API v1beta getGraph and return normalized series + summary."""
+    mode = "comparison" if len(terms) > 1 else "series"
+    plan = PlannedScope(mode=mode, terms=list(terms), geography=geography,
+                        start_month=start_month, end_month=end_month,
+                        property=property, category=category)
+    method, parameters = plan.sdk_request(datetime.now(UTC).date())
+    cache_id = _cache_key(method, parameters)
+    if use_cache and not fictional:
+        cached = _cache_get(cache_id)
+        if cached is not None:
+            return {**cached, "cached": True}
+    payload, report = (graph or single_graph)(key.get_secret_value(), **parameters)
+    if payload is None:
+        raise trends_transport_error(report)
+    try:
+        parsed = parse_v1beta_graph(
+            payload, terms=list(terms), geography=geography,
+            start_month=start_month, end_month=end_month, fictional=fictional,
+        )
+    except GraphError:
+        raise ResearchError("invalid_response", 502, 200) from None
+    result = {**parsed, "cached": False}
+    if use_cache and not fictional:
+        _cache_put(cache_id, parsed)
+    return result
+
+
 def run_workspace_trends(scope, key, contract, *, graph=None):
     start_month, end_month = scope.start_date.isoformat()[:7], scope.end_date.isoformat()[:7]
     plan = PlannedScope(mode="series", terms=[scope.query], geography=scope.geography,
@@ -184,22 +260,32 @@ def trends_transport_error(report):
     return ResearchError("provider_unavailable", 502)
 
 
-def run_workspace_top_queries(scope, key, approval):
+def run_workspace_top_queries(scope, key, approval=None, *, use_cache: bool = True):
     method, parameters = PlannedScope(mode="top_queries", terms=[scope.term]).sdk_request(datetime.now(UTC).date())
-    transport = approval.fixture_transport or _single_operation
+    fictional = approval is not None and approval.fixture_transport is not None
+    cache_id = _cache_key(method, parameters)
+    if use_cache and not fictional:
+        cached = _cache_get(cache_id)
+        if cached is not None:
+            return {**cached, "cached": True}
+    transport = approval.fixture_transport if fictional else _single_operation
     payload, report = transport(key.get_secret_value(), method, parameters)
     status = report.get("http_status")
     if payload is None or type(status) is not int or not 200 <= status < 300:
         raise trends_transport_error(report)
     try:
-        summary = project_top_queries(payload, scope.term, approval.contract)
+        summary = project_top_queries(payload, scope.term, approval.contract if approval is not None else None)
     except ValueError:
         raise ResearchError("invalid_response", 502, 200) from None
-    return {
-        "source": "fictional_trends_research" if approval.fixture_transport is not None else "google_trends_research",
-        "method": "getTopQueries", "measurement": "provider_ranked_catalog_matches", "scope": "term_only",
-        "profile": approval.reference, **summary,
+    result = {
+        "source": "fictional_trends_research" if fictional else "google_trends_research",
+        "method": "getTopQueries", "measurement": "provider_ranked_queries", "scope": "term_only",
+        "profile": approval.reference if approval is not None else "live-v1beta-top-queries",
+        **summary,
     }
+    if use_cache and not fictional:
+        _cache_put(cache_id, result)
+    return {**result, "cached": False}
 
 
 def read_key():

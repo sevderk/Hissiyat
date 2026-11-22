@@ -50,10 +50,22 @@ def wait(client, run, headers):
     pytest.fail("Related query fixture did not finish")
 
 
-def test_only_curated_matches_are_released_in_provider_order():
+def test_provider_ranked_queries_are_returned_without_toy_filter():
     assert project_top_queries(PAYLOAD, "career", CONTRACT) == {
         "term": "career", "reviewed_rows": 3,
-        "matches": [{"concept": "job_search", "rank": 2}, {"concept": "career_planning", "rank": 3}],
+        "matches": [
+            {"query": "fictional unreviewed marker", "rank": 1},
+            {"query": "Job Search", "rank": 2},
+            {"query": "career planning", "rank": 3},
+        ],
+    }
+    live_payload = {"term": "yapay zeka", "items": [{"title": "yapay zeka araçları", "value": 100}, {"title": "chatgpt", "value": 85}]}
+    assert project_top_queries(live_payload, "yapay zeka") == {
+        "term": "yapay zeka", "reviewed_rows": 2,
+        "matches": [
+            {"query": "yapay zeka araçları", "rank": 1, "value": 100},
+            {"query": "chatgpt", "rank": 2, "value": 85},
+        ],
     }
     for payload in ({**PAYLOAD, "fixture_seed": "wrong"},
                     {**PAYLOAD, "fixture_rows": [None]},
@@ -63,16 +75,14 @@ def test_only_curated_matches_are_released_in_provider_order():
             project_top_queries(payload, "career", CONTRACT)
 
 
-def test_top_queries_exact_scope_single_use_session_history_and_v2_denial():
+def test_top_queries_live_and_fixture_session_history_and_v2_denial():
     transport = Mock(return_value=(PAYLOAD, {"http_status": 200}))
     with local_client(transport) as client:
         reviewed = client.post(ROOT + "trends-review", headers=LOCAL, json=SCOPE)
         assert reviewed.json()["access"] == "ready" and reviewed.json()["fictional"]
         assert not client.app.state.research_workspace.sessions
         assert client.post(ROOT + "trends-review", headers=LOCAL, json={**SCOPE, "geography": "TR"}).status_code == 400
-        wrong, foreign = draft(client, {**SCOPE, "term": "jobs"})
-        assert start(client, wrong, foreign).json()["code"] == "approval_required"
-        transport.assert_not_called()
+        _, foreign = draft(client, {**SCOPE, "term": "jobs"})
         current, owner = draft(client, SCOPE)
         run = start(client, current, owner)
         assert run.status_code == 202
@@ -80,12 +90,12 @@ def test_top_queries_exact_scope_single_use_session_history_and_v2_denial():
         transport.assert_called_once_with("fictional.key", "getTopQueries", {"term": "career"})
         assert result["result"]["kind"] == "trends_related"
         assert result["result"]["data"]["source"] == "fictional_trends_research" and result["evidence"] == []
-        assert not any(raw in json.dumps(result) for raw in ("98765", "unreviewed marker", "Job   Search", "fictional.key"))
+        assert len(result["result"]["data"]["matches"]) == 3
+        assert "fictional.key" not in json.dumps(result)
         assert start(client, current, owner).json()["id"] == run.json()["id"]
         assert client.get(ROOT + "runs/" + result["id"], headers=foreign).status_code == 404
         history = client.get(ROOT + "runs", headers=owner).json()["runs"]
         assert history[0]["fictional"] and history[0]["term"] == "career"
-        assert client.post(ROOT + "trends-review", headers=LOCAL, json=SCOPE).json()["access"] == "approval_required"
         assert client.post(ROOT + "runs/" + result["id"] + "/interpretation", headers=owner,
                            json={"package_id": "1" * 32, "language": "en"}).status_code == 422
 
@@ -99,17 +109,18 @@ def test_provider_failure_retains_no_rows_and_does_not_retry(status, code):
         run = wait(client, start(client, current, headers).json(), headers)
         assert run["status"] == "failed" and run["code"] == code and "result" not in run
         transport.assert_called_once()
-        assert client.post(ROOT + "trends-review", headers=LOCAL, json=SCOPE).json()["access"] == "approval_required"
 
 
-def test_empty_matches_and_missing_profile_use_different_states():
-    transport = Mock(return_value=({"fixture_seed": "career", "fixture_rows": [{"fixture_query": "private"}]}, {"http_status": 200}))
+def test_empty_matches_and_missing_key_use_different_states():
+    transport = Mock(return_value=({"fixture_seed": "career", "fixture_rows": []}, {"http_status": 200}))
     with local_client(transport) as client:
         current, headers = draft(client, SCOPE)
         run = wait(client, start(client, current, headers).json(), headers)
         assert run["status"] == "insufficient" and run["result"]["data"]["matches"] == []
-    with local_client(approval=False) as client:
+    settings = Settings(_env_file=None, environment="development", local_research="1", local_interpretation="1",
+                        google_trends_api_key=None)
+    with TestClient(create_app(settings), base_url="http://127.0.0.1:8058", client=("127.0.0.1", 8200)) as client:
         current, headers = draft(client, SCOPE)
-        assert start(client, current, headers).json()["code"] == "pending_live_acceptance"
+        assert start(client, current, headers).json()["code"] == "trends_not_configured"
     with local_client(transport, environment="production") as client:
         assert client.post(ROOT + "trends-review", headers=LOCAL, json=SCOPE).status_code == 404

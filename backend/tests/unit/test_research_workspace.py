@@ -285,21 +285,18 @@ def test_saved_history_reopens_in_a_fresh_workspace_and_owner_is_separate(monkey
     assert (owner_hash(key), run["id"]) not in records
 
 
-def test_recorded_graph_scope_releases_only_coverage_and_never_calls_provider(monkeypatch):
+def test_trends_review_reports_missing_key_without_calling_provider(monkeypatch):
     live = Mock(side_effect=AssertionError("No provider call is allowed"))
-    monkeypatch.setattr("app.api.v1.research_workspace.run_workspace_trends", live)
+    monkeypatch.setattr("app.api.v1.research_workspace.run_live_trends_graph", live)
     with client(google_trends_api_key=None, google_trends_approved_request=None) as local:
         checked = local.post(ROOT + "/trends-review", headers=LOCAL, json=SCOPE)
         assert checked.status_code == 200
-        assert checked.json() == {"access": "pending_live_acceptance", "fictional": False,
-                                  "credential_configured": False, "scope_approved": False, "summary_reviewed": False,
-                                  "recorded_summary": {"reference": "t2_graph_diagnostic", "point_count": 61}}
-        other = local.post(ROOT + "/trends-review", headers=LOCAL, json={**SCOPE, "term": "education"})
-        assert "recorded_summary" not in other.json()
+        assert checked.json() == {"access": "trends_not_configured", "fictional": False,
+                                  "credential_configured": False, "scope_approved": False, "summary_reviewed": True}
         reversed_scope = local.post(ROOT + "/trends-review", headers=LOCAL, json={**SCOPE, "end": "2026-08"})
         assert reversed_scope.status_code == 400
         current, headers = draft(local, SCOPE)
-        assert start(local, current, headers).json()["code"] == "pending_live_acceptance"
+        assert start(local, current, headers).json()["code"] == "trends_not_configured"
         live.assert_not_called()
 
 
@@ -593,7 +590,7 @@ def test_a_draft_change_never_reinterprets_a_stale_execution_intent():
 
 @pytest.mark.parametrize("http,code", [(401, "provider_auth_required"), (403, "provider_denied"),
                                       (429, "rate_limited"), (None, "provider_unavailable")])
-def test_google_failure_is_distinct_from_the_local_scope_gate(http, code):
+def test_google_failure_reports_distinct_provider_errors(http, code):
     reason = "request_http_error" if http else "request_network_or_transport_failed"
     graph = Mock(return_value=(None, {"http_status": http, "reason": reason}))
     with client(graph) as local:
@@ -602,20 +599,16 @@ def test_google_failure_is_distinct_from_the_local_scope_gate(http, code):
         assert result["status"] == "failed" and result["code"] == code
         assert "evidence" not in result
         graph.assert_called_once()
-        fresh, _ = draft(local, SCOPE, owner)
-        assert start(local, fresh, owner).json()["code"] == "approval_required"
-        graph.assert_called_once()
 
 
-def test_real_api_without_reviewed_profile_never_spends_approval(monkeypatch):
+def test_real_api_without_key_blocks_cleanly_before_calling_google(monkeypatch):
     graph = Mock()
     monkeypatch.setattr("app.trends_preview.single_graph", graph)
-    with client() as local:
+    with client(google_trends_api_key=None) as local:
         current, owner = draft(local, SCOPE)
-        assert current["access"] == "pending_live_acceptance"
+        assert current["access"] == "trends_not_configured"
         reply = start(local, current, owner)
-        assert reply.status_code == 403 and reply.json()["code"] == "pending_live_acceptance"
-        assert local.app.state.approved_research is not None
+        assert reply.status_code == 403 and reply.json()["code"] == "trends_not_configured"
         graph.assert_not_called()
 
 
@@ -624,24 +617,23 @@ def test_unknown_measurement_cannot_form_a_reviewed_contract():
         SummaryContract.model_validate({**CONTRACT, "measurement": "explore_relative_index"})
 
 
-@pytest.mark.parametrize("change", [None, "region", "date", "status", "metadata"])
-def test_api_profile_uses_strict_adapter_and_consumes_once(change):
-    payload = deepcopy(GRAPH)
-    line = payload["lines"][0]
-    if change == "region":
-        line["geo"] = "GB"
+@pytest.mark.parametrize("change", [None, "term", "date", "negative"])
+def test_v1beta_api_parses_real_wire_shape_and_rejects_malformed_payloads(change):
+    payload = {"lines": [{"term": "career", "points": [
+        {"date": "2026-09-01", "value": 12},
+        {"date": "2026-09-02", "value": 0},
+        {"date": "2026-09-03", "value": 45},
+        {"date": "2026-09-04", "value": 67},
+    ]}]}
+    if change == "term":
+        payload["lines"][0]["term"] = "wrong-term"
     if change == "date":
-        line["points"][1]["date"] = "2026-09-06"
-    if change == "status":
-        line["points"][1]["valueStatus"] = "unknown"
-    if change == "metadata":
-        line.pop("granularity")
+        payload["lines"][0]["points"][1]["date"] = "2026-09-01"
+    if change == "negative":
+        payload["lines"][0]["points"][2]["value"] = -5
     graph = Mock(return_value=(payload, {"http_status": 200}))
     with client(graph) as local:
-        other, denied = draft(local, {**SCOPE, "term": "jobs"})
-        assert start(local, other, denied).json()["code"] == "approval_required"
-        graph.assert_not_called()
-        current, owner = draft(local, SCOPE, denied)
+        current, owner = draft(local, SCOPE)
         assert current["access"] == "ready"
         with ThreadPoolExecutor(2) as pool:
             requests = [pool.submit(start, local, current, owner) for _ in range(2)]
@@ -653,27 +645,24 @@ def test_api_profile_uses_strict_adapter_and_consumes_once(change):
                                       restrictions_startDate="2026-09", restrictions_endDate="2026-10")
         if change:
             assert response["status"] == "failed" and response["code"] == "invalid_response"
-            assert "evidence" not in response
         else:
             result = response["result"]["data"]
             assert result["source"] == "fictional_trends_research"
-            assert result["summary"]["suppressed"] == result["summary"]["ambiguous_zero"] == 1
+            assert result["summary"]["ambiguous_zero"] == 1
             assert result["summary"]["cadence"] == "daily"
-            assert "points" not in result and "fixture-key" not in json.dumps(response)
-            denied_interpretation = local.post(f"{ROOT}/runs/{response['id']}/interpretation", headers=owner,
-                                               json={"language": "en", "package_id": response["evidence"][0]["package_id"]})
-            assert denied_interpretation.json() == {"code": "interpretation_not_supported"}
-        assert local.app.state.approved_research is None
+            assert len(result["series"][0]["points"]) == 4
+            assert response["analysis"]["unit"] == "trends_api_index"
+            assert "fixture-key" not in json.dumps(response)
 
 
-def test_cancel_drops_late_results_without_reopening_the_api_permit():
+def test_cancel_drops_late_results_cleanly():
     finished = Event()
     entered = Event()
 
     def hold(*args, **kwargs):
         entered.set()
         assert finished.wait(4)
-        return GRAPH, {"http_status": 200}
+        return {"lines": [{"term": "career", "points": [{"date": "2026-09-01", "value": 12}]}]}, {"http_status": 200}
 
     transport = Mock(side_effect=hold)
     with client(transport) as local:
@@ -691,7 +680,6 @@ def test_cancel_drops_late_results_without_reopening_the_api_permit():
             sleep(0.015)
         assert "result" not in read(local, run, owner).json()
         assert start(local, current, owner).json()["id"] == run["id"]
-        assert local.app.state.approved_research is None
         transport.assert_called_once()
 
 

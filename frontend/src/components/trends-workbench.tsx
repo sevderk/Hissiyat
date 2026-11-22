@@ -42,7 +42,7 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
   const scopeHeading = useRef<HTMLHeadingElement>(null);
   const graph = graphMode(mode);
   const ranking = mode === 'historical_trending_searches';
-  const canCheckGraph = mode === 'series' && geo === 'TR' && property === 'web' && !category && !term.trim().startsWith('/');
+  const canCheckGraph = (mode === 'series' || mode === 'comparison') && Boolean(geo);
   const canCheckRelated = mode === 'top_queries' && !term.trim().startsWith('/');
   const canCheck = canCheckGraph || canCheckRelated;
   const latestMonth = latestCompletedMonth();
@@ -86,7 +86,13 @@ export function TrendsWorkbench({local, initial, expanded = false, initialMode =
       if (!canCheck) return;
       if (!validTrendsTerm(simulation.terms[0], canCheckGraph)) {setError('invalid_term'); return;}
       scope = canCheckRelated ? {source: 'trends_related', term: simulation.terms[0]}
-        : {source: 'trends', term: simulation.terms[0], start, end, geography: 'TR'};
+        : {
+          source: 'trends', term: simulation.terms[0],
+          ...(mode === 'comparison' && simulation.terms[1] ? {second_term: simulation.terms[1]} : {}),
+          start, end, geography: geo || 'TR',
+          ...(property !== 'web' ? {property} : {}),
+          ...(category.trim() ? {category: category.trim()} : {}),
+        };
     }
     executing.current = true;
     setPending(kind);

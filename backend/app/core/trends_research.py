@@ -1,5 +1,6 @@
-"""Bounded detection and adaptation of one owner-authorized Trends graph."""
+"""Bounded parsing, cadence inference, and summarization of Google Trends Research API graphs."""
 
+from collections import Counter
 from datetime import date, timedelta
 import math
 import re
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 TERM = "career"
 MAX_POINTS = 2000
+MAX_TERMS = 5
 CADENCES = ("daily", "weekly", "monthly", "yearly")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 GEO = re.compile(r"(?:worldwide|[A-Z]{2}(?:-[A-Z0-9]{1,3})?)")
@@ -65,6 +67,183 @@ def _next(previous, current, cadence):
     if cadence == "monthly":
         return current.year * 12 + current.month == previous.year * 12 + previous.month + 1
     return current.year == previous.year + 1
+
+
+def infer_cadence(dates: list[date]) -> Literal["daily", "weekly", "monthly", "yearly"]:
+    """Deterministically infer cadence from strictly increasing ISO dates."""
+    if len(dates) < 2:
+        return "monthly" if len(dates) == 1 and dates[0].day == 1 else "daily"
+    gaps = [(right - left).days for left, right in zip(dates, dates[1:])]
+    if any(gap <= 0 for gap in gaps):
+        raise GraphError("invalid_period_sequence")
+    common_gap = Counter(gaps).most_common(1)[0][0]
+    if common_gap == 1:
+        return "daily"
+    if common_gap == 7:
+        return "weekly"
+    if 28 <= common_gap <= 31:
+        return "monthly"
+    if 365 <= common_gap <= 366:
+        return "yearly"
+    if all(28 <= gap <= 31 for gap in gaps):
+        return "monthly"
+    if all(365 <= gap <= 366 for gap in gaps):
+        return "yearly"
+    if min(gaps) == 1:
+        return "daily"
+    if min(gaps) == 7:
+        return "weekly"
+    return "daily"
+
+
+def _numeric_value(raw):
+    if raw is None:
+        return None
+    if type(raw) not in (int, float) or (type(raw) is int and abs(raw) > (2 ** 53 - 1)) or not math.isfinite(raw):
+        raise GraphError("invalid_observed_value")
+    if raw < 0:
+        raise GraphError("invalid_observed_value")
+    return raw
+
+
+def _parse_v1beta_line(line: dict, expected_term: str, *, geography: str, start_month: str, end_month: str) -> dict:
+    raw_term = line.get("term")
+    if not isinstance(raw_term, str) or not raw_term.strip():
+        raise GraphError("unexpected_term")
+    if raw_term.casefold() != expected_term.casefold():
+        raise GraphError("unexpected_term")
+    raw_points = line.get("points")
+    if (not isinstance(raw_points, list) or not 0 < len(raw_points) <= MAX_POINTS
+            or not all(isinstance(p, dict) for p in raw_points)):
+        raise GraphError("unexpected_points")
+
+    parsed: list[tuple[date, int | float | None]] = []
+    previous = None
+    for point in raw_points:
+        day = _period_date(point.get("date"))
+        if previous is not None and day <= previous:
+            raise GraphError("invalid_period_sequence")
+        value = _numeric_value(point.get("value"))
+        parsed.append((day, value))
+        previous = day
+
+    dates = [day for day, _ in parsed]
+    cadence = infer_cadence(dates)
+
+    # Allow weekly buckets anchored up to 6 days before start_month-01.
+    earliest_allowed = date.fromisoformat(start_month + "-01") - timedelta(days=6 if cadence == "weekly" else 0)
+    end_year, end_m = map(int, end_month.split("-"))
+    next_month = date(end_year + (end_m == 12), (end_m % 12) + 1, 1)
+    latest_allowed = next_month - timedelta(days=1)
+    if dates[0] < earliest_allowed or dates[-1] > latest_allowed:
+        raise GraphError("unverified_response_scope")
+
+    if cadence == "daily" and len(parsed) >= 2:
+        total_span = (dates[-1] - dates[0]).days + 1
+        if total_span > MAX_POINTS:
+            raise GraphError("unexpected_points")
+        by_day = {day: value for day, value in parsed}
+        points = []
+        for offset in range(total_span):
+            current = dates[0] + timedelta(days=offset)
+            if current in by_day and by_day[current] is not None:
+                points.append({"date": current.isoformat(), "value": by_day[current], "status": "observed"})
+            else:
+                points.append({"date": current.isoformat(), "value": None, "status": "missing"})
+    else:
+        points = [
+            {"date": day.isoformat(), "value": value, "status": "observed" if value is not None else "missing"}
+            for day, value in parsed
+        ]
+
+    summary = _summarize_points(points, geography=geography, cadence=cadence)
+    return {"term": expected_term, "provider_term": raw_term, "cadence": cadence, "points": points, "summary": summary}
+
+
+def _summarize_points(points: list[dict], *, geography: str, cadence: str) -> dict:
+    first, last = points[0]["date"], points[-1]["date"]
+    observed = [point for point in points if point["status"] == "observed" and point["value"] != 0]
+    if any(point["value"] < 0 for point in observed):
+        raise GraphError("invalid_observed_value")
+    peak = max((point["value"] for point in observed), default=None)
+    peak_periods = [point["date"] for point in observed if point["value"] == peak]
+    direction = "insufficient"
+    if len(observed) >= 2:
+        start_val, end_val = observed[0]["value"], observed[-1]["value"]
+        direction = "increased" if end_val > start_val else "decreased" if end_val < start_val else "unchanged"
+    return {
+        "geography": geography, "cadence": cadence,
+        "first_period": first, "last_period": last, "nonzero": len(observed),
+        "ambiguous_zero": sum(point["status"] == "observed" and point["value"] == 0 for point in points),
+        "missing": sum(point["status"] == "missing" for point in points),
+        "suppressed": sum(point["status"] == "suppressed" for point in points),
+        "peak_period": peak_periods[0] if peak_periods else None, "peak_ties": len(peak_periods),
+        "peak_value": peak,
+        "first_value": observed[0]["value"] if observed else None,
+        "last_value": observed[-1]["value"] if observed else None,
+        "direction": direction,
+    }
+
+
+def parse_v1beta_graph(payload: object, *, terms: list[str], geography: str, start_month: str, end_month: str,
+                       fictional: bool = False) -> dict:
+    """Parse real Google Trends Research API v1beta getGraph wire payloads."""
+    if not terms or len(terms) > MAX_TERMS:
+        raise GraphError("unexpected_term")
+    if not isinstance(geography, str) or not GEO.fullmatch(geography):
+        raise GraphError("unknown_geography_or_cadence")
+    if not isinstance(payload, dict) or not isinstance(payload.get("lines"), list):
+        raise GraphError("unexpected_lines")
+    raw_lines = payload["lines"]
+    if len(raw_lines) != len(terms) or not all(isinstance(item, dict) for item in raw_lines):
+        raise GraphError("unexpected_lines")
+
+    by_term = {}
+    for item in raw_lines:
+        raw_term = item.get("term")
+        if not isinstance(raw_term, str) or not raw_term.strip():
+            raise GraphError("unexpected_term")
+        key = raw_term.casefold()
+        if key in by_term:
+            raise GraphError("unexpected_lines")
+        by_term[key] = item
+
+    parsed_series = []
+    for requested_term in terms:
+        matched = by_term.get(requested_term.casefold())
+        if matched is None:
+            raise GraphError("unexpected_term")
+        parsed_series.append(_parse_v1beta_line(
+            matched, requested_term, geography=geography, start_month=start_month, end_month=end_month,
+        ))
+
+    cadence = parsed_series[0]["cadence"]
+    if any(item["cadence"] != cadence for item in parsed_series[1:]):
+        raise GraphError("invalid_period_sequence")
+
+    # Align dates across multi-term lines so TrendPlot receives a shared calendar axis.
+    if len(parsed_series) > 1:
+        all_dates = sorted({point["date"] for item in parsed_series for point in item["points"]})
+        if len(all_dates) > MAX_POINTS:
+            raise GraphError("unexpected_points")
+        for item in parsed_series:
+            lookup = {point["date"]: point for point in item["points"]}
+            item["points"] = [lookup.get(day, {"date": day, "value": None, "status": "missing"}) for day in all_dates]
+            item["summary"] = _summarize_points(item["points"], geography=geography, cadence=cadence)
+
+    return {
+        "source": "fictional_trends_research" if fictional else "google_trends_research",
+        "measurement": "consistently_scaled_search_interest",
+        "requested_geography": geography,
+        "geography_label_basis": "requested_parameter",
+        "start_month": start_month,
+        "end_month": end_month,
+        "cadence": cadence,
+        "terms": [item["term"] for item in parsed_series],
+        "term": parsed_series[0]["term"],
+        "series": [{"term": item["term"], "points": item["points"], "summary": item["summary"]} for item in parsed_series],
+        "summary": parsed_series[0]["summary"],
+    }
 
 
 def adapt_graph(payload, fields: DocumentedFields, *, fictional=False, term=TERM):

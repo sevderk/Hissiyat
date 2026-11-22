@@ -8,7 +8,7 @@ RULE = "observed-daily-windows-v1"
 
 def usable(point, unit):
     return (point["value"] if point["status"] == "observed"
-            and (unit != "explore_index_points" or point["value"] != 0) else None)
+            and (unit not in ("explore_index_points", "trends_api_index") or point["value"] != 0) else None)
 
 
 def daily(first, second):

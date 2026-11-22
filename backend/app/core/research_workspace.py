@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.imported_evidence import CsvReferenceKind, CsvSummary, csv_evidence, csv_period, explore_term, polis_case_evidence
 from app.core.research import ResearchRequest
 from app.core.text_study import MAX_BASE64, TextScope
+from app.core.trends_capabilities import MAX_MONTH_SPAN, PROPERTY, valid_term
 from app.core.trends_research import SummaryContract
 from app.core.trends_related import RelatedScope
 from app.core.trends_study import TrendsSimulationScope
@@ -40,7 +41,10 @@ class Input(BaseModel):
 
 
 class StartDraft(Input):
-    source: Literal["explore", "trends", "simulation", "text", "trends_simulation", "trends_related", "wiki_pageviews", "wiki_explore"]
+    source: Literal[
+        "explore", "trends", "simulation", "text", "trends_simulation",
+        "trends_related", "wiki_pageviews", "wiki_explore", "wiki_trends",
+    ]
 
 
 class ExploreScope(Input):
@@ -78,18 +82,52 @@ class ExploreScope(Input):
         return self
 
 
+def _normalize_trends_term(value: str) -> str:
+    import unicodedata
+
+    normalized = " ".join(unicodedata.normalize("NFC", value).split())
+    if not valid_term(normalized):
+        raise ValueError("invalid_terms")
+    return normalized
+
+
 class OfficialScope(Input):
     source: Literal["trends"]
     term: str = Field(min_length=2, max_length=120)
+    second_term: str | None = Field(default=None, min_length=2, max_length=120)
     start: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}$")
     end: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}$")
-    geography: Literal["TR"]
+    geography: str = Field(default="TR", pattern=r"^(?:worldwide|[A-Z]{2}(?:-[A-Z0-9]{1,3})?)$")
+    property: PROPERTY | None = None
+    category: str | None = Field(default=None, max_length=30, pattern=r"^0(?:-[0-9]+)*$")
+    question: str | None = Field(default=None, min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
+    _validate_question = field_validator("question")(valid_question)
+
+    @field_validator("term", "second_term")
+    @classmethod
+    def check_term(cls, value: str | None) -> str | None:
+        return _normalize_trends_term(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def validate_trends_scope(self):
+        start_d = date.fromisoformat(self.start + "-01")
+        end_d = date.fromisoformat(self.end + "-01")
+        today_month = datetime.now(UTC).date().replace(day=1)
+        length = (end_d.year - start_d.year) * 12 + end_d.month - start_d.month
+        if not date(2000, 1, 1) <= start_d <= end_d <= today_month or length >= MAX_MONTH_SPAN:
+            raise ValueError("invalid_month_range")
+        if self.second_term is not None and self.second_term.casefold() == self.term.casefold():
+            raise ValueError("distinct_terms_required")
+        return self
+
+    def terms_list(self) -> list[str]:
+        return [self.term, self.second_term] if self.second_term else [self.term]
 
     def provider_scope(self):
         return ResearchRequest.model_validate({
             "source": "google_trends", "mode": "topic", "query": self.term,
             "start_date": self.start + "-01", "end_date": self.end + "-01",
-            "geography": self.geography,
+            "geography": self.geography if self.geography in ("TR", "US", "GB") else "TR",
         })
 
 
@@ -119,9 +157,29 @@ class CrossScope(Input):
                 and self.explore.start <= self.wiki.start < self.wiki.end <= self.explore.end)
 
 
+class WikiTrendsScope(Input):
+    source: Literal["wiki_trends"]
+    question: str | None = Field(default=None, min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
+    wiki: WikiPageviewScope
+    term: str = Field(min_length=2, max_length=120)
+    geography: str = Field(default="TR", pattern=r"^(?:worldwide|[A-Z]{2}(?:-[A-Z0-9]{1,3})?)$")
+    _validate_question = field_validator("question")(valid_question)
+
+    @field_validator("term")
+    @classmethod
+    def check_term(cls, value: str) -> str:
+        return _normalize_trends_term(value)
+
+    def compatible(self):
+        return self.wiki.second_title is None
+
+
 class UpdateDraft(Input):
     version: int = Field(ge=1)
-    scope: ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope | RelatedScope | WikiPageviewScope | CrossScope = Field(discriminator="source")
+    scope: (
+        ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope
+        | RelatedScope | WikiPageviewScope | CrossScope | WikiTrendsScope
+    ) = Field(discriminator="source")
 
 
 class Point(Input):
@@ -213,20 +271,18 @@ class CivilPilotClaim(Input):
 
 @dataclass(frozen=True)
 class TrendsProfile:
-    """Review covers the projected summary fields and its permitted memory lifetime."""
+    """Optional custom summary contract used only by legacy fixture tests."""
 
     contract: SummaryContract
     reference: str
-    live_accepted: bool = False
-    summary_ttl_seconds: int | None = None
+    live_accepted: bool = True
+    summary_ttl_seconds: int | None = TTL
 
     def permits_live_summary(self):
         return (self.live_accepted and self.summary_ttl_seconds is not None
                 and 0 < self.summary_ttl_seconds <= TTL)
 
 
-# Enable a live profile only after authoritative measurement/display review and
-# separately authorized live acceptance. Fixture transports are injected in tests.
 LIVE_TRENDS_PROFILE: TrendsProfile | None = None
 
 

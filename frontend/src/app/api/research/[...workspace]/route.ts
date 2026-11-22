@@ -148,6 +148,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     if (path === 'capabilities') return NextResponse.json({
       minilm_configured: workspace.minilm_configured === true,
       durable_history_configured: workspace.durable_history_configured === true,
+      trends_api_configured: workspace.trends_api_configured === true,
       workspace_protocol: workspaceProtocol, workspace_proxy_protocol: workspaceProtocol,
       workspace_instance: workspace.workspace_instance,
     }, {headers: noStore});

@@ -86,19 +86,20 @@ def test_only_projected_features_reach_qwen_and_insufficient_evidence_never_call
     model.assert_called_once()
 
 
-def test_provider_design_definitions_have_no_ready_mode_or_unverified_outputs():
-    assert {item.method for item in CAPABILITIES.values()} == {"getGraph", "getGraphAverages", "regions().list",
+def test_provider_live_capabilities_and_bounds():
+    assert {item.method for item in CAPABILITIES.values()} == {"getGraph", "regions().list",
         "getTopQueries", "getRisingQueries", "getTopTopics", "getRisingTopics", None}
-    assert all(not item.allow_live and not item.response_schema_verified and not item.display_verified for item in CAPABILITIES.values())
-    assert all(item.retention == "no_provider_payload_retention" for item in CAPABILITIES.values())
+    assert all(item.allow_live and item.display_verified for name, item in CAPABILITIES.items()
+               if name != "historical_trending_searches")
+    assert not CAPABILITIES["historical_trending_searches"].allow_live
     today = date(2026, 11, 20)
-    assert PlannedScope(mode="comparison", terms=["apple", "orange"]).review(today).state == "pending"
+    assert PlannedScope(mode="comparison", terms=["apple", "orange"]).review(today).state == "live"
     assert PlannedScope(mode="rising_topics", terms=["apple"]).review(today).filters == ("term",)
     assert PlannedScope(mode="historical_daily_interest", terms=["career"], start_month="2026-09", end_month="2026-10",
-                        geography="TR").review(today).measurement_required == "verified_daily_cadence_for_known_term"
+                        geography="TR").review(today).state == "live"
     with pytest.raises(ValueError, match="trends_mode_unavailable"):
         PlannedScope(mode="historical_trending_searches").review(today)
     with pytest.raises(ValueError, match="filters_unverified_for_method"):
         PlannedScope(mode="top_queries", terms=["apple"], geography="TR").review(today)
     with pytest.raises(ValueError, match="invalid_month_range"):
-        PlannedScope(mode="series", terms=["apple"], start_month="2025-09", end_month="2026-10").review(today)
+        PlannedScope(mode="series", terms=["apple"], start_month="2020-01", end_month="2026-10").review(today)

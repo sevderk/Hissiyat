@@ -145,6 +145,47 @@ def test_saved_history_is_owned_idempotent_bounded_and_removable(connection, mon
     assert history(IsolatedStore(), original, "list") == []
 
 
+def test_saved_history_persists_live_trends_and_wiki_trends_without_raw_dumps(connection):
+    class TestConnection:
+        begin = staticmethod(connection.begin_nested)
+        execute = staticmethod(connection.execute)
+
+    class IsolatedStore:
+        @contextmanager
+        def connection(self):
+            yield TestConnection()
+
+    owner = owner_hash("a" * 64)
+    trends_id = "1" * 32
+    wiki_trends_id = "2" * 32
+    trends_run = {
+        "source": "trends", "status": "completed", "id": trends_id, "fictional": False,
+        "scope": {"source": "trends", "term": "yapay zeka", "start": "2026-09", "end": "2026-10", "geography": "TR"},
+        "result": {"kind": "trends", "profile": "live-v1beta-graph", "data": {
+            "source": "google_trends_research", "term": "yapay zeka", "cadence": "daily",
+            "series": [{"term": "yapay zeka", "points": [{"date": "2026-09-01", "value": 42, "status": "observed"}], "summary": {"nonzero": 1}}],
+        }},
+        "created_at": "2026-11-22T12:00:00+00:00",
+        "raw_provider_payload": "must-not-be-stored",
+    }
+    wiki_trends_run = {
+        "source": "wiki_trends", "status": "completed", "id": wiki_trends_id, "fictional": False,
+        "scope": {"source": "wiki_trends", "term": "yapay zeka", "geography": "TR"},
+        "result": {"kind": "wiki_trends", "data": {"paired_days": 14, "direction": "same"}},
+        "created_at": "2026-11-22T12:05:00+00:00",
+    }
+    saved_trends = history(IsolatedStore(), owner, "save", trends_id, trends_run)
+    assert saved_trends["id"] == trends_id and "raw_provider_payload" not in saved_trends
+    assert history(IsolatedStore(), owner, "read", trends_id) == saved_trends
+    saved_cross = history(IsolatedStore(), owner, "save", wiki_trends_id, wiki_trends_run)
+    assert saved_cross["id"] == wiki_trends_id
+    assert {item["id"] for item in history(IsolatedStore(), owner, "list")} == {trends_id, wiki_trends_id}
+    with pytest.raises(HistoryError, match="history_ineligible"):
+        history(IsolatedStore(), owner, "save", "3" * 32, trends_run | {"id": "3" * 32, "fictional": True})
+    assert history(IsolatedStore(), owner, "delete", trends_id)
+    assert history(IsolatedStore(), owner, "delete", wiki_trends_id)
+
+
 def test_real_driver_destination_uses_published_endpoint_not_container_port(connection):
     settings = migration_settings("test")
     validate_connection_target(connection, settings)

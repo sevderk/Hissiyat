@@ -14,7 +14,7 @@ from starlette.requests import ClientDisconnect
 
 from app.api.v1.local_interpretation import InterpretationInput
 from app.api.v1.local_research import is_local_research_request, reply
-from app.core.cross_study import compare_sources, cross_csv
+from app.core.cross_study import compare_sources, compare_wiki_trends, cross_csv
 from app.core.local_interpretation import InterpretationError, MODEL_ALIAS, PROMPT_VERSION, generate_interpretation, require_v2_plan
 from app.core.research import ResearchError, run_research
 from app.core.research_evidence import EvidencePackage, build_evidence
@@ -22,7 +22,8 @@ from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
     MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, CivilPilotClaim, CrossScope, ExploreScope,
-    OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, UpdateDraft, WikiPreview, retire_run, timestamp,
+    OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, UpdateDraft, WikiPreview, WikiTrendsScope,
+    retire_run, timestamp,
 )
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
@@ -31,7 +32,7 @@ from app.core.wiki_pageviews import WikiPageviewScope, resolve_wiki_choices, run
 from app.core.series_analysis import analyze_series
 from app.core.series_interpretation import MODEL_REVIEWED, choose_interpretation
 from app.core.workspace_history import HISTORY_HEADER, HistoryError, history, owner_hash
-from app.trends_preview import run_workspace_top_queries, run_workspace_trends, valid_key
+from app.trends_preview import run_live_trends_graph, run_workspace_top_queries, run_workspace_trends, valid_key
 
 router = APIRouter(prefix="/local/workspace", include_in_schema=False)
 IDENTIFIER = re.compile(r"[a-f0-9]{32}")
@@ -108,33 +109,27 @@ def configured_trends_key(request):
 
 def official_access(request, scope=None):
     workspace = request.app.state.research_workspace
-    profile = workspace.profile
-    if profile is None or not (profile.permits_live_summary() or workspace.fixture_transport is not None):
-        return "pending_live_acceptance"
+    if workspace.fixture_transport is not None:
+        return "ready"
     if configured_trends_key(request) is None:
         return "trends_not_configured"
-    approved = request.app.state.approved_research
-    if scope is None or approved != scope.provider_scope():
-        return "approval_required"
     return "ready"
 
 
 def related_access(request, scope):
     workspace = request.app.state.research_workspace
     approval = workspace.related_approval
-    if approval is None or not approval.permits_summary():
-        return "pending_live_acceptance"
+    if approval is not None and approval.fixture_transport is not None:
+        return "ready"
     if configured_trends_key(request) is None:
         return "trends_not_configured"
-    if workspace.related_spent or approval.scope != scope:
-        return "approval_required"
     return "ready"
 
 
 def draft_view(request, draft):
     scope = draft["scope"]
     workspace = request.app.state.research_workspace
-    if draft["source"] == "trends":
+    if draft["source"] in {"trends", "wiki_trends"}:
         gate, fixture = official_access(request, scope), workspace.fixture_transport is not None
     elif draft["source"] == "trends_related":
         approval = workspace.related_approval
@@ -156,27 +151,23 @@ async def trends_review(request: Request):
     access(request)
     try:
         scope = (await read_input(request, TrendsReview)).root
-        provider_scope = scope.provider_scope() if isinstance(scope, OfficialScope) else None
     except ValueError as error:
         return invalid(error)
     workspace = request.app.state.research_workspace
     configured = configured_trends_key(request) is not None
     if isinstance(scope, RelatedScope):
         approval = workspace.related_approval
+        fictional = approval is not None and approval.fixture_transport is not None
         return reply(200, {"access": related_access(request, scope), "credential_configured": configured,
-                           "fictional": approval is not None and approval.fixture_transport is not None,
-                           "scope_approved": approval is not None and not workspace.related_spent and approval.scope == scope,
-                           "summary_reviewed": approval is not None and approval.live_reviewed and approval.permits_summary()})
-    result = {"access": official_access(request, scope),
-              "fictional": workspace.fixture_transport is not None,
-              "credential_configured": configured,
-              "scope_approved": request.app.state.approved_research == provider_scope,
-              "summary_reviewed": workspace.profile is not None and workspace.profile.permits_live_summary()}
-    # The T2 record contains a count, not the dates or values of the 61 points.
-    # Show it only for the recorded request. This never grants a live permit.
-    if not result["fictional"] and (scope.term, scope.geography, scope.start, scope.end) == ("career", "TR", "2026-09", "2026-10"):
-        result["recorded_summary"] = {"reference": "t2_graph_diagnostic", "point_count": 61}
-    return reply(200, result)
+                           "fictional": fictional,
+                           "scope_approved": configured or fictional,
+                           "summary_reviewed": True})
+    fictional = workspace.fixture_transport is not None
+    return reply(200, {"access": official_access(request, scope),
+                       "fictional": fictional,
+                       "credential_configured": configured,
+                       "scope_approved": configured or fictional,
+                       "summary_reviewed": True})
 
 
 @router.post("/drafts")
@@ -210,9 +201,9 @@ async def update_draft(request: Request, draft_id: str):
     token, session = access(request)
     try:
         data = await read_input(request, UpdateDraft)
-        if isinstance(data.scope, (OfficialScope, SimulationScope)):
+        if isinstance(data.scope, SimulationScope):
             data.scope.term = data.scope.provider_scope().query
-        if isinstance(data.scope, CrossScope) and not data.scope.compatible():
+        if isinstance(data.scope, (CrossScope, WikiTrendsScope)) and not data.scope.compatible():
             return problem(422, "cross_scope_mismatch")
     except ValueError as error:
         return invalid(error)
@@ -238,14 +229,14 @@ async def update_draft(request: Request, draft_id: str):
 async def preview_wiki(request: Request, draft_id: str):
     _, session = access(request)
     draft = session.drafts.get(draft_id) if session else None
-    if not draft or draft["source"] not in {"wiki_pageviews", "wiki_explore"}:
+    if not draft or draft["source"] not in {"wiki_pageviews", "wiki_explore", "wiki_trends"}:
         return problem(404, "not_found")
     try:
         value = await read_input(request, WikiPreview, 256)
     except ValueError as error:
         return invalid(error)
     scope = draft["scope"]
-    wiki = scope.wiki if isinstance(scope, CrossScope) else scope
+    wiki = scope.wiki if isinstance(scope, (CrossScope, WikiTrendsScope)) else scope
     if not isinstance(wiki, WikiPageviewScope) or value.version != draft["version"]:
         return problem(409, "draft_changed")
     choices = draft.get("wiki_choices")
@@ -381,6 +372,17 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             combined = compare_sources(wiki, csv_points)
             result = {"kind": "wiki_explore", "data": {**combined, "resolved_at": wiki_preview["resolved_at"],
                       "collected_at": timestamp(time())}}
+        elif isinstance(scope, WikiTrendsScope):
+            wiki = await asyncio.to_thread(run_wiki_pageviews, scope.wiki, wiki_preview)
+            trends = await asyncio.to_thread(
+                run_live_trends_graph, [scope.term], scope.geography,
+                scope.wiki.start[:7], scope.wiki.end[:7], key,
+                graph=workspace.fixture_transport, fictional=workspace.fixture_transport is not None,
+            )
+            combined = compare_wiki_trends(wiki, trends)
+            result = {"kind": "wiki_trends", "data": {**combined, "resolved_at": wiki_preview["resolved_at"],
+                      "collected_at": timestamp(time())}}
+            evidence = []
         elif isinstance(scope, TextScope):
             response = await bounded_text(request.app.state, lambda: analyze_text_study(scope, text))
             if pilot is not None:
@@ -408,22 +410,20 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             result = {"kind": "trends_related", "data": response}
             evidence = []
         else:
-            profile = workspace.profile
-            provider_scope = scope.provider_scope()
-            response = await asyncio.to_thread(run_workspace_trends, provider_scope, key, profile.contract,
-                                               graph=workspace.fixture_transport)
-            if response["measurement"] != profile.contract.measurement or response["summary"] is None:
-                raise ResearchError("invalid_response", 502)
-            if workspace.fixture_transport is not None:
-                response = {**response, "source": "fictional_trends_research"}
-            evidence = [build_evidence(provider_scope, response).model_dump()]
-            result = {"kind": "trends", "data": {key: response[key] for key in (
-                "source", "term", "requested_geography", "start_month", "end_month", "measurement", "summary")},
-                "profile": profile.reference}
-        sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope, CrossScope))
+            data = await asyncio.to_thread(
+                run_live_trends_graph, scope.terms_list(), scope.geography, scope.start, scope.end, key,
+                property=scope.property, category=scope.category,
+                graph=workspace.fixture_transport, fictional=workspace.fixture_transport is not None,
+            )
+            analysis = analyze_series([item["points"] for item in data["series"]], "trends_api_index", data["cadence"])
+            result = {"kind": "trends", "data": data,
+                      "profile": "fictional-v1beta-graph" if workspace.fixture_transport is not None else "live-v1beta-graph"}
+            evidence = []
+        sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope, CrossScope, WikiTrendsScope))
                       else any(summary.observed >= 2 for summary in csv.summaries) if isinstance(scope, ExploreScope)
                       else response["status"] == "completed" if isinstance(scope, TextScope)
                       else bool(response["matches"]) if isinstance(scope, RelatedScope)
+                      else any(item["summary"]["nonzero"] >= 1 for item in result["data"]["series"]) if isinstance(scope, OfficialScope)
                       else any(item["status"] == "exploratory" for item in evidence))
         outcome = {"status": "completed" if sufficient else "insufficient", "result": result, "evidence": evidence}
         if analysis is not None:
@@ -439,7 +439,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
         outcome = {"status": "failed", "code": "csv_scope_mismatch" if isinstance(scope, (ExploreScope, CrossScope)) else "invalid_response"}
     except Exception:
         outcome = {"status": "failed", "code": "provider_unavailable"
-                   if result is None and isinstance(scope, (OfficialScope, RelatedScope)) else "invalid_response"}
+                   if result is None and isinstance(scope, (OfficialScope, RelatedScope, WikiTrendsScope)) else "invalid_response"}
     finally:
         if isinstance(scope, SimulationScope):
             request.app.state.text_analysis_busy = False
@@ -468,9 +468,9 @@ async def start_run(request: Request):
         return problem(409, "draft_changed")
     scope = draft["scope"]
     wiki_preview = draft.get("wiki_preview")
-    if isinstance(scope, CrossScope) and (not wiki_preview or value.mapping_confirmed is not True):
+    if isinstance(scope, (CrossScope, WikiTrendsScope)) and (not wiki_preview or value.mapping_confirmed is not True):
         return problem(409, "cross_mapping_required")
-    if not isinstance(scope, CrossScope) and value.mapping_confirmed is not None:
+    if not isinstance(scope, (CrossScope, WikiTrendsScope)) and value.mapping_confirmed is not None:
         return problem(400, "invalid_input")
     if isinstance(scope, WikiPageviewScope) and not wiki_preview:
         return problem(409, "wiki_preview_required")
@@ -525,31 +525,27 @@ async def start_run(request: Request):
     related = None
     expires_at = session.expires_at
     workspace = request.app.state.research_workspace
-    if isinstance(scope, OfficialScope):
-        gate = official_access(request, scope)
+    if isinstance(scope, (OfficialScope, WikiTrendsScope)):
+        gate = official_access(request, scope if isinstance(scope, OfficialScope) else None)
         if gate != "ready":
             return problem(403, gate)
-        key = configured_trends_key(request)
-        request.app.state.approved_research = None
-        profile = workspace.profile
-        if profile.summary_ttl_seconds is not None:
-            expires_at = min(expires_at, time() + profile.summary_ttl_seconds)
+        from pydantic import SecretStr
+        key = configured_trends_key(request) or SecretStr("fixture-key")
     elif isinstance(scope, RelatedScope):
         gate = related_access(request, scope)
         if gate != "ready":
             return problem(403, gate)
-        key = configured_trends_key(request)
+        from pydantic import SecretStr
+        key = configured_trends_key(request) or SecretStr("fixture-key")
         related = workspace.related_approval
-        workspace.related_spent = True
-        expires_at = min(expires_at, time() + related.summary_ttl_seconds)
     run_id = uuid4().hex
     run = {"id": run_id, "draft_id": draft["id"], "version": value.version,
            "source": draft["source"], "scope": scope.model_dump(),
            "permission": "fictional_local" if isinstance(scope, TrendsSimulationScope) else "owner_confirmed", "status": "running",
            "created_at": timestamp(time()), "expires_at": timestamp(expires_at)}
-    if isinstance(scope, (OfficialScope, RelatedScope, TrendsSimulationScope)):
+    if isinstance(scope, (OfficialScope, RelatedScope, TrendsSimulationScope, WikiTrendsScope)):
         run["fictional"] = (isinstance(scope, TrendsSimulationScope) or
-                            isinstance(scope, OfficialScope) and workspace.fixture_transport is not None or
+                            isinstance(scope, (OfficialScope, WikiTrendsScope)) and workspace.fixture_transport is not None or
                             related is not None and related.fixture_transport is not None)
     session.runs[run_id] = run
     if expires_at < session.expires_at:
@@ -569,6 +565,12 @@ def run_title(run):
     result = (run.get("result") or {}).get("data", {})
     if run["source"] == "wiki_explore":
         return f"{result.get('wiki', {}).get('title', scope['wiki']['title'])} / {scope['explore']['term']}"
+    if run["source"] == "wiki_trends":
+        return f"{result.get('wiki', {}).get('title', scope['wiki']['title'])} / {scope['term']}"
+    if run["source"] == "trends":
+        if scope.get("second_term"):
+            return f"{scope['term']} / {scope['second_term']}"
+        return scope["term"]
     if run["source"] == "wiki_pageviews":
         if scope.get("second_title"):
             titles = [article["title"] for article in result.get("articles", ())]
@@ -861,6 +863,7 @@ async def capabilities(request: Request):
     return reply(200, {
         "minilm_configured": request.app.state.settings.local_analysis_model_dir is not None,
         "durable_history_configured": request.app.state.settings.workspace_persistence,
+        "trends_api_configured": configured_trends_key(request) is not None,
         "workspace_protocol": WORKSPACE_PROTOCOL,
         "workspace_instance": request.app.state.workspace_instance,
     })

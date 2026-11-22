@@ -20,6 +20,8 @@ import {wikiCopy} from '@/lib/wiki-pageviews';
 import {WikiComparisonResult, WikiPageviewsResult} from './wiki-pageviews';
 import {CrossStudyResult} from './cross-study';
 import {crossCopy} from '@/lib/cross-study';
+import {LiveTrendsResultView, WikiTrendsResultView} from './trends-live';
+import {liveTrendsCopy} from '@/lib/trends-live';
 
 const historyCopy = {
   tr: {saved: 'Kalıcı olarak kaydedildi', temporary: 'Geçici sonuç', save: 'Yerel geçmişe kaydet',
@@ -30,6 +32,10 @@ const historyCopy = {
 
 function formatDate(value: string, locale: string, dateStyle: 'short' | 'medium' = 'medium') {
   return new Intl.DateTimeFormat(locale, {dateStyle, timeZone: 'UTC'}).format(new Date(value));
+}
+
+function formatTimestamp(value: string, locale: string) {
+  return new Intl.DateTimeFormat(locale, {dateStyle: 'short', timeStyle: 'short'}).format(new Date(value));
 }
 
 export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy; savedPilot?: boolean}) {
@@ -61,12 +67,13 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
         <div className="entry-source-copy">
           <p className="entry-meta">{item.source === 'wiki_pageviews' ? wikiCopy[locale === 'tr' ? 'tr' : 'en'].source
             : item.source === 'wiki_explore' ? crossCopy[language].title
+            : item.source === 'wiki_trends' ? liveTrendsCopy[language].wikiCross.badge
             : item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV'
             : item.source === 'trends_simulation' || item.fictional ? trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'].fiction
             : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
           <h2><Link className="entry-link" href={'/results/' + item.id}>{item.source === 'text'
             ? textCopy[locale === 'tr' ? 'tr' : 'en'].questions[item.term === 'topics' ? 'topics' : 'terms'] : item.term}</Link></h2>
-          <p>{formatDate(item.created_at, locale)} · {item.saved_at ? historyCopy[language].saved : historyCopy[language].temporary}</p>
+          <p>{formatTimestamp(item.created_at, locale)} · {item.saved_at ? historyCopy[language].saved : historyCopy[language].temporary}</p>
         </div>
       </li>)}</ul>}
   </>;
@@ -196,7 +203,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
   }
 
   const evidence = (run?.evidence ?? []).map(projectEvidencePackage).filter((item): item is EvidencePackage => Boolean(item));
-  const saveable = run?.status === 'completed' && ['wiki_explore', 'explore', 'wiki_pageviews'].includes(run.source);
+  const saveable = run?.status === 'completed' && !run.fictional && ['wiki_explore', 'explore', 'wiki_pageviews', 'trends', 'wiki_trends'].includes(run.source);
   const simulation = run?.result?.kind === 'simulation' && run.scope.source === 'simulation' ? projectResearchResult(run.result.data) : null;
   const localSimulation = simulation?.scope.source === 'lemmy_fixture' && run?.scope.source === 'simulation'
     && simulation.scope.query === run.scope.term && simulation.scope.content === run.scope.content && simulation.scope.mode === run.scope.mode ? simulation : null;
@@ -207,8 +214,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     && item.facts.find(fact => fact.metric === 'sample')?.values.selected === localSimulation.records.length);
   return <>
     <Link className="entry-link entry-back" href="/results">← {copy.backResults}</Link>
-    <header className="entry-title result-page-title">{run?.result?.kind !== 'wiki_explore' && <h1>{copy.requestTitle}</h1>}
-      {run && <p>{copy.expires.replace('{date}', new Intl.DateTimeFormat(locale, {dateStyle: 'short', timeStyle: 'short'}).format(new Date(run.expires_at)))}</p>}
+    <header className="entry-title result-page-title">{run?.result?.kind !== 'wiki_explore' && run?.result?.kind !== 'wiki_trends' && <h1>{copy.requestTitle}</h1>}
+      {run && <p>{copy.expires.replace('{date}', formatTimestamp(run.expires_at, locale))}</p>}
     </header>
     {error && <p className="study-error" role="alert">{workspaceMessage(copy, error)}</p>}
     {run?.history_error && <p className="study-error" role="alert">{workspaceMessage(copy, run.history_error)}</p>}
@@ -221,7 +228,9 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
         <TrendsCsvResults data={{...run.result.data, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100'}}
           sha256={run.scope.sha256} runId={run.id} evidence={evidence} analysis={run.analysis}
           question={run.scope.question} geographySource={run.scope.geography_source} referenceKind={run.scope.reference_kind} />}
-      {run.result.kind === 'trends' && <ApiResult run={run} copy={copy} evidence={evidence} />}
+      {run.result.kind === 'trends' && run.scope.source === 'trends' && ('series' in run.result.data
+        ? <LiveTrendsResultView key={run.id} scope={run.scope} data={run.result.data} analysis={run.analysis} />
+        : <ApiResult run={run} copy={copy} evidence={evidence} />)}
       {run.result.kind === 'trends_related' && run.scope.source === 'trends_related' &&
         <TrendsRelatedResult result={run.result.data} scope={run.scope} copy={copy} />}
       {run.result.kind === 'text' && run.scope.source === 'text' && <TextStudyResult scope={run.scope} result={run.result.data} />}
@@ -233,6 +242,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
           analysis={run.analysis} runId={run.id} saved={run.series_interpretation} />}
       {run.result.kind === 'wiki_explore' && run.scope.source === 'wiki_explore' &&
         <CrossStudyResult key={run.id} scope={run.scope} data={run.result.data} />}
+      {run.result.kind === 'wiki_trends' && run.scope.source === 'wiki_trends' &&
+        <WikiTrendsResultView key={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&
         <TrendsStudyResultView scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'simulation' && (localSimulation && simulationEvidence

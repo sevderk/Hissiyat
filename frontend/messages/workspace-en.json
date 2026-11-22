@@ -116,7 +116,7 @@
     "csv_scope_mismatch": "The scope verified from the file differs from the confirmed scope. Check the file, country, and Explore link if supplied.",
     "draft_changed": "The draft changed in another tab or has yet to be validated. Refresh and review the scope.",
     "approval_required": "There is no active local server approval for this exact scope. New scopes need a new approval.",
-    "trends_not_configured": "Account access is available. Configure the credential on the local server.",
+    "trends_not_configured": "Google Trends Research API key is not configured yet. Add HISSIYAT_GOOGLE_TRENDS_API_KEY to your local backend/.env file and restart the workspace.",
     "wiki_article_missing": "That exact article title was not found. Check the title and language edition on Wikipedia.",
     "wiki_preview_required": "Find the Wikipedia article first and select a matching candidate if needed.",
     "wiki_candidate_invalid": "The selected article is not a candidate for this search. Find the article again and choose a matching candidate.",

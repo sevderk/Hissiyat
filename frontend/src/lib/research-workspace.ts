@@ -7,28 +7,38 @@ import type {WikiPageviewScope, WikiPageviewResult, WikiComparison} from './wiki
 import type {SeriesAnalysis, SeriesDecision} from './series-analysis';
 import type {CrossResult, CrossScope} from './cross-study';
 import type {ExploreReferenceKind} from './trends-csv';
+import type {LiveTrendsResult, LiveTrendsScope, WikiTrendsResult, WikiTrendsScope} from './trends-live';
 
 export const workspaceCopy = {en, tr};
 export type WorkspaceCopy = typeof tr;
 export type WorkspaceSource = DraftScope['source'];
 export type ExploreDraft = {source: 'explore'; url: string | null; term: string; start: string; end: string; regions: string[]; sha256: string;
   question?: string | null; geography_source?: 'file' | 'owner_confirmed'; reference_kind?: ExploreReferenceKind};
-export type TrendsDraft = {source: 'trends'; term: string; start: string; end: string; geography: 'TR'};
+export type TrendsDraft = LiveTrendsScope;
+export type WikiTrendsDraft = WikiTrendsScope;
 export type RelatedDraft = {source: 'trends_related'; term: string};
 export type SimulationDraft = {source: 'simulation'; term: string; content: 'mixed' | 'posts' | 'comments'; mode: 'topic' | 'event'};
-export type DraftScope = ExploreDraft | TrendsDraft | SimulationDraft | TextScope | TrendsStudyScope | RelatedDraft | WikiPageviewScope | CrossScope;
+export type DraftScope =
+  | ExploreDraft | TrendsDraft | WikiTrendsDraft | SimulationDraft | TextScope
+  | TrendsStudyScope | RelatedDraft | WikiPageviewScope | CrossScope;
 export type Draft = {id: string; source: WorkspaceSource; version: number; scope: DraftScope | null; expires_at: string; access: string; fictional: boolean};
 export type RunState = keyof WorkspaceCopy['states'];
 export type RunItem = {id: string; source: WorkspaceSource; status: RunState; created_at: string; expires_at: string; term: string; fictional?: boolean; saved_at?: string};
 export type RelatedSummary = {
   source: 'google_trends_research' | 'fictional_trends_research';
-  method: 'getTopQueries'; measurement: 'provider_ranked_catalog_matches'; scope: 'term_only'; profile: string;
-  term: string; reviewed_rows: number; matches: {concept: 'career_planning' | 'job_search' | 'career_training'; rank: number}[];
+  method: 'getTopQueries'; measurement: 'provider_ranked_queries' | 'provider_ranked_catalog_matches'; scope: 'term_only'; profile: string;
+  term: string; reviewed_rows: number; cached?: boolean;
+  matches: {query?: string; concept?: 'career_planning' | 'job_search' | 'career_training'; rank: number; value?: number}[];
 };
 type ApiSummary = {
-  geography: 'TR'; cadence: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  geography: string; cadence: 'daily' | 'weekly' | 'monthly' | 'yearly';
   first_period: string; last_period: string; direction: 'increased' | 'decreased' | 'unchanged' | 'insufficient';
   nonzero: number; ambiguous_zero: number; missing: number; suppressed: number; peak_period: string | null; peak_ties: number;
+};
+type LegacyTrendsResultData = {
+  source: 'google_trends_research' | 'fictional_trends_research';
+  term: string; requested_geography: string; start_month: string; end_month: string;
+  measurement: 'consistently_scaled_search_interest'; summary: ApiSummary;
 };
 type RunResult = {kind: 'explore'; data: Omit<TrendsExport, 'source' | 'measurement'>}
   | {kind: 'simulation'; data: unknown}
@@ -38,9 +48,8 @@ type RunResult = {kind: 'explore'; data: Omit<TrendsExport, 'source' | 'measurem
   | {kind: 'wiki_pageviews'; data: WikiPageviewResult}
   | {kind: 'wiki_comparison'; data: WikiComparison}
   | {kind: 'wiki_explore'; data: CrossResult}
-  | {kind: 'trends'; profile: string; data: {source: 'google_trends_research' | 'fictional_trends_research';
-    term: string; requested_geography: 'TR'; start_month: string; end_month: string;
-    measurement: 'consistently_scaled_search_interest'; summary: ApiSummary}};
+  | {kind: 'wiki_trends'; data: WikiTrendsResult}
+  | {kind: 'trends'; profile: string; data: LiveTrendsResult | LegacyTrendsResultData};
 export type Run = Omit<RunItem, 'term'> & {draft_id: string; version: number; scope: DraftScope; code?: string; result?: RunResult;
   evidence?: unknown[]; analysis?: SeriesAnalysis; series_interpretation?: SeriesDecision; history_error?: string};
 

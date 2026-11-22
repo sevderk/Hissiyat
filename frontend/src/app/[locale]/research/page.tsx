@@ -39,6 +39,7 @@ export default async function ResearchPage({params, searchParams}: {
         {isResearchMethod(preset) ? <ResearchJourney preset={preset} /> :
           <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]} preparedCivil={preset === 'text' && collection === 'civil'} />}
       </NextIntlClientProvider> : <header className="entry-title"><h1>{preset === 'cross' ? crossCopy[locale].title
+        : preset === 'trends-live' || preset === 'wiki-trends' ? copy.sources.trends.title
         : copy.sources[preset === 'wiki-compare' ? 'pageviews' : preset].title}</h1><p>{copy.research.readOnly}</p></header>}
     </main>;
   }

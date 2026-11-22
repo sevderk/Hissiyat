@@ -4,6 +4,7 @@ import {useState, useSyncExternalStore} from 'react';
 import {useLocale} from 'next-intl';
 import {CrossStudyForm} from './cross-study';
 import {ExploreStudyForm} from './explore-study-form';
+import {LiveTrendsForm, WikiTrendsForm} from './trends-live';
 import {WikiPageviewsForm} from './wiki-pageviews';
 import {isResearchMethod, readJourneyInput, researchMethods, type JourneyInput, type ResearchMethod} from '@/lib/research-journey-scope';
 
@@ -12,23 +13,47 @@ const copy = {
     title: 'Bir araştırma başlatın',
     intro: 'Araştırmak istediğiniz konuyu ve kullanacağınız kaynağı seçin.',
     question: 'Araştırma sorusu (isteğe bağlı)', example: 'Örn. Yapay zekâya ilgi ekim ayında nasıl değişti?',
-    questionHelp: 'Boş bırakırsanız sonuç, seçtiğiniz maddeleri veya dosyadaki arama terimini kullanır.',
+    questionHelp: 'Boş bırakırsanız sonuç, seçtiğiniz maddeleri veya arama terimini kullanır.',
     method: 'Araştırma yöntemi',
-    methods: {pageviews: 'Bir Wikipedia makalesi', 'wiki-compare': 'İki Wikipedia makalesi',
-      explore: 'Google Trends CSV', cross: 'Wikipedia ve Google Trends CSV'},
-    notes: {pageviews: 'Bir makalenin günlük görüntülemeleri.', 'wiki-compare': 'Aynı günlerde iki makalenin görüntülemeleri.',
-      explore: 'Bir Keşfet CSV dosyası gerekli.', cross: 'Bir makale ve aynı konuyu araştırmak için uygun bir Keşfet CSV dosyası gerekli.'},
+    methods: {
+      pageviews: 'Bir Wikipedia makalesi',
+      'wiki-compare': 'İki Wikipedia makalesi',
+      'trends-live': 'Google Trends API (Canlı)',
+      'wiki-trends': 'Wikipedia + Google Trends API',
+      explore: 'Google Trends CSV',
+      cross: 'Wikipedia + Google Trends CSV',
+    },
+    notes: {
+      pageviews: 'Bir makalenin günlük görüntülemeleri.',
+      'wiki-compare': 'Aynı günlerde iki makalenin görüntülemeleri.',
+      'trends-live': 'Resmî Google Trends Research API üzerinden bir veya iki arama teriminin canlı grafiği.',
+      'wiki-trends': 'CSV indirmeden bir Wikipedia makalesi ile canlı Google Trends API arama ilgisini birlikte inceleyin.',
+      explore: 'Bir Keşfet CSV dosyası gerekli.',
+      cross: 'Bir makale ve aynı konuyu araştırmak için uygun bir Keşfet CSV dosyası gerekli.',
+    },
   },
   en: {
     title: 'Start a study',
     intro: 'Choose what to study and the source you want to use.',
     question: 'Research question (optional)', example: 'E.g. How did interest in artificial intelligence change in October?',
-    questionHelp: 'If left blank, the result uses the selected articles or the search term in your file.',
+    questionHelp: 'If left blank, the result uses the selected articles or search term.',
     method: 'Research method',
-    methods: {pageviews: 'One Wikipedia article', 'wiki-compare': 'Two Wikipedia articles',
-      explore: 'Google Trends CSV', cross: 'Wikipedia and Google Trends CSV'},
-    notes: {pageviews: 'Daily views for one article.', 'wiki-compare': 'Views for two articles on the same dates.',
-      explore: 'Requires a matching Explore CSV file.', cross: 'Requires an article and an Explore CSV file suitable for studying the same topic.'},
+    methods: {
+      pageviews: 'One Wikipedia article',
+      'wiki-compare': 'Two Wikipedia articles',
+      'trends-live': 'Google Trends API (Live)',
+      'wiki-trends': 'Wikipedia + Live Trends API',
+      explore: 'Google Trends CSV',
+      cross: 'Wikipedia + Explore CSV',
+    },
+    notes: {
+      pageviews: 'Daily views for one article.',
+      'wiki-compare': 'Views for two articles on the same dates.',
+      'trends-live': 'Live search-interest graph for one or two terms via Google Trends Research API.',
+      'wiki-trends': 'Compare a Wikipedia article directly against live Google Trends API search interest—no CSV export needed.',
+      explore: 'Requires a matching Explore CSV file.',
+      cross: 'Requires an article and an Explore CSV file suitable for studying the same topic.',
+    },
   },
 };
 
@@ -64,6 +89,7 @@ export function ResearchJourney({preset}: {preset?: ResearchMethod}) {
     ...input, setDates: (start: string, end: string) => patchInput({start, end}),
     setArticle: (article: string, edition: 'en' | 'tr') => patchInput({article, edition}),
     setSecondArticle: (secondArticle: string) => patchInput({secondArticle}),
+    setTrends: (update: {term?: string; secondTerm?: string; geography?: string}) => patchInput(update),
     finishQuestion: () => {
       if (input.question.trim() && readJourneyInput(snapshot()).question === input.question) patchInput({question: ''});
     },
@@ -100,6 +126,12 @@ export function ResearchJourney({preset}: {preset?: ResearchMethod}) {
     </div>
     {hasWiki && <div hidden={!wikiActive}>
       <WikiPageviewsForm journey={journey} comparison={method === 'wiki-compare'} active={wikiActive} />
+    </div>}
+    {visited.includes('trends-live') && <div hidden={method !== 'trends-live'}>
+      <LiveTrendsForm journey={journey} active={method === 'trends-live'} />
+    </div>}
+    {visited.includes('wiki-trends') && <div hidden={method !== 'wiki-trends'}>
+      <WikiTrendsForm journey={journey} active={method === 'wiki-trends'} />
     </div>}
     {visited.includes('explore') && <div hidden={method !== 'explore'}>
       <ExploreStudyForm journey={journey} active={method === 'explore'} />

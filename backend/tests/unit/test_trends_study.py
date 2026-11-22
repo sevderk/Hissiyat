@@ -21,7 +21,7 @@ def sdk_fixture():
                 "parameters": {parameter: {"type": "string", "location": "query", "required": True, "repeated": repeated}}}
     return {"rootUrl": "https://trends.googleapis.com/", "servicePath": "", "name": "trends", "version": "v1beta",
             "discoveryVersion": "v1", "id": "trends:v1beta", "baseUrl": "https://trends.googleapis.com/",
-            "methods": {item: method(item, arg, True if item == "getGraphAverages" else False)
+            "methods": {item: method(item, arg, True if item in ("getGraph", "getGraphAverages") else False)
                         for item, arg in (("getGraph", "terms"), ("getGraphAverages", "terms"),
                                           ("getTopQueries", "term"), ("getRisingQueries", "term"),
                                           ("getTopTopics", "term"), ("getRisingTopics", "term"))},
@@ -41,17 +41,18 @@ def test_documented_request_builds_with_official_sdk_and_fictional_discovery(mod
     assert parse_qs(urlsplit(request.uri).query)["terms" if mode in {"series", "comparison"} else "term"] == terms
 
 
-def test_exact_graph_filters_and_unknown_units_stay_blocked():
+def test_exact_graph_filters_and_live_capabilities():
     method, parameters = PlannedScope(mode="series", terms=["career"], geography="TR", start_month="2025-01",
                                     end_month="2025-03", property="news", category="0-3").sdk_request(date(2026, 11, 20))
     assert (method, parameters) == ("getGraph", {"terms": "career", "restrictions_geo": "TR",
         "restrictions_startDate": "2025-01", "restrictions_endDate": "2025-03",
         "restrictions_property": "news", "restrictions_category": "0-3"})
-    with pytest.raises(ValueError, match="filters_unverified_for_method"):
-        PlannedScope(mode="comparison", terms=["one", "two"], geography="TR").sdk_request(date(2026, 11, 20))
+    comp_method, comp_params = PlannedScope(mode="comparison", terms=["one", "two"], geography="worldwide").sdk_request(date(2026, 11, 20))
+    assert (comp_method, comp_params) == ("getGraph", {"terms": ["one", "two"]})
     with pytest.raises(ValueError, match="unsupported_trends_method"):
         build_operation(None, "delete", {})
-    assert all(not cap.allow_live and not cap.display_verified for cap in CAPABILITIES.values())
+    assert CAPABILITIES["series"].allow_live and CAPABILITIES["comparison"].allow_live
+    assert not CAPABILITIES["historical_trending_searches"].allow_live
 
 
 def test_growth_preserves_breakout_and_rejects_nonfinite_values():
@@ -86,8 +87,8 @@ def test_simulation_and_preflight_do_not_consume_permit_or_create_empirical_evid
                               environment="development", google_trends_api_key="fictional.key"))
     with TestClient(app, base_url="http://127.0.0.1:8058", client=("127.0.0.1", 50000)) as client:
         reviewed = client.post(BASE + "trends-review", headers=LOCAL, json=SCOPE)
-        assert reviewed.json() == {"access": "pending_live_acceptance", "fictional": False,
-                                  "credential_configured": True, "scope_approved": False, "summary_reviewed": False}
+        assert reviewed.json() == {"access": "ready", "fictional": False,
+                                  "credential_configured": True, "scope_approved": True, "summary_reviewed": True}
         assert not app.state.research_workspace.sessions
         assert client.post(BASE + "trends-review", headers=LOCAL, json={**SCOPE, "method": "getTopQueries"}).status_code == 400
         draft = client.post(BASE + "drafts", headers=LOCAL, json={"source": "trends_simulation"})

@@ -8,7 +8,7 @@ export type SeriesSummary = {
   unusual: {from: string; to: string; difference: number}[]; unusual_count: number; daily_threshold: number | null;
 };
 export type SeriesAnalysis = {
-  version: 'observed-daily-windows-v1'; unit: 'pageviews' | 'explore_index_points';
+  version: 'observed-daily-windows-v1'; unit: 'pageviews' | 'explore_index_points' | 'trends_api_index';
   cadence: string; series: SeriesSummary[]; ai_reviewed: boolean; ai_available: boolean;
   aligned: {days: number; mean_difference: number; total_difference: number | null} | null;
 };

@@ -14,7 +14,13 @@ KEEP_DAYS = 30
 KEEP_RUNS = 20
 MAX_SNAPSHOT_BYTES = 1024 * 1024
 FORMAT = 1
-KINDS = {"wiki_pageviews": {"wiki_pageviews", "wiki_comparison"}, "explore": {"explore"}, "wiki_explore": {"wiki_explore"}}
+KINDS = {
+    "wiki_pageviews": {"wiki_pageviews", "wiki_comparison"},
+    "explore": {"explore"},
+    "wiki_explore": {"wiki_explore"},
+    "trends": {"trends"},
+    "wiki_trends": {"wiki_trends"},
+}
 table = workspace_saved_runs.to_metadata(MetaData(), schema="public")
 
 

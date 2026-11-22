@@ -177,7 +177,7 @@ if ($webListener.Count) {
 }
 
 Write-Host "Hissiyat is ready: $webOrigin/tr"
-Write-Host 'Wikimedia pageviews, Trends CSV and cross-source research are available. No Google Trends live permit is granted.'
+Write-Host 'Wikimedia pageviews, Live Google Trends API (when HISSIYAT_GOOGLE_TRENDS_API_KEY is set in backend/.env), Trends CSV and cross-source research are available.'
 if ($PersistentHistory) {
     # Probe an empty, random history owner with a read-only request. The runs
     # route checks the actual history table even if generic readiness is green.
