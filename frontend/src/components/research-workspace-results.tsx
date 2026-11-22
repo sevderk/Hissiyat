@@ -181,8 +181,9 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
         setRun(await workspaceRequest<Run>('runs/' + runId + '/save', {method: 'POST', data: {permission}}));
       } else {
         const draft = await workspaceRequest<Draft>('drafts', {method: 'POST', data: {source: run.source}});
-        const explore = (value: ExploreDraft) => ({source: 'explore', url: value.url, sha256: value.sha256,
-          question: value.question, geography_source: value.geography_source, reference_kind: value.reference_kind});
+        const explore = (value: ExploreDraft) => value.reference_kind === 'relative' || value.reference_kind === 'csv_only'
+          ? value : {source: 'explore', url: value.url, sha256: value.sha256, question: value.question,
+              geography_source: value.geography_source, reference_kind: value.reference_kind};
         const scope = run.scope.source === 'explore' ? explore(run.scope)
           : run.scope.source === 'wiki_explore' ? {...run.scope, explore: explore(run.scope.explore)} : run.scope;
         await workspaceRequest('drafts/' + draft.id, {method: 'PATCH', data: {scope, version: draft.version}});
@@ -218,9 +219,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     {run?.result && <div className="study-run-content">
       {run.result.kind === 'explore' && run.scope.source === 'explore' &&
         <TrendsCsvResults data={{...run.result.data, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100'}}
-          sha256={run.scope.sha256} runId={run.id} evidence={evidence} analysis={run.analysis} saved={run.series_interpretation}
-          question={run.scope.question} geographySource={run.scope.geography_source} referenceKind={run.scope.reference_kind}
-          persisted={Boolean(run.saved_at)} />}
+          sha256={run.scope.sha256} runId={run.id} evidence={evidence} analysis={run.analysis}
+          question={run.scope.question} geographySource={run.scope.geography_source} referenceKind={run.scope.reference_kind} />}
       {run.result.kind === 'trends' && <ApiResult run={run} copy={copy} evidence={evidence} />}
       {run.result.kind === 'trends_related' && run.scope.source === 'trends_related' &&
         <TrendsRelatedResult result={run.result.data} scope={run.scope} copy={copy} />}

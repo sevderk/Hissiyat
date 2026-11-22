@@ -69,7 +69,7 @@ export function ResearchInsights({runId, evidence, data, allowModel = true}: {
   const formatNumber = new Intl.NumberFormat(locale, {maximumFractionDigits: 2});
   const difference = new Intl.NumberFormat(locale, {maximumFractionDigits: 2, signDisplay: 'always'});
   const fill = (message: string, values: Record<string, string | number>) => message.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
-  const selected = plan ?? report?.priorities;
+  const selected = allowModel ? plan ?? report?.priorities : null;
 
   return <section className="product-result-card study-insights" data-testid="study-insights" aria-labelledby={anchor('heading')}>
     <h3 id={anchor('heading')}>{copy.title} · {region}</h3>

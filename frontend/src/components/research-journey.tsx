@@ -10,8 +10,9 @@ import {isResearchMethod, readJourneyInput, researchMethods, type JourneyInput, 
 const copy = {
   tr: {
     title: 'Bir araştırma başlatın',
-    intro: 'Sorunuzu yazıp onu yanıtlamak için hangi ölçümü kullanacağınızı seçin.',
-    question: 'Araştırma sorusu veya konu', example: 'Örn. Yapay zekâya ilgi ekim ayında nasıl değişti?',
+    intro: 'Araştırmak istediğiniz konuyu ve kullanacağınız kaynağı seçin.',
+    question: 'Araştırma sorusu (isteğe bağlı)', example: 'Örn. Yapay zekâya ilgi ekim ayında nasıl değişti?',
+    questionHelp: 'Boş bırakırsanız sonuç, seçtiğiniz maddeleri veya dosyadaki arama terimini kullanır.',
     method: 'Araştırma yöntemi',
     methods: {pageviews: 'Bir Wikipedia makalesi', 'wiki-compare': 'İki Wikipedia makalesi',
       explore: 'Google Trends CSV', cross: 'Wikipedia ve Google Trends CSV'},
@@ -20,8 +21,9 @@ const copy = {
   },
   en: {
     title: 'Start a study',
-    intro: 'Enter your question and choose the measurement that can help answer it.',
-    question: 'Research question or topic', example: 'E.g. How did interest in artificial intelligence change in October?',
+    intro: 'Choose what to study and the source you want to use.',
+    question: 'Research question (optional)', example: 'E.g. How did interest in artificial intelligence change in October?',
+    questionHelp: 'If left blank, the result uses the selected articles or the search term in your file.',
     method: 'Research method',
     methods: {pageviews: 'One Wikipedia article', 'wiki-compare': 'Two Wikipedia articles',
       explore: 'Google Trends CSV', cross: 'Wikipedia and Google Trends CSV'},
@@ -62,6 +64,9 @@ export function ResearchJourney({preset}: {preset?: ResearchMethod}) {
     ...input, setDates: (start: string, end: string) => patchInput({start, end}),
     setArticle: (article: string, edition: 'en' | 'tr') => patchInput({article, edition}),
     setSecondArticle: (secondArticle: string) => patchInput({secondArticle}),
+    finishQuestion: () => {
+      if (input.question.trim() && readJourneyInput(snapshot()).question === input.question) patchInput({question: ''});
+    },
   };
   const wikiActive = method === 'pageviews' || method === 'wiki-compare';
   const hasWiki = visited.includes('pageviews') || visited.includes('wiki-compare');
@@ -81,15 +86,16 @@ export function ResearchJourney({preset}: {preset?: ResearchMethod}) {
     <header className="entry-title"><h1 id="research-journey">{text.title}</h1><p>{text.intro}</p></header>
     <div className="study-form" aria-label={text.method}>
       <fieldset>
-        <label htmlFor="research-question">{text.question}</label>
-        <input id="research-question" placeholder={text.example} maxLength={240} value={input.question}
-          onChange={event => patchInput({question: event.target.value})} />
         <div className="product-actions" role="group" aria-label={text.method}>
           {researchMethods.map(value => <button type="button" key={value}
             className={method === value ? 'entry-action' : 'product-secondary'}
             data-method={value} aria-pressed={method === value} onClick={() => select(value)}>{text.methods[value]}</button>)}
         </div>
         {isResearchMethod(method) && <p>{text.notes[method]}</p>}
+        <label htmlFor="research-question">{text.question}</label>
+        <input id="research-question" placeholder={text.example} maxLength={240} value={input.question}
+          aria-describedby="research-question-help" onChange={event => patchInput({question: event.target.value})} />
+        <p id="research-question-help">{text.questionHelp}</p>
       </fieldset>
     </div>
     {hasWiki && <div hidden={!wikiActive}>
@@ -99,7 +105,7 @@ export function ResearchJourney({preset}: {preset?: ResearchMethod}) {
       <ExploreStudyForm journey={journey} active={method === 'explore'} />
     </div>}
     {visited.includes('cross') && <div hidden={method !== 'cross'}>
-      <CrossStudyForm journey={journey} />
+      <CrossStudyForm journey={journey} active={method === 'cross'} />
     </div>}
   </section>;
 }

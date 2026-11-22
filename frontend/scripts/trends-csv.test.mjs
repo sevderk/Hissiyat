@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {buildExploreLink, compareInterest, decodeTrendsCsv, importTrendsCsv, inspectTrendsCsv,
-  maxTrendsCsvBytes, readExploreLink, summarizeInterest} from '../src/lib/trends-csv.ts';
+  maxTrendsCsvBytes, readExploreLink, resolveExploreImport, summarizeInterest} from '../src/lib/trends-csv.ts';
 import {isTrendsPreview, trendPath} from '../src/lib/trends-research.ts';
 
 const root = 'https://trends.google.com/trends/explore';
@@ -195,6 +195,37 @@ test('generated short Explore scopes encode raw NFC Unicode once and reject doub
     doubleEncoded.searchParams.set('q', encodeURIComponent(term));
     assert.throws(() => readExploreLink(doubleEncoded.href, today), error('link_encoding'));
   }
+});
+
+test('a seven-day Explore reference retains all 43 fictional four-hour observations and their UTC times', () => {
+  const term = 'kurgusal altın';
+  const rows = Array.from({length: 43}, (_, index) =>
+    `${new Date(Date.UTC(2025, 9, 1, 8) + index * 4 * 3_600_000).toISOString().replace('.000Z', 'Z')},${index}`);
+  const text = ['Time,' + term, ...rows].join('\n');
+  const rolling = query(term, 'TR', 'now 7-d');
+  const {scope, data} = resolveExploreImport(text, {url: rolling, declaredRegion: 'TR'});
+  assert.deepEqual([scope.reference_kind, scope.geography_source, scope.start, scope.end, data.interval],
+    ['relative', 'owner_confirmed', '2025-10-01', '2025-10-08', 'subdaily']);
+  assert.equal(data.series[0].points.length, 43);
+  assert.equal(data.series[0].points[0].date, '2025-10-01T08:00:00Z');
+  assert.equal(data.series[0].points.at(-1).date, '2025-10-08T08:00:00Z');
+  assert.throws(() => resolveExploreImport(text, {url: query(term, 'TR', 'now 1-d'), declaredRegion: 'TR'}), error('date_mismatch'));
+  assert.throws(() => resolveExploreImport(text, {url: rolling}), error('geography_required'));
+  assert.throws(() => resolveExploreImport(text, {url: rolling, declaredRegion: 'US'}), error('geography_mismatch'));
+});
+
+test('a date mismatch can be removed without changing the days or inventing a reference', () => {
+  const term = 'kurgusal altın';
+  const days = Array.from({length: 21}, (_, index) => `${new Date(Date.UTC(2025, 9, 31 + index)).toISOString().slice(0, 10)},${index}`);
+  const text = ['Time,' + term, ...days].join('\n');
+  assert.throws(() => resolveExploreImport(text, {url: query(term, 'TR', '2025-11-01 2025-11-22'), declaredRegion: 'TR'}), error('date_mismatch'));
+  const {scope, data} = resolveExploreImport(text, {declaredRegion: 'TR'});
+  assert.deepEqual([scope.url, scope.reference_kind, scope.start, scope.end, data.interval],
+    [null, 'csv_only', '2025-10-31', '2025-11-20', 'daily']);
+  assert.equal(data.series[0].points.length, 21);
+  const dated = resolveExploreImport(text, {url: query(term, 'TR', '2025-10-31 2025-11-22'), declaredRegion: 'TR'});
+  assert.equal(dated.scope.reference_kind, 'original');
+  assert.deepEqual(dated.data.series, data.series);
 });
 
 test('structured files retain detected country independently of any URL', () => {

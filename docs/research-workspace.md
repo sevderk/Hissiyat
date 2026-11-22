@@ -4,12 +4,19 @@
 
 ### Wikipedia pageviews
 
-Run `.\scripts\start-workspace.ps1` from the project root.
-The verified browser address is
-[http://127.0.0.1:3085/tr](http://127.0.0.1:3085/tr) for W2. Use the address printed
-by the launcher if the port is already occupied by an incompatible
-workspace. Select **Wikipedia pageviews**, enter the exact title from
-the selected Turkish or English edition, choose 2–90 days, and run.
+Run the launcher from the project root:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-workspace.ps1 -WithoutModel -PersistentHistory
+```
+
+Open the canonical address printed by the launcher, <http://127.0.0.1:3086/tr>.
+An incompatible listener produces an explicit error. The launcher keeps the
+canonical port and leaves the other process alone. Open **Research**, select
+**One Wikipedia article**, choose the Turkish or English edition, and enter a
+name or title. Choose 2–90 days and verify the article. When choices appear,
+select the intended article and check its source link before running. The
+research question is optional.
 The window is inclusive in UTC and starts no earlier than 2015-07-01.
 Hissiyat imposes the 90-day limit and a two-day availability buffer.
 
@@ -18,10 +25,10 @@ normalization or redirect via the official
 [MediaWiki Action API](https://www.mediawiki.org/wiki/API:Query). It then
 requests the resolved page's daily counts, `all-access/user`, from the
 [Wikimedia Analytics API](https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/reference/page-views.html#_get-number-of-page-views-for-a-page).
-It makes those two GETs in sequence with an identifying User-Agent and
-does not follow HTTP redirects or retry provider errors. Invalid
-windows stop locally. Missing titles and disambiguation pages cannot
-be replaced by a fuzzy search result.
+Requests use an identifying User-Agent and do not follow HTTP redirects
+or retry provider errors. Invalid windows stop locally. A bounded MediaWiki
+search provides candidates for an unresolved title. A disambiguation page
+cannot supply pageviews. The user selects a valid candidate before research.
 
 The chart and summary use exact pageview counts. The total covers only
 days returned by Wikimedia. Missing dates appear as gaps, distinct
@@ -42,8 +49,8 @@ does not change Google Trends eligibility.
 
 ### W2 compares two articles and analyzes measured periods
 
-In Wikipedia pageviews, select **Compare two articles**. Enter both exact
-titles, one edition, and one UTC range. Confirm the resolved articles
+In **Research**, select **Two Wikipedia articles**. Enter both names or
+titles, one edition, and one UTC range. Check both resolved articles
 before starting. Two different aliases of the same page cannot be
 compared. Resolutions are bound to that draft and version. Changing
 title, edition or dates invalidates the confirmation. A repeat of the
@@ -51,11 +58,10 @@ same confirmation or run in the same session reuses its stored record.
 The result shows both the title resolution time and the analytics
 retrieval time. Refreshing a result or opening it from History does
 not fetch again. Results are retained by the existing bounded session
-and expire or disappear when its backend restarts.
-The launcher gives W2 its own v4 development build directory. Reusing
-an older development cache on the same port caused Chrome to reload
-before hydration. The compatible pair at the documented address was
-verified after isolating the cache.
+and expire or disappear when its backend restarts unless saved to PostgreSQL.
+The launcher checks that the v8 frontend and FastAPI agree on the workspace
+protocol. It uses a separate versioned development build directory to avoid
+loading assets from a previous workspace version.
 
 Both lines use daily `all-access/user` observations in one Wikipedia
 edition. Wikimedia separates traffic it classifies as automated or
@@ -161,12 +167,16 @@ Workspace development files live in `frontend/.next-workspaces`, separately
 from production output. A production build can run without deleting assets
 from an active research session.
 
-For **Explore CSV**, enter the original Explore link, check its scope and
-select the matching file. Validate the scope to save the draft. Confirm
-permission and run the research. The Next server rechecks the link and parses
-the original upload. FastAPI binds the resulting plot and evidence package to
-the validated scope and exact file fingerprint. A resumed or copied draft
-requires the file to be selected again.
+For **Explore CSV**, select the file and confirm missing country and scale
+information when asked. An optional matching Explore link is recorded as a
+source reference. Supported rolling links cover the last one or seven days.
+Without a known export instant, the rolling link establishes compatibility
+with the exported observation span, while the file supplies the actual
+timestamps. If an optional link fails validation, correct or remove it to
+run with the file alone. This does not relax file validation or shift dates.
+The Next server rechecks the reference and parses the original upload.
+FastAPI binds the plot to the validated scope and exact file fingerprint.
+A resumed or copied draft requires the file to be selected again.
 
 For text research, choose **Text → Local text collection**. Verify a documented
 analysis basis and inspect coverage before executing the chosen method. See
@@ -201,12 +211,13 @@ count without making a new provider call.
 [Integration decision](plans/hissiyat-trends-api-integration-decision-2026-11-20.md).
 
 The workspace and its private endpoints operate only in development on
-loopback. V2 CSV and fictional discussion interpretations use only the selected
-run's stored evidence. Pol.is uses the fixed statement 92 package, which cannot
-be replaced by another run or a previously prepared legacy package. Civil
-Comments exposes both prepared findings and methodology without a generation
-action. A model failure preserves any earlier validated interpretation for the
-same evidence and locale.
+loopback. The principal Wikipedia, CSV and cross-source views present
+deterministic findings and put detailed statistics and source methodology in
+disclosures. Owner-confirmed geography, rolling references and CSV-only
+imports do not unlock V2 evidence generation. The supported launcher runs
+with the model disabled. Older controlled V2 paths are bound to the selected
+evidence and require the separate model safeguards. Pol.is uses the fixed
+statement 92 package and Civil Comments presents prepared findings.
 
 The **Lab** runs a fixed fictional discussion collection and links each result
 to the same local history and expiry. It keeps the optional text analysis tool

@@ -2,14 +2,14 @@ import {createHash} from 'node:crypto';
 import {NextResponse, type NextRequest} from 'next/server';
 import {isLocalCatalogRequest} from '@/lib/research-catalog-server';
 import {parseCsvStudy} from '@/lib/imported-evidence';
-import {readExploreLink, TrendsCsvError} from '@/lib/trends-csv';
+import {readExploreLink, TrendsCsvError, type ExploreImportScope} from '@/lib/trends-csv';
 import {interpretationVersion, projectAIInterpretation, projectEvidencePackage} from '@/lib/research-interpretation';
 import {projectInsightPlan} from '@/lib/research-insights';
 import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v6';
+const workspaceProtocol = 'research-workspace-v8';
 const ownerCookie = 'hissiyat_research_history';
 const ownerPattern = /^[a-f0-9]{64}$/;
 const id = '[a-f0-9]{32}';
@@ -22,15 +22,31 @@ const routes: Record<string, RegExp> = {
 const fail = (status: number, code: string) => NextResponse.json({code}, {status, headers: noStore});
 const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
 
+const csvScopeKeys = ['term', 'start', 'end', 'regions', 'url', 'geography_source', 'reference_kind'];
+function isCsvScope(value: unknown): value is ExploreImportScope {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const fields = value as Record<string, unknown>;
+  return Object.keys(fields).length === csvScopeKeys.length && Object.keys(fields).every(key => csvScopeKeys.includes(key)) &&
+    typeof fields.term === 'string' && typeof fields.start === 'string' && typeof fields.end === 'string' &&
+    Array.isArray(fields.regions) && fields.regions.length >= 1 && fields.regions.length <= 2 &&
+    fields.regions.every(region => typeof region === 'string') &&
+    (fields.geography_source === 'file' || fields.geography_source === 'owner_confirmed') &&
+    (fields.reference_kind === 'csv_only' ? fields.url === null
+      : (fields.reference_kind === 'original' || fields.reference_kind === 'relative') && typeof fields.url === 'string');
+}
+
 function exploreScope(scope: unknown) {
   if (!scope || typeof scope !== 'object' || !('source' in scope) || scope.source !== 'explore'
-      || !('url' in scope) || typeof scope.url !== 'string' || !('sha256' in scope)
-      || typeof scope.sha256 !== 'string' || !ownerPattern.test(scope.sha256)
-      || Object.keys(scope).some(key => !['source', 'url', 'sha256', 'question', 'geography_source', 'reference_kind'].includes(key))) {
+      || !('sha256' in scope) || typeof scope.sha256 !== 'string' || !ownerPattern.test(scope.sha256)) {
     throw new Error('invalid_input');
   }
-  const {url, ...declared} = scope as Record<string, unknown> & {url: string};
-  return {...declared, ...readExploreLink(url)};
+  const {source, sha256, question, ...metadata} = scope as Record<string, unknown>;
+  if (isCsvScope(metadata)) return {source, sha256, question, ...metadata};
+  const {url, ...declared} = metadata;
+  if (typeof url !== 'string' || Object.keys(declared).some(key => !['geography_source', 'reference_kind'].includes(key))) {
+    throw new Error('invalid_input');
+  }
+  return {source, sha256, question, ...declared, ...readExploreLink(url)};
 }
 
 async function readBody(request: NextRequest, limit: number) {
@@ -97,13 +113,17 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     }
     if (path === 'runs' && method === 'POST') {
       if (!body || Object.keys(body).some(key => !['draft_id', 'version', 'permission', 'csv_base64', 'url', 'text_base64',
-        'mapping_confirmed', 'allow_unlabelled_geography', 'reference_kind'].includes(key))) return fail(400, 'invalid_input');
+        'mapping_confirmed', 'allow_unlabelled_geography', 'reference_kind', 'csv_scope'].includes(key))) return fail(400, 'invalid_input');
       if (body.permission !== true) return fail(400, 'permission_required');
       if (!Object.hasOwn(body, 'text_base64') && Buffer.byteLength(JSON.stringify(body)) > 400 * 1024) return fail(413, 'too_large');
-      const {url, csv_base64, allow_unlabelled_geography, reference_kind, ...submission} = body;
+      const {url, csv_base64, allow_unlabelled_geography, reference_kind, csv_scope, ...submission} = body;
       if (allow_unlabelled_geography !== undefined && allow_unlabelled_geography !== true
           || reference_kind !== undefined && reference_kind !== 'original' && reference_kind !== 'reconstructed') return fail(400, 'invalid_input');
-      if (typeof csv_base64 === 'string' && typeof url === 'string' && !Object.hasOwn(submission, 'text_base64')) {
+      if (csv_scope !== undefined) {
+        if (!isCsvScope(csv_scope) || typeof csv_base64 !== 'string' || [url, allow_unlabelled_geography, reference_kind,
+          submission.text_base64].some(value => value !== undefined)) return fail(400, 'invalid_input');
+        body = {...submission, csv: parseCsvStudy(csv_base64, csv_scope, sha)};
+      } else if (typeof csv_base64 === 'string' && typeof url === 'string' && !Object.hasOwn(submission, 'text_base64')) {
         body = {...submission, csv: parseCsvStudy(csv_base64, url, sha, {
           allowUnlabelledGeography: allow_unlabelled_geography === true, referenceKind: reference_kind,
         })};
@@ -111,6 +131,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     }
   } catch (error) {
     const code = error instanceof TrendsCsvError ? `csv_${error.code}`
+      : error instanceof Error && error.message === 'csv_scope_mismatch' ? 'csv_scope_mismatch'
       : error instanceof Error && error.message === 'too_large' ? 'too_large'
       : error instanceof Error && error.message === 'file' ? 'csv_file' : 'invalid_input';
     return fail(code === 'too_large' ? 413 : 400, code);
@@ -140,7 +161,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     const upstream = await fetch(`${localApi}/workspace/${path}`, {
       method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(path.endsWith('/interpretation') || path.endsWith('/series-interpretation') ? 160000
-        : path.endsWith('/wiki-preview') ? 27000 : path.endsWith('/text-preview') ? 20000 : 10000),
+        : path.endsWith('/wiki-preview') ? 52000 : path.endsWith('/text-preview') ? 20000 : 10000),
     });
     const value = await upstream.json().catch(() => undefined);
     if (value === undefined) return fail(502, 'invalid_response');

@@ -67,7 +67,7 @@ def read(local, run, headers):
 
 def test_wiki_comparison_requires_confirmed_version_and_caches_resolution(monkeypatch):
     resolve = Mock(return_value={"articles": [{"page_id": 1}, {"page_id": 2}], "resolved_at": "2025-10-31T00:00:00+00:00"})
-    monkeypatch.setattr("app.api.v1.research_workspace.confirm_wiki_articles", resolve)
+    monkeypatch.setattr("app.api.v1.research_workspace.resolve_wiki_choices", resolve)
     scope = {"source": "wiki_pageviews", "edition": "tr", "title": "Fictional one", "second_title": "Fictional two",
              "start": "2025-10-01", "end": "2025-10-31"}
     with client() as local:
@@ -83,12 +83,72 @@ def test_wiki_comparison_requires_confirmed_version_and_caches_resolution(monkey
         assert start(local, changed, headers).json()["code"] == "wiki_preview_required"
 
 
+def test_wiki_candidate_is_selected_per_field_without_more_provider_lookups(monkeypatch):
+    driver = {"title": "George Russell (racing driver)", "requested_title": "George Russell", "page_id": 1}
+    another = {"title": "Another George Russell", "requested_title": "George Russell", "page_id": 3}
+    teammate = {"title": "Kimi Antonelli", "requested_title": "Kimi Antonelli", "page_id": 2}
+    resolved = {"slots": [
+        {"field": "title", "requested_title": driver["requested_title"], "status": "choice_required",
+         "reason": "wiki_disambiguation", "candidates": [driver, another]},
+        {"field": "second_title", "requested_title": teammate["requested_title"], "status": "resolved", "article": teammate},
+    ], "articles": [], "resolved_at": "2026-11-21T00:00:00Z"}
+    resolve = Mock(return_value=resolved)
+    data = {**resolved, "articles": [dict(article, points=[]) for article in (driver, teammate)]}
+    views = Mock(return_value=data)
+    monkeypatch.setattr("app.api.v1.research_workspace.resolve_wiki_choices", resolve)
+    monkeypatch.setattr("app.api.v1.research_workspace.run_wiki_pageviews", views)
+    scope = {"source": "wiki_pageviews", "edition": "en", "title": "George Russell", "second_title": "Kimi Antonelli",
+             "start": "2026-10-01", "end": "2026-11-01"}
+    with client() as local:
+        current, headers = draft(local, scope)
+        path = f"{ROOT}/drafts/{current['id']}/wiki-preview"
+        payload = {"version": current["version"]}
+        assert local.post(path, json=payload | {"selection": {"title": 1}}, headers=headers).status_code == 409
+        assert local.post(path, json=payload, headers=headers).json() == resolved
+        assert start(local, current, headers).json()["code"] == "wiki_preview_required"
+        assert local.post(path, json=payload | {"selection": {"second_title": 1}}, headers=headers).status_code == 422
+        assert local.post(path, json=payload | {"selection": {"title": 2}}, headers=headers).status_code == 422
+        picked = local.post(path, json=payload | {"selection": {"title": 1}}, headers=headers).json()
+        assert picked["articles"] == [driver, teammate]
+        assert local.post(path, json=payload, headers=headers).json() == resolved
+        run = wait(local, start(local, current, headers).json(), headers)
+        assert run["result"]["kind"] == "wiki_comparison"
+        assert run["scope"]["question"] is None
+        assert local.get(ROOT + "/runs", headers=headers).json()["runs"][0]["term"] == "George Russell (racing driver) / Kimi Antonelli"
+        resolve.assert_called_once()
+        assert views.call_args.args[1]["articles"] == [driver, teammate]
+        assert local.post(path, json=payload | {"selection": {"title": 3}}, headers=headers).status_code == 409
+        updated = local.patch(path.removesuffix("/wiki-preview"), headers=headers, json={
+            "version": current["version"], "scope": scope | {"edition": "tr"},
+        }).json()
+        assert local.post(path, json={"version": updated["version"], "selection": {"title": 1}}, headers=headers).status_code == 409
+        assert start(local, updated, headers).json()["code"] == "wiki_preview_required"
+
+
+def test_wiki_single_requires_a_verified_article_but_no_question(monkeypatch):
+    article = {"title": "İstanbul", "requested_title": "İstanbul", "page_id": 1}
+    resolved = {"slots": [{"field": "title", "status": "resolved", "article": article}], "articles": [article],
+                "resolved_at": "2025-10-31T00:00:00Z"}
+    monkeypatch.setattr("app.api.v1.research_workspace.resolve_wiki_choices", Mock(return_value=resolved))
+    monkeypatch.setattr("app.api.v1.research_workspace.run_wiki_pageviews", Mock(return_value=article | {"points": []}))
+    with client() as local:
+        current, headers = draft(local, {"source": "wiki_pageviews", "edition": "tr", "title": "İstanbul",
+                                         "start": "2025-10-01", "end": "2025-10-31"})
+        assert start(local, current, headers).json()["code"] == "wiki_preview_required"
+        response = local.post(f"{ROOT}/drafts/{current['id']}/wiki-preview", headers=headers,
+                              json={"version": current["version"]})
+        assert response.status_code == 200
+        run = wait(local, start(local, current, headers).json(), headers)
+        assert run["status"] == "completed" and run["scope"]["question"] is None
+        assert run["result"]["data"]["title"] == "İstanbul"
+
+
 def test_workspace_protocol_identifies_local_instance_without_a_session():
     with client() as first, client() as second:
         capability = first.get(ROOT + "/capabilities", headers=LOCAL)
         data = capability.json()
         assert capability.status_code == 200
-        assert data["workspace_protocol"] == "research-workspace-v6"
+        assert data["workspace_protocol"] == "research-workspace-v8"
         assert len(data["workspace_instance"]) == 32
         assert data == first.get(ROOT + "/capabilities", headers=LOCAL).json()
         assert data["workspace_instance"] != second.get(ROOT + "/capabilities", headers=LOCAL).json()["workspace_instance"]
@@ -103,10 +163,10 @@ def test_cross_run_requires_scope_confirmation_and_correct_csv(monkeypatch):
     resolve = Mock(return_value=resolved)
     views = Mock(return_value={"points": [{"date": f"2026-09-0{day}", "value": day, "status": "observed"}
                                           for day in range(1, 4)]})
-    monkeypatch.setattr("app.api.v1.research_workspace.confirm_wiki_articles", resolve)
+    monkeypatch.setattr("app.api.v1.research_workspace.resolve_wiki_choices", resolve)
     monkeypatch.setattr("app.api.v1.research_workspace.run_wiki_pageviews", views)
     explore, sample = csv_input("fictional", "a")
-    scope = {"source": "wiki_explore", "question": "maç",
+    scope = {"source": "wiki_explore",
              "wiki": {"source": "wiki_pageviews", "edition": "tr", "title": "Fictional article",
                       "start": "2026-09-01", "end": "2026-09-03"}, "explore": explore}
     with client() as local:
@@ -126,6 +186,7 @@ def test_cross_run_requires_scope_confirmation_and_correct_csv(monkeypatch):
         run = wait(local, start(local, current, headers, csv=sample, mapping_confirmed=True).json(), headers)
         assert run["result"]["kind"] == "wiki_explore"
         assert run["result"]["data"]["paired_days"] == 2
+        assert run["scope"]["question"] is None
         views.assert_called_once()
         save = local.post(f"{ROOT}/runs/{run['id']}/save", json={"permission": True},
                           headers=headers | {HISTORY_HEADER: "f" * 64})
@@ -150,7 +211,7 @@ def test_cross_wiki_identity_failure_is_independent_of_trends(monkeypatch, provi
 
     resolve = Mock(side_effect=ResearchError(provider_code, 422 if provider_code.startswith("wiki_") else 503))
     graph = Mock(side_effect=AssertionError("A cross-source run never uses the official Google API"))
-    monkeypatch.setattr("app.api.v1.research_workspace.confirm_wiki_articles", resolve)
+    monkeypatch.setattr("app.api.v1.research_workspace.resolve_wiki_choices", resolve)
     monkeypatch.setattr("app.api.v1.research_workspace.run_workspace_trends", graph)
     explore, _ = csv_input("maç", "a")
     scope = {"source": "wiki_explore", "question": "maç",
@@ -279,6 +340,44 @@ def csv_input(term, char):
               {"date": "2026-09-02", "value": None, "status": "suppressed"},
               {"date": last["date"], "value": 60, "status": "observed"}]
     return scope, {"series": [{"region": "TR", "points": points}], "summaries": [summary]}
+
+
+@pytest.mark.parametrize("reference_kind", ["relative", "csv_only"])
+def test_new_csv_reference_kinds_keep_observed_dates_and_do_not_unlock_ai(reference_kind):
+    from app.core.imported_evidence import CsvSummary, csv_evidence
+
+    term = "fictional"
+    scope, sample = csv_input(term, "a")
+    url = "https://trends.google.com/explore?date=now+7-d&geo=TR&q=fictional" if reference_kind == "relative" else None
+    scope.update(url=url, end="2026-09-03", reference_kind=reference_kind, geography_source="owner_confirmed")
+    summary = sample["summaries"][0]
+    summary.update(url=url, term=term, reference_kind=reference_kind, geography_source="owner_confirmed")
+    with pytest.raises(ValueError, match="invalid_source"):
+        csv_evidence(CsvSummary.model_validate(summary))
+
+    with client() as local:
+        current, owner = draft(local, scope)
+        result = wait(local, start(local, current, owner, csv=sample).json(), owner)
+        assert result["status"] == "completed" and result["evidence"] == []
+        assert result["scope"]["url"] == url
+        assert result["result"]["data"]["end"] == "2026-09-03"
+        assert result["result"]["data"]["series"] == sample["series"]
+
+        changed, owner = draft(local, scope | {"end": "2026-09-04"})
+        rejected = wait(local, start(local, changed, owner, csv=sample).json(), owner)
+        assert rejected["status"] == "failed" and rejected["code"] == "csv_scope_mismatch"
+
+
+def test_wiki_preview_honors_exact_only_server_configuration(monkeypatch):
+    resolve = Mock(return_value={"articles": [], "slots": [], "resolved_at": "2025-10-31T00:00:00Z"})
+    monkeypatch.setattr("app.api.v1.research_workspace.resolve_wiki_choices", resolve)
+    with client(workspace_wiki_exact_only=True) as local:
+        current, owner = draft(local, {"source": "wiki_pageviews", "edition": "tr", "title": "Fictional article",
+                                       "start": "2025-10-01", "end": "2025-10-31"})
+        response = local.post(f"{ROOT}/drafts/{current['id']}/wiki-preview", headers=owner,
+                              json={"version": current["version"]})
+        assert response.status_code == 200
+        assert resolve.call_count == 1 and resolve.call_args.kwargs == {"search_missing": False}
 
 
 def test_csv_runs_reopen_without_replacing_evidence_and_require_ownership(monkeypatch):

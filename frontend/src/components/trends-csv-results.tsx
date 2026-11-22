@@ -4,29 +4,49 @@ import {useState} from 'react';
 import {useFormatter, useLocale, useTranslations} from 'next-intl';
 import {Link} from '@/i18n/navigation';
 import {TrendPlot} from '@/components/trend-plot';
-import {compareInterest, summarizeInterest, type TrendsExport} from '@/lib/trends-csv';
+import {compareInterest, summarizeInterest, type ExploreReferenceKind, type TrendsExport} from '@/lib/trends-csv';
 import type {TrendPoint} from '@/lib/trends-research';
 import styles from './topic-research.module.css';
-import {ResearchInterpretationAI} from './research-interpretation';
 import {ResearchInsights} from './research-insights';
 import {ResearchRobustness} from './research-robustness';
-import {ResearchResultLayout} from './research-result-layout';
+import {ResearchResultLayout, ResultMetrics} from './research-result-layout';
 import type {EvidencePackage} from '@/lib/research-interpretation';
-import type {SeriesAnalysis, SeriesDecision} from '@/lib/series-analysis';
+import type {SeriesAnalysis} from '@/lib/series-analysis';
 import {SeriesAnalysisPanel} from './series-analysis';
 
-export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved, persisted = false, question,
-  geographySource = 'file', referenceKind = 'original'}: {
-  data: TrendsExport; sha256: string; runId: string; evidence: EvidencePackage[]; analysis?: SeriesAnalysis; saved?: SeriesDecision;
-  persisted?: boolean; question?: string | null;
-  geographySource?: 'file' | 'owner_confirmed'; referenceKind?: 'original' | 'reconstructed';
+export function ExploreReferenceDetails({url, kind}: {url: string | null; kind?: ExploreReferenceKind}) {
+  const turkish = useLocale() === 'tr';
+  if (!url || kind === 'csv_only') return <p>{turkish
+    ? 'Yalnızca CSV kullanıldı. Özgün Keşfet bağlantısı kaydedilmedi.'
+    : 'CSV-only analysis. The original Explore link was not recorded.'}</p>;
+  const copy = kind === 'relative' ? {
+    label: turkish ? 'Göreli Keşfet bağlantısı' : 'Relative Explore link',
+    note: turkish ? 'Bağlantının göreli kapsamı dosyayla uyumlu. Dışa aktarımın tam zamanı doğrulanmadı ve bağlantının gösterdiği dönem zamanla değişir.'
+      : 'The link describes a compatible relative scope. The exact export time was not verified, and the link’s date range moves over time.',
+  } : kind === 'reconstructed' ? {
+    label: turkish ? 'Yeniden oluşturulan Keşfet bağlantısı' : 'Reconstructed Explore reference',
+    note: turkish ? 'Bu eski kayıttaki bağlantı dosya kapsamından oluşturuldu. Özgün indirme bağlantısını ve değerleri doğrulamaz.'
+      : 'This earlier record contains a link reconstructed from the file’s scope. It cannot verify the original download link or values.',
+  } : {
+    label: turkish ? 'Sağlanan Keşfet bağlantısı' : 'Provided Explore link',
+    note: turkish ? 'Bağlantının kapsamı yüklenen dosyanın üstverisiyle eşleşiyor. Bu eşleşme, indirmeyi veya değerleri Google üzerinden doğrulamaz.'
+      : 'The link scope matches the uploaded file’s metadata. This does not authenticate the download or values with Google.',
+  };
+  return <><p>{copy.note}</p><p><a className="entry-link" href={url} target="_blank" rel="noopener noreferrer">{copy.label}</a></p></>;
+}
+
+export function TrendsCsvResults({data, sha256, runId, evidence, analysis, question,
+  geographySource = 'file', referenceKind}: {
+  data: TrendsExport; sha256: string; runId: string; evidence: EvidencePackage[]; analysis?: SeriesAnalysis;
+  question?: string | null;
+  geographySource?: 'file' | 'owner_confirmed'; referenceKind?: ExploreReferenceKind;
 }) {
   const t = useTranslations('TopicResearch.importedTrends');
   const r = useTranslations('ResultPresentation');
   const format = useFormatter();
   const locale = useLocale();
   const turkish = locale === 'tr';
-  const [active, setActive] = useState(0);
+  const [cursor, setActive] = useState<number>();
   const points = data.series[0].points;
   const date = (value: string, short = false) => {
     const time = value.includes('T');
@@ -37,43 +57,44 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved
   const regionFormatter = new Intl.DisplayNames(locale, {type: 'region'});
   const region = (value: string) => value === 'worldwide' ? t('worldwide') : regionFormatter.of(value) ?? value;
   const displayValue = ({value, status}: TrendPoint) => value === null
-    ? t(status === 'suppressed' ? 'suppressed' : 'missing') : number(value);
+    ? t(status === 'suppressed' ? 'suppressed' : 'missing')
+    : value === 0 ? (locale === 'tr' ? '0 (anlamı belirsiz)' : '0 (ambiguous)') : number(value);
   const comparison = compareInterest(data);
   const summaries = data.series.map(line => ({...line, summary: summarizeInterest(line.points)}));
   const primary = summaries.find(line => line.summary.observed >= 2) ?? summaries[0];
-  const {first, last, peak, observed} = primary.summary;
+  const {peak, observed} = primary.summary;
+  const active = cursor ?? Math.max(0, points.findIndex(point => point.date === peak?.date));
   const regionLabels = data.series.map(line => region(line.region)).join(' / ');
+  const interval = data.interval === 'subdaily' ? (turkish ? 'Gün içi' : 'Intraday') : t(data.interval);
   const tableStart = Math.max(0, Math.min(active - 3, points.length - 7));
   const matchedEvidence = summaries.map(line => {
     const id = `csv-ai-${line.region}`;
     const item = evidence.find(item => item.scope.source === 'google_trends_csv' && item.scope.geography === line.region
       && item.scope.query === data.term && item.scope.start_date === data.start && item.scope.end_date === data.end
       && item.source_reference === data.url && item.facts.some(fact => fact.metric === 'csv_origin' && fact.values.sha256 === sha256));
-    return {id, item, supported: line.summary.observed >= 2};
+    return {id, item};
   });
-  const interpretation = matchedEvidence.flatMap(({id, item, supported}) => !persisted && item && supported
-    ? [<ResearchInterpretationAI key={id} id={id} evidence={item} runId={runId} />] : []);
+  const peakOnDate = peak && (turkish
+    ? `${region(primary.region)} için göreli arama ilgisi ${date(peak.date)} tarihinde ${number(peak.value)} puana ulaştı.`
+    : `Relative search interest for ${region(primary.region)} reached ${number(peak.value)} on ${date(peak.date)}.`);
 
   return (
-    <ResearchResultLayout className={styles.results} interpretation={interpretation.length ? interpretation : undefined}
+    <ResearchResultLayout className={`${styles.results} measured-result`}
       lead={{id: 'trends-import-result', question: question || r('trendQuestion', {term: data.term}),
       scope: r('trendScope', {regions: regionLabels, first: date(points[0].date), last: date(points.at(-1)!.date)}),
-      badge: t('source'), answer: observed >= 2 && first && last && peak ? r('trendEndpoints', {
-        region: region(primary.region), first: number(first.value), last: number(last.value), date: date(peak.date),
-      }) : r(observed ? 'onePoint' : 'allZero')}}
-      caution={<><p>{r('trendsLimit')}</p>
-        {geographySource === 'owner_confirmed' && <p>{turkish
-          ? 'Coğrafya ve ölçek dosyayı yükleyen kişinin beyanına dayanıyor. CSV başlığında coğrafya bilgisi yok.'
-          : 'Geography and scale are based on the uploader’s confirmation. The CSV header does not identify the geography.'}</p>}
-        {summaries.some(({points}) => points.some(point => point.value === null || point.value === 0)) &&
-          <p>{r('trendsGaps')}</p>}
-        {comparison && <p>{t('sharedScale')}</p>}
-      </>}
-      next={<><p>{turkish ? 'Aynı terim için başka bir Keşfet dosyasında değişim hangi tarihlerde gerçekleşti?'
-        : 'When did interest change in another Explore export for the same term?'}</p>
+      badge: t('source'), answer: observed >= 2 && peak?.value && peakOnDate ? peakOnDate : observed > 1
+        ? (turkish ? 'Bu dosyada sıfırdan büyük bir endeks değeri görünmüyor.' : 'No index value above zero appears in this export.')
+        : r(observed ? 'onePoint' : 'allZero')}}
+      measurementNote={<p>{turkish ? 'Bu dosyanın 0–100 puanı göreli arama ilgisini gösterir. Arama sayısı ve değişimin nedeni ölçülmez.'
+        : 'This export’s 0–100 index measures relative search interest. It does not measure search counts or explain why interest changed.'}</p>}
+      next={<><p>{observed >= 2 && peak?.value
+        ? (turkish ? 'Zirvenin çevresindeki döneme odaklanan bir Keşfet dosyasıyla hareketin ne zaman başladığını inceleyin.'
+          : 'Use an Explore export around the peak to see when the movement started.')
+        : (turkish ? 'Zaman içindeki değişimi incelemek için sayısal değer içeren başka bir Keşfet dosyası yükleyin.'
+          : 'Import another Explore export with numeric values to examine change over time.')}</p>
         <Link className="entry-link" href="/research?preset=explore">{r('trendsMore')}</Link></>}
-      details={<section id="trends-interpretation" aria-labelledby="trends-coverage-label">
-        <h3 id="trends-coverage-label">{r('trendCompleteness')}</h3>
+      statistics={<>
+        <h3>{r('trendCompleteness')}</h3>
         {summaries.map(({region: code, summary}) => <p key={code}>
           {summaries.length > 1 && <strong>{region(code)} · </strong>}
           {r('trendCoverage', {observed: summary.observed, total: points.length, missing: summary.missing, suppressed: summary.suppressed})}
@@ -91,29 +112,38 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved
                 toDate: date(summary.last.date), delta: number(Math.abs(summary.change))})}</p>}
           </> : <p>{t('noObserved')}</p>}
         </div>)}
-        <p>{referenceKind === 'original' ? t('requestedRange', {start: date(data.start), end: date(data.end)})
-          : `${turkish ? 'Yeniden oluşturulan bağlantıda tarih aralığı' : 'Date range in the reconstructed reference'} · ${date(data.start)} – ${date(data.end)} UTC`}</p>
-        <p>{t('actualRange', {start: date(points[0].date), end: date(points.at(-1)!.date), count: points.length})}</p>
-        <p>{t(comparison ? 'sharedScale' : 'singleScale')}</p>
-        <p>{t('limits')}</p><p>{t('separate')}</p>
-        <p>{referenceKind === 'original' ? t('provenanceNote') : turkish
-          ? 'Keşfet bağlantısı dosyanın kapsamından yeniden oluşturuldu. Özgün indirme bağlantısını veya aynı endeks değerlerini doğrulamaz. SHA-256 özeti yüklenen dosyayı tanımlar.'
-          : 'The Explore reference was reconstructed from the file’s scope. It does not verify the original download link or reproduce the same index values. The SHA-256 fingerprint identifies the uploaded file.'}</p>
-        <p className={styles.trendsHash}>SHA-256 <code>{sha256}</code></p>
-        <p><a className="entry-link" href={data.url} target="_blank" rel="noopener noreferrer">
-          {referenceKind === 'original' ? t('original') : turkish ? 'Yeniden oluşturulan Keşfet bağlantısı' : 'Reconstructed Explore reference'}
-        </a></p>
+        {analysis && <SeriesAnalysisPanel analysis={analysis} labels={data.series.map(line => region(line.region))} />}
         {matchedEvidence.map(({item}) => item && <details className="product-disclosure" data-testid="previous-insights" key={item.package_id}>
           <summary>{locale === 'tr' ? 'Önceki R1 kontrolleri ve takip seçenekleri' : 'Earlier R1 checks and follow-up options'}</summary>
-          <ResearchInsights runId={runId} evidence={item} data={data} allowModel={!persisted} />
+          <ResearchInsights runId={runId} evidence={item} data={data} allowModel={false} />
         </details>)}
+        {matchedEvidence.map(({item}) => item && <ResearchRobustness key={item.package_id} runId={runId} evidence={item} data={data}
+          allowModel={false} />)}
+      </>}
+      details={<section id="trends-interpretation">
+        {referenceKind === 'original' && <p>{t('requestedRange', {start: date(data.start), end: date(data.end)})}</p>}
+        <p>{t('actualRange', {start: date(points[0].date), end: date(points.at(-1)!.date), count: points.length})}</p>
+        {geographySource === 'owner_confirmed' && <p>{turkish
+          ? 'Coğrafya ve ölçek dosyayı yükleyen kişinin beyanına dayanıyor. CSV başlığında coğrafya bilgisi yok.'
+          : 'Geography and scale are based on the uploader’s confirmation. The CSV header does not identify the geography.'}</p>}
+        {summaries.some(({points}) => points.some(point => point.value === null || point.value === 0)) && <p>{r('trendsGaps')}</p>}
+        <p>{t(comparison ? 'sharedScale' : 'singleScale')}</p>
+        <p>{t('limits')}</p><p>{t('separate')}</p>
+        <ExploreReferenceDetails url={data.url} kind={referenceKind} />
+        <p className={styles.trendsHash}>SHA-256 <code>{sha256}</code></p>
       </section>}>
+      <ResultMetrics items={[
+        {label: turkish ? 'Dosyadaki arama terimi' : 'Search term in the file', value: data.term},
+        ...(peak?.value ? [{label: turkish ? 'En yüksek göreli ilgi' : 'Highest relative interest',
+          value: `${number(peak.value)} / 100`, note: summaries.length > 1 ? region(primary.region) : undefined}] : []),
+        ...(peak?.value && peak.periods > 1 ? [{label: turkish ? 'Zirvenin tekrarlandığı dönem' : 'Periods tied for the peak',
+          value: number(peak.periods)}] : []),
+      ]} />
       <section className={styles.panel} aria-labelledby="trends-import-chart">
         <h3 id="trends-import-chart">{t('chart')}</h3>
-        <p>{turkish ? 'Dosyadaki arama terimi' : 'Search term in the file'} · <strong>{data.term}</strong></p>
         <figure className="trend-figure">
-          <figcaption>{t('measurement')}</figcaption>
-          <TrendPlot points={points} comparison={data.series[1]?.points} activeIndex={active} ticks={[100, 50, 0]}
+          <figcaption>{t('measurement')} · {interval}</figcaption>
+          <TrendPlot points={points} comparison={data.series[1]?.points} activeIndex={active} onSelect={setActive} ticks={[100, 50, 0]}
             chartLabel={t('chartLabel', {regions: data.series.map(({region: code}) => region(code)).join(' / ')})}
             formatDate={value => date(value, true)} formatValue={number} />
           <ul className="trend-legend">
@@ -129,7 +159,7 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved
           <input type="range" min={0} max={points.length - 1} step={1} value={active}
             aria-valuetext={date(points[active].date)} onChange={event => setActive(event.target.valueAsNumber)} />
         </label>}
-        <p role="status">{date(points[active].date)} · {data.series.map(line =>
+        <p className="result-chart-selection" role="status">{date(points[active].date)} · {data.series.map(line =>
           `${region(line.region)} ${displayValue(line.points[active])}`).join(' · ')}</p>
         <details className="product-disclosure"><summary>{r('readValues')}</summary><table className={styles.trendsTable}>
           <caption>{t('table')}</caption>
@@ -143,9 +173,6 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, saved
           ))}</tbody>
         </table></details>
       </section>
-      {analysis && <SeriesAnalysisPanel analysis={analysis} labels={data.series.map(line => region(line.region))} runId={runId} saved={saved} />}
-      {matchedEvidence.map(({item}) => item && <ResearchRobustness key={item.package_id} runId={runId} evidence={item} data={data}
-        allowModel={!persisted} />)}
     </ResearchResultLayout>
   );
 }

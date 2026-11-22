@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v6'
+$protocol = 'research-workspace-v8'
 $buildVersion = $protocol.Split('-')[-1]
 if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
     throw 'Web, API and model ports must be different.'
@@ -72,7 +72,7 @@ if ($webListener.Count) {
     $web = Get-LocalJson "$webOrigin/api/research/launcher"
     if ($web.build_version -ne $buildVersion -or $web.api_port -ne $ApiPort -or $web.web_port -ne $WebPort -or
         $civilFile -or $web.civil_archive_configured) {
-        throw "The requested Hissiyat URL $webOrigin/tr is occupied by another application or an incompatible workspace. No process was stopped and the launcher did not switch ports."
+        throw "The requested Hissiyat URL $webOrigin/tr is occupied by another application or an incompatible workspace. Close the previous Hissiyat workspace if it owns this address, then rerun the same command. The launcher did not stop a process or switch ports."
     }
 }
 

@@ -2,17 +2,17 @@
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from hmac import compare_digest
 import json
+import re
 from time import time
-from typing import Literal
-from urllib.parse import parse_qs, urlsplit
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.imported_evidence import CsvSummary, csv_evidence, csv_period, polis_case_evidence
+from app.core.imported_evidence import CsvReferenceKind, CsvSummary, csv_evidence, csv_period, explore_term, polis_case_evidence
 from app.core.research import ResearchRequest
 from app.core.text_study import MAX_BASE64, TextScope
 from app.core.trends_research import SummaryContract
@@ -26,7 +26,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v6"
+WORKSPACE_PROTOCOL = "research-workspace-v8"
 
 
 def valid_question(value):
@@ -45,7 +45,7 @@ class StartDraft(Input):
 
 class ExploreScope(Input):
     source: Literal["explore"]
-    url: str = Field(min_length=1, max_length=2048)
+    url: str | None = Field(default=None, min_length=1, max_length=2048)
     term: str = Field(min_length=2, max_length=120)
     start: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     end: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -53,17 +53,27 @@ class ExploreScope(Input):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     question: str | None = Field(default=None, min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
     geography_source: Literal["file", "owner_confirmed"] = "file"
-    reference_kind: Literal["original", "reconstructed"] = "original"
+    reference_kind: CsvReferenceKind = "original"
     _validate_question = field_validator("question")(valid_question)
 
     @model_validator(mode="after")
     def verify_link(self):
-        link_regions = parse_qs(urlsplit(self.url).query, keep_blank_values=True).get("geo", [""])[0]
-        if self.regions != [value or "worldwide" for value in link_regions.split(",")]:
+        if (len(set(self.regions)) != len(self.regions) or any(not re.fullmatch(r"[A-Z]{2}|worldwide", value) for value in self.regions)
+                or not date(2004, 1, 1) <= date.fromisoformat(self.start) <= date.fromisoformat(self.end) <= datetime.now(UTC).date()
+                or explore_term(self.term) != self.term):
             raise ValueError("invalid_scope")
         if self.geography_source == "owner_confirmed" and len(self.regions) != 1:
             raise ValueError("invalid_scope")
-        if tuple(map(str, CsvSummary.scope_from_url(self.url, self.regions[0]))) != (self.term, self.start, self.end):
+        if self.reference_kind == "csv_only":
+            if self.url is not None:
+                raise ValueError("invalid_scope")
+            return self
+        _, _, regions = CsvSummary.link_fields(self.url, self.regions[0])
+        if self.regions != regions:
+            raise ValueError("invalid_scope")
+        if self.reference_kind == "relative":
+            CsvSummary.rolling_days(self.url, self.regions[0], self.term)
+        elif tuple(map(str, CsvSummary.scope_from_url(self.url, self.regions[0]))) != (self.term, self.start, self.end):
             raise ValueError("invalid_scope")
         return self
 
@@ -99,7 +109,7 @@ class SimulationScope(Input):
 
 class CrossScope(Input):
     source: Literal["wiki_explore"]
-    question: str = Field(min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
+    question: str | None = Field(default=None, min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
     wiki: WikiPageviewScope
     explore: ExploreScope
     _validate_question = field_validator("question")(valid_question)
@@ -192,6 +202,9 @@ class PreviewText(Input):
 
 class WikiPreview(Input):
     version: int = Field(ge=1)
+    selection: dict[Literal["title", "second_title"], Annotated[int, Field(gt=0, le=2**53 - 1)]] | None = Field(
+        default=None, min_length=1, max_length=2,
+    )
 
 
 class CivilPilotClaim(Input):

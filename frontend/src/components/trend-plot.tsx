@@ -8,9 +8,13 @@ type Props = {
   formatValue: (value: number) => string;
   comparison?: TrendPoint[];
   activeIndex?: number;
+  onSelect?: (index: number) => void;
 };
 
-export function TrendPlot({points, ticks, chartLabel, formatDate, formatValue, comparison, activeIndex}: Props) {
+const plotTop = -7;
+const plotHeight = 214;
+
+export function TrendPlot({points, ticks, chartLabel, formatDate, formatValue, comparison, activeIndex, onSelect}: Props) {
   const position = points.map(point => Date.parse(point.date));
   const span = position[position.length - 1] - position[0];
   const x = (index: number) => span ? 20 + (position[index] - position[0]) * 760 / span : 400;
@@ -24,11 +28,21 @@ export function TrendPlot({points, ticks, chartLabel, formatDate, formatValue, c
 
   return (
     <div className="trend-chart">
-      <div className="trend-y" aria-hidden="true" style={ticks.length === 1 ? {justifyContent: 'center'} : undefined}>
-        {ticks.map(tick => <span key={tick}>{formatValue(tick)}</span>)}
+      <div className="trend-y" aria-hidden="true">
+        {ticks.map(tick => <span key={tick} style={{top: `${(y(tick) - plotTop) / plotHeight * 100}%`}}>{formatValue(tick)}</span>)}
       </div>
       <div className="trend-plot">
-        <svg role="img" aria-label={chartLabel} viewBox="0 -7 800 214" preserveAspectRatio="none">
+        <svg role="img" aria-label={chartLabel} viewBox={`0 ${plotTop} 800 ${plotHeight}`} preserveAspectRatio="none"
+          className={onSelect ? 'trend-interactive' : undefined}
+          onClick={onSelect ? event => {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            const clicked = ((event.clientX - bounds.left) / bounds.width) * 800;
+            let nearest = 0;
+            for (let index = 1; index < points.length; index++) {
+              if (Math.abs(x(index) - clicked) < Math.abs(x(nearest) - clicked)) nearest = index;
+            }
+            onSelect(nearest);
+          } : undefined}>
           {ticks.map(tick => <line key={tick} x1="0" x2="800" y1={y(tick)} y2={y(tick)} className="trend-grid-line" vectorEffect="non-scaling-stroke" />)}
           {activeIndex !== undefined && <line x1={x(activeIndex)} x2={x(activeIndex)} y1="0" y2="200"
             className="trend-cursor" vectorEffect="non-scaling-stroke" />}

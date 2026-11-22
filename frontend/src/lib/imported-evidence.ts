@@ -1,4 +1,5 @@
-import {importTrendsCsv, decodeTrendsCsv, inspectTrendsCsv, readExploreLink, summarizeInterest, maxTrendsCsvBytes} from './trends-csv.ts';
+import {importTrendsCsv, decodeTrendsCsv, inspectTrendsCsv, readExploreLink, resolveExploreImport, summarizeInterest, maxTrendsCsvBytes,
+  type ExploreImportScope} from './trends-csv.ts';
 
 export type ImportedEvidenceInput =
   | {source: 'historical'; question: 'wages' | 'job_opportunities'}
@@ -22,7 +23,7 @@ export function csvAggregateInput(input: unknown, hash: (bytes: Uint8Array) => s
   return describeCsvLine(data, line, v.mode, hash(raw));
 }
 
-export function parseCsvStudy(input: string, url: string, hash: (bytes: Uint8Array) => string,
+export function parseCsvStudy(input: string, reference: string | ExploreImportScope, hash: (bytes: Uint8Array) => string,
   options: {allowUnlabelledGeography?: boolean; referenceKind?: 'original' | 'reconstructed'} = {}) {
   if (!input || input.length > Math.ceil(maxTrendsCsvBytes / 3) * 4) throw new Error('file');
   let raw: Uint8Array<ArrayBuffer>;
@@ -34,13 +35,22 @@ export function parseCsvStudy(input: string, url: string, hash: (bytes: Uint8Arr
     throw new Error('file');
   }
   const csv = decodeTrendsCsv(raw.buffer);
-  const data = importTrendsCsv(csv, readExploreLink(url), options);
-  const metadata = inspectTrendsCsv(csv);
+  const parsed = typeof reference === 'string' ? null : resolveExploreImport(csv, {
+    url: reference.url, declaredRegion: reference.geography_source === 'owner_confirmed' ? reference.regions[0] : undefined,
+  });
+  if (parsed && typeof reference !== 'string' &&
+      (parsed.scope.url !== reference.url || parsed.scope.term !== reference.term || parsed.scope.start !== reference.start ||
+       parsed.scope.end !== reference.end || parsed.scope.reference_kind !== reference.reference_kind ||
+       parsed.scope.geography_source !== reference.geography_source || parsed.scope.regions.join(',') !== reference.regions.join(','))) {
+    throw new Error('csv_scope_mismatch');
+  }
+  const data = parsed?.data ?? importTrendsCsv(csv, readExploreLink(reference as string), options);
   const sha = hash(raw);
   return {series: data.series, summaries: data.series.map(line => ({
     ...describeCsvLine(data, line, 'topic', sha),
-    geography_source: metadata.regions === null ? 'owner_confirmed' : 'file',
-    reference_kind: options.referenceKind ?? 'original',
+    ...(parsed && {term: parsed.scope.term}),
+    geography_source: parsed?.scope.geography_source ?? (inspectTrendsCsv(csv).regions === null ? 'owner_confirmed' : 'file'),
+    reference_kind: parsed?.scope.reference_kind ?? options.referenceKind ?? 'original',
   }))};
 }
 

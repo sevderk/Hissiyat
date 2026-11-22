@@ -27,7 +27,7 @@ from app.core.research_workspace import (
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
 from app.core.trends_related import RelatedScope
-from app.core.wiki_pageviews import WikiPageviewScope, confirm_wiki_articles, run_wiki_pageviews
+from app.core.wiki_pageviews import WikiPageviewScope, resolve_wiki_choices, run_wiki_pageviews, select_wiki_choices
 from app.core.series_analysis import analyze_series
 from app.core.series_interpretation import MODEL_REVIEWED, choose_interpretation
 from app.core.workspace_history import HISTORY_HEADER, HistoryError, history, owner_hash
@@ -143,7 +143,8 @@ def draft_view(request, draft):
         gate, fixture = "ready", False
     fictional = (draft["source"] in {"simulation", "trends_simulation"} or fixture
                  or isinstance(scope, TextScope) and scope.policy == "fictional")
-    return {**draft, "scope": scope.model_dump() if scope else None, "access": gate, "fictional": fictional}
+    return {**{key: draft[key] for key in ("id", "source", "version", "expires_at")},
+            "scope": scope.model_dump() if scope else None, "access": gate, "fictional": fictional}
 
 
 class TrendsReview(RootModel[Annotated[OfficialScope | RelatedScope, Field(discriminator="source")]]):
@@ -228,6 +229,8 @@ async def update_draft(request: Request, draft_id: str):
         draft.update(version=draft["version"] + 1, scope=data.scope)
         draft.pop("text_preview_version", None)
         draft.pop("wiki_preview", None)
+        draft.pop("wiki_choices", None)
+        draft.pop("wiki_selection", None)
     return reply(200, draft_view(request, draft))
 
 
@@ -243,18 +246,37 @@ async def preview_wiki(request: Request, draft_id: str):
         return invalid(error)
     scope = draft["scope"]
     wiki = scope.wiki if isinstance(scope, CrossScope) else scope
-    if (not isinstance(wiki, WikiPageviewScope) or value.version != draft["version"]
-            or not (wiki.second_title or isinstance(scope, CrossScope))):
+    if not isinstance(wiki, WikiPageviewScope) or value.version != draft["version"]:
         return problem(409, "draft_changed")
-    if "wiki_preview" in draft:
-        return reply(200, draft["wiki_preview"])
+    choices = draft.get("wiki_choices")
+    if value.selection is not None and choices is None:
+        return problem(409, "wiki_preview_required")
+    if value.selection is None and choices is not None:
+        return reply(200, choices)
+    if value.selection is not None and any(run["draft_id"] == draft_id and run["version"] == value.version
+                                           for run in session.runs.values()):
+        if draft.get("wiki_selection") == value.selection:
+            return reply(200, draft["wiki_preview"])
+        return problem(409, "draft_changed")
     try:
-        resolved = await asyncio.to_thread(confirm_wiki_articles, wiki)
+        if value.selection is not None:
+            resolved = select_wiki_choices(choices, value.selection)
+        elif request.app.state.settings.workspace_wiki_exact_only:
+            resolved = await asyncio.to_thread(resolve_wiki_choices, wiki, search_missing=False)
+        else:
+            resolved = await asyncio.to_thread(resolve_wiki_choices, wiki)
     except ResearchError as error:
         return problem(error.status, "wiki_provider_unavailable" if error.code == "provider_unavailable" else error.code)
     if access(request)[1] is not session or session.drafts.get(draft_id) is not draft or value.version != draft["version"]:
         return problem(409, "draft_changed")
-    draft["wiki_preview"] = resolved
+    if value.selection is None:
+        draft["wiki_choices"] = resolved
+    if resolved["articles"]:
+        draft["wiki_preview"] = {"articles": resolved["articles"], "resolved_at": resolved["resolved_at"]}
+        draft["wiki_selection"] = value.selection
+    else:
+        draft.pop("wiki_preview", None)
+        draft.pop("wiki_selection", None)
     return reply(200, resolved)
 
 
@@ -450,7 +472,7 @@ async def start_run(request: Request):
         return problem(409, "cross_mapping_required")
     if not isinstance(scope, CrossScope) and value.mapping_confirmed is not None:
         return problem(400, "invalid_input")
-    if isinstance(scope, WikiPageviewScope) and scope.second_title and not wiki_preview:
+    if isinstance(scope, WikiPageviewScope) and not wiki_preview:
         return problem(409, "wiki_preview_required")
     text = None
     pilot = None
@@ -538,6 +560,23 @@ async def start_run(request: Request):
     return reply(202, run)
 
 
+def run_title(run):
+    scope = run["scope"]
+    if run["source"] == "trends_simulation":
+        return scope["terms"][0] if scope["terms"] else scope["day"]
+    if scope.get("question"):
+        return scope["question"]
+    result = (run.get("result") or {}).get("data", {})
+    if run["source"] == "wiki_explore":
+        return f"{result.get('wiki', {}).get('title', scope['wiki']['title'])} / {scope['explore']['term']}"
+    if run["source"] == "wiki_pageviews":
+        if scope.get("second_title"):
+            titles = [article["title"] for article in result.get("articles", ())]
+            return " / ".join(titles or [scope["title"], scope["second_title"]])
+        return result.get("title", scope["title"])
+    return scope.get("term", scope.get("title"))
+
+
 @router.get("/runs")
 async def list_runs(request: Request):
     _, session = access(request)
@@ -555,10 +594,7 @@ async def list_runs(request: Request):
         "id", "source", "status", "created_at", "expires_at") } |
         ({"saved_at": run["saved_at"]} if "saved_at" in run else {}) |
         ({"fictional": run["fictional"]} if "fictional" in run else {}) |
-        {"term": (run["scope"]["terms"][0] if run["scope"]["terms"] else run["scope"]["day"])
-         if run["source"] == "trends_simulation" else (run["scope"]["title"] + " / " + run["scope"]["second_title"])
-         if run["scope"].get("second_title") else run["scope"].get("question")
-         or run["scope"].get("term", run["scope"].get("title"))} for run in records]})
+        {"term": run_title(run)} for run in records]})
 
 
 @router.get("/runs/{run_id}")

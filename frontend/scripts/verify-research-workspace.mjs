@@ -892,6 +892,10 @@ try {
     }
     async function result(expectedTitle, expectedEdition, file) {
       await click('#wiki-pageviews button[type=submit]');
+      await waitFor(() => evaluate('!!document.querySelector("[data-testid=wiki-confirmed-articles],main .study-error")'),
+        'single article identity');
+      assert.ok(!await evaluate('!!document.querySelector("main .study-error")'));
+      await click('#wiki-pageviews button[type=submit]');
       const path = await resultPath();
       await waitFor(() => evaluate('!!document.querySelector("#wiki-pageviews-result,main .study-error")'), 'Wikimedia result');
       const error = await evaluate('document.querySelector("main .study-error")?.textContent');

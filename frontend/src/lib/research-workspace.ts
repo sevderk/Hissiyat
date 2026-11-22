@@ -6,12 +6,13 @@ import type {TrendsStudyScope, TrendsStudyResult} from './trends-study';
 import type {WikiPageviewScope, WikiPageviewResult, WikiComparison} from './wiki-pageviews';
 import type {SeriesAnalysis, SeriesDecision} from './series-analysis';
 import type {CrossResult, CrossScope} from './cross-study';
+import type {ExploreReferenceKind} from './trends-csv';
 
 export const workspaceCopy = {en, tr};
 export type WorkspaceCopy = typeof tr;
 export type WorkspaceSource = DraftScope['source'];
-export type ExploreDraft = {source: 'explore'; url: string; term: string; start: string; end: string; regions: string[]; sha256: string;
-  question?: string | null; geography_source?: 'file' | 'owner_confirmed'; reference_kind?: 'original' | 'reconstructed'};
+export type ExploreDraft = {source: 'explore'; url: string | null; term: string; start: string; end: string; regions: string[]; sha256: string;
+  question?: string | null; geography_source?: 'file' | 'owner_confirmed'; reference_kind?: ExploreReferenceKind};
 export type TrendsDraft = {source: 'trends'; term: string; start: string; end: string; geography: 'TR'};
 export type RelatedDraft = {source: 'trends_related'; term: string};
 export type SimulationDraft = {source: 'simulation'; term: string; content: 'mixed' | 'posts' | 'comments'; mode: 'topic' | 'event'};

@@ -3,7 +3,7 @@ import type {WikiPageviewScope, WikiPageviewResult} from './wiki-pageviews';
 import type {TrendPoint} from './trends-research';
 import type {SeriesSummary} from './series-analysis';
 
-export type CrossScope = {source: 'wiki_explore'; question: string; wiki: WikiPageviewScope; explore: ExploreDraft};
+export type CrossScope = {source: 'wiki_explore'; question?: string | null; wiki: WikiPageviewScope; explore: ExploreDraft};
 export type CrossResult = {
   wiki: WikiPageviewResult; explore: TrendPoint[]; paired_days: number; direction: 'same' | 'different' | null;
   directions: ('rising' | 'falling' | 'flat')[]; summaries: [SeriesSummary, SeriesSummary];
@@ -13,8 +13,9 @@ export const crossCopy = {
   tr: {
     title: 'Arama ilgisi ve Wikipedia okumaları', intro: 'Bir arama terimi ve bir Wikipedia maddesini aynı tarihlerde inceleyin.',
     deterministic: 'Gözlemlere dayalı karşılaştırma',
-    question: 'Araştırma sorusu', url: 'Özgün Keşfet bağlantısı (isteğe bağlı)', file: 'Google Trends Keşfet CSV dosyası',
-    originalHelp: 'Bağlantıyı boş bırakırsanız dosya kapsamından bir başvuru bağlantısı oluşturulur.',
+    question: 'Araştırma sorusu (isteğe bağlı)', url: 'Özgün Keşfet bağlantısı (isteğe bağlı)', file: 'Google Trends Keşfet CSV dosyası',
+    defaultQuestion: '“{term}” arama ilgisi ve “{article}” maddesinin görüntülemeleri nasıl değişti?',
+    originalHelp: 'Bağlantıyı boş bırakırsanız dosyanın kendi kapsamı kullanılır.',
     resetLink: 'Dosyanın kapsamını kullan', actualScope: 'CSV kapsamı', dateRange: 'Kullanılabilir ortak tarih aralığı',
     useDates: 'Bu aralığı seç', noOverlap: 'Bu dosya ile Wikipedia için kullanılabilir ortak günlük aralık yok.',
     declaredRegion: 'Keşfet’te seçilen ülke', chooseRegion: 'Ülke seçin',
@@ -36,7 +37,7 @@ export const crossCopy = {
     spikes: 'Olağandışı günlük değişim', sustained: 'Son üç haftanın ortalama yönü',
     rising: 'artış', falling: 'azalış', flat: 'sabit', mixed: 'karışık', noWindow: 'Uç hafta karşılaştırması için yeterli kesintisiz veri yok.',
     follow: 'Yakın bir dönemde yönler yine benzer mi?', source: 'Kaynak sayfası', sha: 'CSV dosyasının SHA-256 özeti',
-    method: 'UTC günleri aynı takvimde hizalanır. İlk ve son hafta eksiksiz olmalıdır. Son üç kesintisiz haftanın ortalamaları sırayla artarsa veya azalırsa değişim sürdürülen yön olarak işaretlenir. Büyük günlük sıçramalar ayrı gösterilir. Eksik ve bastırılmış değerler ile anlamı belirsiz CSV sıfırları hesaplara alınmaz.',
+    method: 'Wikimedia’nın UTC günleri CSV’de yazan tarihlerle eşleştirilir. CSV’nin saat dilimi bağımsız olarak doğrulanmadı ve tarihler kaydırılmadı. İlk ve son hafta eksiksiz olmalıdır. Son üç kesintisiz haftanın ortalamaları sırayla artarsa veya azalırsa değişim sürdürülen yön olarak işaretlenir. Büyük günlük sıçramalar ayrı gösterilir. Eksik ve bastırılmış değerler ile anlamı belirsiz CSV sıfırları hesaplara alınmaz.',
     dateHelp: 'Her iki kaynağın desteklediği, CSV aralığı içinde en fazla 90 gün seçin.',
     csvScope: 'Tek bölge ve günlük gözlem içeren bir Keşfet dosyası seçin. Seçilen tarih aralığı dosyanın kapsamı içinde olmalıdır.',
     zeros: 'Hesaplara alınmayan CSV sıfırı',
@@ -44,8 +45,9 @@ export const crossCopy = {
   en: {
     title: 'Search interest and Wikipedia readership', intro: 'Study a search term and a Wikipedia article on the same dates.',
     deterministic: 'Observation-based comparison',
-    question: 'Research question', url: 'Original Explore link (optional)', file: 'Google Trends Explore CSV file',
-    originalHelp: 'Leave the link empty to create a reference from the scope recorded in the file.',
+    question: 'Research question (optional)', url: 'Original Explore link (optional)', file: 'Google Trends Explore CSV file',
+    defaultQuestion: 'How did search interest in “{term}” and pageviews of “{article}” change?',
+    originalHelp: 'Leave the link empty to use the file’s scope.',
     resetLink: 'Use the file scope', actualScope: 'CSV scope', dateRange: 'Available common date range',
     useDates: 'Select this range', noOverlap: 'This file and Wikipedia have no usable shared daily range.',
     declaredRegion: 'Country selected in Explore', chooseRegion: 'Choose a country',
@@ -67,7 +69,7 @@ export const crossCopy = {
     spikes: 'Unusual day-to-day changes', sustained: 'Direction across the last three weekly means',
     rising: 'rising', falling: 'falling', flat: 'flat', mixed: 'mixed', noWindow: 'The comparison requires two complete seven-day windows.',
     follow: 'Do the directions remain similar in a nearby period?', source: 'Source page', sha: 'CSV file SHA-256',
-    method: 'An identical UTC calendar aligns both series. The first and last weeks must be complete. Three successive weekly means moving in the same direction indicate a sustained pattern. Large daily changes are shown separately. Calculations exclude missing values, suppressed values and ambiguous Explore zeros.',
+    method: 'Wikimedia’s UTC days are matched to the dates written in the CSV. The CSV time zone was not independently verified and the dates were not shifted. The first and last weeks must be complete. Three successive weekly means moving in the same direction indicate a sustained pattern. Large daily changes are shown separately. Calculations exclude missing values, suppressed values and ambiguous Explore zeros.',
     dateHelp: 'Choose up to 90 days within the CSV scope and supported by both sources.',
     csvScope: 'Use an Explore file with daily values for one region. The selected dates must fall within the file scope.',
     zeros: 'Explore zeros excluded from calculations',

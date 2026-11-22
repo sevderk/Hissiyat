@@ -15,6 +15,7 @@ export type JourneyScope = {
   setDates(start: string, end: string): void;
   setArticle(article: string, edition: 'en' | 'tr'): void;
   setSecondArticle(title: string): void;
+  finishQuestion?(): void;
 };
 
 export type JourneyInput = Pick<JourneyScope, 'question' | 'start' | 'end' | 'article' | 'edition' | 'secondArticle'>;

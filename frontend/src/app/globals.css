@@ -200,7 +200,7 @@ a:focus-visible {
 .study-form { max-width: 50rem; padding: clamp(1rem, 3vw, 1.65rem); border: 1px solid #d2dfd4; border-radius: .85rem; background: #fff; }
 .study-form fieldset { min-width: 0; display: grid; gap: .65rem; }
 .study-form label, .study-preview dt { font-weight: 750; color: #1b4937; }
-.study-form :is(input:not([type=checkbox]), select) { width: 100%; min-width: 0; padding: .57rem .7rem; border: 1px solid #99b2a3; border-radius: .5rem; background: #fcfdf9; }
+.study-form :is(input:not([type=checkbox], [type=radio]), select) { width: 100%; min-width: 0; padding: .57rem .7rem; border: 1px solid #99b2a3; border-radius: .5rem; background: #fcfdf9; }
 .study-form :is(input, button):focus-visible, .study-result button:focus-visible { outline: 3px solid #0f766e; outline-offset: 3px; }
 .study-form input[type=file]::file-selector-button { margin-right: .6rem; color: #23523f; font-weight: 750; }
 .study-form input[type=file] { overflow: hidden; }
@@ -569,10 +569,14 @@ a:focus-visible {
   font-size: .8rem;
   font-weight: 700;
 }
-.trend-chart { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem; }
-.trend-y { height: clamp(8rem, 22vw, 13rem); display: flex; flex-direction: column; justify-content: space-between; }
+.trend-chart { --trend-plot-height: clamp(8rem, 22vw, 13rem); display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem; }
+.trend-y { height: var(--trend-plot-height); display: grid; }
+.trend-y > span {
+  grid-area: 1 / 1; align-self: start; position: relative; transform: translateY(-50%);
+  white-space: nowrap; text-align: end; line-height: 1.2;
+}
 .trend-y, .trend-x { color: #435469; font-size: .8rem; font-variant-numeric: tabular-nums; }
-.trend-plot svg { display: block; width: 100%; height: clamp(8rem, 22vw, 13rem); }
+.trend-plot svg { display: block; width: 100%; height: var(--trend-plot-height); }
 .trend-x { display: flex; justify-content: space-between; margin-top: .35rem; gap: .3rem; }
 .trend-grid-line { stroke: #e0e5ed; }
 .trend-line { fill: none; stroke: #365d9a; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
@@ -622,6 +626,28 @@ a:focus-visible {
 .result-details-body h3 { margin-top: .9rem; color: #1b4735; font-weight: 750; }
 .result-details-body h4 { margin-top: .5rem; font-weight: 750; }
 .result-details-body code { overflow-wrap: anywhere; }
+.entry-page.research-result-page { max-width: min(1240px, calc(100% - 56px)); }
+.research-result-page .result-page-title h1 { font-size: clamp(1.55rem, 3vw, 2.35rem); }
+.measured-result { gap: clamp(.75rem, 1.7vw, 1.15rem); }
+.measured-result .result-lead h2 { font-size: clamp(1.3rem, 2.5vw, 1.85rem); }
+.result-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); gap: .65rem;
+}
+.result-metrics > div { min-width: 0; padding: .7rem .9rem; border: 1px solid #d6e3d9; border-radius: .55rem; background: #fff; }
+.result-metrics dt { font-size: .86rem; }
+.result-metrics dd { font-size: clamp(1.14rem, 2vw, 1.55rem); font-weight: 750; color: #17372d; }
+.result-metrics small { display: block; font-size: .78rem; font-weight: 500; color: #405a4e; }
+.result-measurement-note { font-size: .9rem; color: #415a50; max-width: 82ch; }
+.measured-result :is(.trend-x, .trend-y) { font-size: .86rem; }
+.measured-result .trend-chart { --trend-plot-height: clamp(10rem, 25vw, 17rem); }
+.trend-interactive { cursor: crosshair; }
+.measured-result input[type=range] { display: block; width: min(100%, 30rem); }
+.measured-result input[type=range]:focus-visible { outline: 3px solid #0f766e; outline-offset: .2rem; }
+.result-chart-selection { font-variant-numeric: tabular-nums; margin-block: .3rem; color: #214638; }
+.result-chart-note { font-size: .9rem; color: #405a4e; }
+@media (max-width: 640px) {
+  .entry-page.research-result-page { max-width: none; }
+}
 .result-bars { display: grid; gap: .65rem; margin-top: .85rem; }
 .result-bars li { display: grid; align-items: baseline; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem .75rem; }
 .result-bars li :is(meter, p) { grid-column: 1 / -1; }

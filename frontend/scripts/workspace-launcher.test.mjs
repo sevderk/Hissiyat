@@ -16,7 +16,7 @@ hook.deregister();
 function configure(t, options = {}) {
   for (const [name, value] of Object.entries({
     NODE_ENV: 'development', HISSIYAT_LOCAL_RESEARCH: '1', HISSIYAT_WORKSPACE_DEV: '1',
-    HISSIYAT_WORKSPACE_BUILD_VERSION: 'v6', HISSIYAT_WORKSPACE_WEB_PORT: '3086',
+    HISSIYAT_WORKSPACE_BUILD_VERSION: 'v7', HISSIYAT_WORKSPACE_WEB_PORT: '3086',
     HISSIYAT_LOCAL_RESEARCH_PORT: '8066', HISSIYAT_CIVIL_AGGREGATE_FILE: '', ...options,
   })) {
     const previous = process.env[name];
@@ -35,7 +35,7 @@ test('launcher discovery identifies the local proxy with FastAPI offline', async
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await response.json(), {
-    build_version: 'v6', api_port: 8066, web_port: 3086, civil_archive_configured: false,
+    build_version: 'v7', api_port: 8066, web_port: 3086, civil_archive_configured: false,
   });
 });
 

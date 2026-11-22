@@ -33,7 +33,7 @@ export function ResearchRobustness({runId, evidence, data, allowModel = true}: {
   const signed = new Intl.NumberFormat(locale, {maximumFractionDigits: 2, signDisplay: 'exceptZero'});
   const scope = evidence.scope.geography;
   const region = scope === 'worldwide' ? copy.worldwide : new Intl.DisplayNames(locale, {type: 'region'}).of(scope) ?? scope;
-  const selected = plan ?? report?.plan;
+  const selected = allowModel ? plan ?? report?.plan : null;
   const canTry = allowModel && report && report.status !== 'insufficient' && report.allowed.length >= 2 && !selected;
 
   useEffect(() => {

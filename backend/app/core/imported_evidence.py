@@ -21,6 +21,18 @@ POLIS_CASE = REPORT.with_name("polis-case.json")
 POLIS_CASE_SHA256 = "ec209f97b88f8922d2268d7f747686147a4f5b6b9c9b467d10f1a1408dea72cb"
 
 UTC_MINUTE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z")
+CsvReferenceKind = Literal["original", "reconstructed", "relative", "csv_only"]
+
+
+def explore_term(value):
+    if not isinstance(value, str):
+        raise ValueError("invalid_query")
+    term = unicodedata.normalize("NFC", value)
+    categories = {"L", "M", "N"}
+    if (not 2 <= len(term) <= 120 or term.strip() != term or unicodedata.category(term[0])[0] not in categories
+            or any(unicodedata.category(c)[0] not in categories and c not in " '’-" for c in term)):
+        raise ValueError("invalid_query")
+    return term
 
 
 def csv_period(value, interval):
@@ -44,7 +56,8 @@ class Extreme(BaseModel):
 class CsvSummary(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     source: Literal["csv"]
-    url: str = Field(max_length=2048)
+    url: str | None = Field(default=None, max_length=2048)
+    term: str | None = Field(default=None, max_length=120)
     region: str = Field(pattern=r"(?:[A-Z]{2}|worldwide)")
     mode: Literal["topic", "event"]
     sha256: str = Field(pattern=r"[a-f0-9]{64}")
@@ -62,7 +75,7 @@ class CsvSummary(BaseModel):
     last: Extreme | None
     change: float | None = Field(ge=-100, le=100, allow_inf_nan=False)
     geography_source: Literal["file", "owner_confirmed"] = "file"
-    reference_kind: Literal["original", "reconstructed"] = "original"
+    reference_kind: CsvReferenceKind = "original"
 
     @model_validator(mode="after")
     def coherent_summary(self):
@@ -71,6 +84,10 @@ class CsvSummary(BaseModel):
         first_day, last_day = (first.date(), last.date()) if self.interval == "subdaily" else (first, last)
         if first > last or last_day > end or first_day > end or last_day < start:
             raise ValueError("invalid_periods")
+        if self.reference_kind == "relative":
+            maximum = self.rolling_days(self.url, self.region, term=self.term)
+            if self.interval not in {"daily", "subdaily"} or (last - first).total_seconds() > maximum * 86400:
+                raise ValueError("invalid_periods")
         # The first exported bucket may overlap the requested start.
         allowance = {"daily": 0, "weekly": 6, "monthly": 30, "yearly": 365, "subdaily": 0}[self.interval]
         if (start - first_day).days > allowance or (self.interval == "subdaily"
@@ -98,10 +115,22 @@ class CsvSummary(BaseModel):
         return self
 
     def scope(self):
+        if self.reference_kind in {"relative", "csv_only"}:
+            term = explore_term(self.term)
+            if self.reference_kind == "relative":
+                self.rolling_days(self.url, self.region, term)
+            elif self.url is not None:
+                raise ValueError("invalid_source")
+            start, end = (date.fromisoformat(value[:10]) for value in (self.first_period, self.last_period))
+            if not date(2004, 1, 1) <= start <= end <= datetime.now(UTC).date():
+                raise ValueError("invalid_scope")
+            return term, start, end
         return self.scope_from_url(self.url, self.region)
 
     @staticmethod
-    def scope_from_url(url, region):
+    def link_fields(url, region):
+        if not isinstance(url, str):
+            raise ValueError("invalid_source")
         url = urlsplit(url)
         if url.scheme != "https" or url.netloc != "trends.google.com" or url.path not in {"/trends/explore", "/explore"} or url.fragment:
             raise ValueError("invalid_source")
@@ -120,12 +149,20 @@ class CsvSummary(BaseModel):
             raise ValueError("invalid_scope")
         if not re.fullmatch(r"[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8}){0,3}", value("hl", "en")):
             raise ValueError("invalid_language_metadata")
-        term = unicodedata.normalize("NFC", terms[0])
-        categories = {"L", "M", "N"}
-        if (not 2 <= len(term) <= 120 or term.strip() != term or unicodedata.category(term[0])[0] not in categories
-                or any(unicodedata.category(c)[0] not in categories and c not in " '’-" for c in term)):
-            raise ValueError("invalid_query")
-        start, end = map(date.fromisoformat, ranges[0].split(" "))
+        return explore_term(terms[0]), ranges[0], regions
+
+    @classmethod
+    def rolling_days(cls, url, region, term):
+        link_term, bounds, _ = cls.link_fields(url, region)
+        match = re.fullmatch(r"now (1|7)-d", bounds)
+        if not match or link_term != explore_term(term):
+            raise ValueError("invalid_scope")
+        return int(match.group(1))
+
+    @classmethod
+    def scope_from_url(cls, url, region):
+        term, bounds, _ = cls.link_fields(url, region)
+        start, end = map(date.fromisoformat, bounds.split(" "))
         if start < date(2004, 1, 1) or end < start or end > datetime.now(UTC).date():
             raise ValueError("invalid_scope")
         return term, start, end
@@ -176,6 +213,8 @@ def polis_case_evidence():
 
 
 def csv_evidence(summary: CsvSummary):
+    if summary.reference_kind != "original" or summary.geography_source != "file":
+        raise ValueError("invalid_source")
     term, start, end = summary.scope()
     facts, add = fact_list()
     add("csv_coverage", "observed", {key: getattr(summary, key) for key in (

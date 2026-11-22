@@ -3,7 +3,12 @@ import {isExploreCountry} from './explore-geography.ts';
 
 export const maxTrendsCsvBytes = 256 * 1024;
 type Cadence = typeof cadences[number] | 'subdaily';
-type ExportScope = {term: string; start: string; end: string; regions: string[]; url: string};
+type ExportScope = {term: string; start: string; end: string; regions: string[]; url: string | null};
+export type ExploreImportScope = ExportScope & {
+  reference_kind: 'original' | 'relative' | 'csv_only';
+  geography_source: 'file' | 'owner_confirmed';
+};
+export type ExploreReferenceKind = ExploreImportScope['reference_kind'] | 'reconstructed';
 export type TrendsExport = ExportScope & {
   source: 'google_trends_website_csv';
   measurement: 'request_relative_0_to_100';
@@ -41,7 +46,7 @@ function validTerm(term: string) {
     /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}'’ -]+$/u.test(term);
 }
 
-export function readExploreLink(input: string, today = new Date().toISOString().slice(0, 10)): ExportScope {
+function linkFields(input: string) {
   let url: URL;
   try {
     if (input.length > 2048) throw new Error();
@@ -68,12 +73,16 @@ export function readExploreLink(input: string, today = new Date().toISOString().
   if (regions.length !== terms.length || new Set(regions).size !== regions.length ||
       regions.some(code => !isExploreCountry(code) && !(regions.length === 1 && code === 'worldwide'))) throw new TrendsCsvError('scope');
 
-  const dates = (params.get('date') ?? '').split(',');
+  return {term, regions, dates: (params.get('date') ?? '').split(','), url: url.href};
+}
+
+export function readExploreLink(input: string, today = new Date().toISOString().slice(0, 10)): ExportScope & {url: string} {
+  const {term, regions, dates, url} = linkFields(input);
   const [start, end, ...extra] = dates[0].split(' ');
-  if ((dates.length !== 1 && dates.length !== terms.length) || dates.some(range => range !== dates[0]) ||
+  if ((dates.length !== 1 && dates.length !== regions.length) || dates.some(range => range !== dates[0]) ||
       extra.length || !canonicalDate(start) || !canonicalDate(end) || start < '2004-01-01' || end > today ||
       end < start) throw new TrendsCsvError('scope');
-  return {term, start, end, regions, url: url.href};
+  return {term, start, end, regions, url};
 }
 
 export function buildExploreLink({term, start, end, region, language}: {
@@ -228,15 +237,51 @@ export function inspectTrendsCsv(csv: string) {
 }
 
 export function importTrendsCsv(csv: string, scope: ExportScope, options?: {allowUnlabelledGeography?: boolean}): TrendsExport {
-  const {term, regions, interval, start, end, points} = readCsv(csv);
+  return importParsedCsv(readCsv(csv), scope, options?.allowUnlabelledGeography === true);
+}
+
+function importParsedCsv({term, regions, interval, start, end, points}: ReturnType<typeof readCsv>, scope: ExportScope, allowUnlabelled: boolean): TrendsExport {
   if (term !== scope.term.normalize('NFC')) throw new TrendsCsvError('term_mismatch');
   if (regions ? regions.length !== scope.regions.length || regions.some((region, index) => region !== scope.regions[index])
     : scope.regions.length !== 1) throw new TrendsCsvError('geography_mismatch');
-  if (!regions && !options?.allowUnlabelledGeography) throw new TrendsCsvError('geography_required');
+  if (!regions && !allowUnlabelled) throw new TrendsCsvError('geography_required');
   const beforeScope = interval === 'subdaily' ? start.slice(0, 10) < scope.start : nextPeriod(start, interval) <= scope.start;
   if (beforeScope || end.slice(0, 10) > scope.end) throw new TrendsCsvError('date_mismatch');
   const series = scope.regions.map((region, index) => ({region, points: points[index]}));
   return {...scope, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100', interval, series};
+}
+
+/** Match optional reference metadata locally. Rolling links cannot attest the exact export instant. */
+export function resolveExploreImport(csv: string, {url, declaredRegion}: {url?: string | null; declaredRegion?: string}):
+  {scope: ExploreImportScope; data: TrendsExport} {
+  const parsed = readCsv(csv);
+  const {term, interval} = parsed;
+  const start = parsed.start.slice(0, 10);
+  const end = parsed.end.slice(0, 10);
+  if (start < '2004-01-01' || end > new Date().toISOString().slice(0, 10)) throw new TrendsCsvError('periods');
+  if (!parsed.regions && (!declaredRegion || declaredRegion !== 'worldwide' && !isExploreCountry(declaredRegion))) {
+    throw new TrendsCsvError('geography_required');
+  }
+  const regions = parsed.regions ?? [declaredRegion!];
+  const geography_source = parsed.regions ? 'file' : 'owner_confirmed';
+  const reference = url?.trim();
+  let scope: ExploreImportScope = {term, start, end, regions, url: null, geography_source, reference_kind: 'csv_only'};
+  if (reference) {
+    const link = linkFields(reference);
+    if (link.term !== term) throw new TrendsCsvError('term_mismatch');
+    if (link.regions.join(',') !== regions.join(',')) throw new TrendsCsvError('geography_mismatch');
+    const rolling = /^now (1|7)-d$/.exec(link.dates[0]);
+    if (rolling && link.dates.every(date => date === link.dates[0]) && [1, regions.length].includes(link.dates.length)) {
+      const span = Date.parse(parsed.end) - Date.parse(parsed.start);
+      if (interval !== 'subdaily' && interval !== 'daily' || span > Number(rolling[1]) * 86_400_000) {
+        throw new TrendsCsvError('date_mismatch');
+      }
+      scope = {...scope, url: link.url, reference_kind: 'relative'};
+    } else {
+      scope = {...readExploreLink(reference), geography_source, reference_kind: 'original'};
+    }
+  }
+  return {scope, data: importParsedCsv(parsed, scope, !parsed.regions)};
 }
 
 export function summarizeInterest(points: TrendPoint[]) {

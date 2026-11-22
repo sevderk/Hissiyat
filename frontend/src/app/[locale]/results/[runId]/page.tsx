@@ -12,7 +12,7 @@ export default async function ResultPage({params}: {params: Promise<{locale: str
   if (!hasLocale(routing.locales, locale) || !/^[a-f0-9]{32}$/.test(runId) || !isLocalCatalogRequest(await headers())) notFound();
   setRequestLocale(locale);
   const {TopicResearch, Product, ResultPresentation} = await getMessages();
-  return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
+  return <main id="main-content" tabIndex={-1} className="product-shell entry-page research-result-page">
     <NextIntlClientProvider messages={{TopicResearch, Product, ResultPresentation}}>
       <ResearchRunPage key={runId} runId={runId} copy={workspaceCopy[locale]} />
     </NextIntlClientProvider>

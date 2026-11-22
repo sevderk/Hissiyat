@@ -1,6 +1,7 @@
 # Local configuration and secrets
 # Keep original academic reference documents local.
 /*.pdf
+docs/thesis-*.md
 .env
 .env.*
 !.env.example

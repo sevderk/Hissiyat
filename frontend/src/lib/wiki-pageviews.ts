@@ -11,13 +11,30 @@ export type WikiPageviewResult = {
   access: 'all-access'; agent: 'user'; article_url: string; api_url: string; points: TrendPoint[];
   summary: {total: number; observed_days: number; missing_days: number; peak_views: number; peak_day: string; peak_ties: number};
 };
-export type WikiPreview = {articles: Pick<WikiPageviewResult, 'title' | 'requested_title' | 'article_url' | 'page_id'>[]; resolved_at: string};
+export type WikiArticle = Pick<WikiPageviewResult, 'title' | 'requested_title' | 'article_url' | 'page_id'> & {description?: string};
+export type WikiField = 'title' | 'second_title';
+export type WikiSelection = Partial<Record<WikiField, number>>;
+export type WikiResolutionSlot = {field: WikiField; requested_title: string} & (
+  {status: 'resolved'; article: WikiArticle}
+  | {status: 'choice_required' | 'not_found'; reason: 'wiki_disambiguation' | 'wiki_article_missing' | 'wiki_article_unsupported';
+    candidates?: WikiArticle[]}
+);
+export type WikiPreview = {articles: WikiArticle[]; slots: WikiResolutionSlot[]; resolved_at: string};
 export type WikiComparison = {articles: WikiPageviewResult[]; resolved_at: string; collected_at: string};
 
 const dayMillis = 86400000;
 export const firstWikiDay = '2015-07-01';
 export const lastWikiDay = () => new Date(Date.now() - 2 * dayMillis).toISOString().slice(0, 10);
 export const normalizeWikiTitle = (title: string) => title.normalize('NFC').replaceAll('_', ' ').replace(/ +/g, ' ').replace(/^ | $/g, '');
+export const validWikiTitle = (title: string) => Boolean(title && title !== '.' && title !== '..'
+  && Array.from(title).length <= 200 && !/[#<>\[\]{}|\p{C}]|:\/\//u.test(title));
+
+export function wikiSelectedArticles(preview: WikiPreview | null, selection: WikiSelection): WikiArticle[] {
+  if (!preview) return [];
+  const articles = preview.slots.map(slot => slot.status === 'resolved' ? slot.article :
+    slot.status === 'choice_required' ? slot.candidates?.find(item => item.page_id === selection[slot.field]) : undefined);
+  return articles.every((item): item is WikiArticle => item !== undefined) ? articles : [];
+}
 
 export function wikiWindowError(start: string, end: string, latest: string) {
   const valid = (value: string) => {
@@ -63,12 +80,13 @@ export function matchesWikiResult(scope: WikiPageviewScope, data: WikiPageviewRe
 
 export const wikiCopy = {
   tr: {
-    title: 'Wikipedia’da sayfa ilgisi', intro: 'Bir Wikipedia makalesinin seçtiğiniz dönemdeki günlük görüntüleme sayısını inceleyin.',
-    questionField: 'Araştırma sorusu veya konu', questionRequired: 'Araştırma sorusunu veya konuyu yazın.',
+    title: 'Wikipedia’da sayfa ilgisi', intro: 'Bir Wikipedia maddesinin seçtiğiniz dönemdeki günlük görüntüleme sayısını inceleyin.',
+    compareIntro: 'İki Wikipedia maddesinin aynı günlerdeki görüntülemelerini karşılaştırın.',
+    questionField: 'Araştırma sorusu (isteğe bağlı)',
     followSingle: 'Aynı makalenin önceki dönemdeki görüntülemeleri nasıl değişti?',
     followComparison: 'İki makalenin görüntüleme farkı önceki dönemde de görüldü mü?',
-    article: 'Tam makale başlığı', articleHelp: 'İlgili dilde Wikipedia’da görünen başlığı girin.',
-    compare: 'İki makaleyi karşılaştır', second: 'İkinci makalenin tam başlığı', resolve: 'Makale başlıklarını doğrula',
+    article: 'Wikipedia maddesi', articleHelp: 'Bir kişi adı, konu veya madde başlığı girin.',
+    compare: 'İki makaleyi karşılaştır', second: 'İkinci Wikipedia maddesi', resolve: 'Maddeleri bul', resolveSingle: 'Maddeyi bul',
     matched: 'Kullanılacak makaleler', compareRun: 'Bu iki makaleyi karşılaştır',
     compareQuestion: '“{first}” ve “{second}” bu dönemde nasıl farklılaştı?',
     comparisonAnswer: 'Ortak {days} günde “{first}” {a}, “{second}” {b} görüntüleme aldı.',
@@ -76,7 +94,7 @@ export const wikiCopy = {
     elapsed: 'Veri alındı', checkedAt: 'Başlıklar doğrulandı',
     edition: 'Wikipedia dil sürümü', editions: {en: 'İngilizce Wikipedia', tr: 'Türkçe Wikipedia'},
     start: 'Başlangıç günü', end: 'Bitiş günü', window: 'UTC. 1 Temmuz 2015’ten itibaren 2–90 gün seçin. Son iki gün için veri gecikebilir.',
-    notice: 'Çalıştırdığınızda makale başlığı ve tarih aralığı Wikimedia’ya gönderilir.',
+    notice: 'Madde araması adı, görüntüleme araştırması ise seçilen maddeyi ve tarih aralığını Wikimedia’ya gönderir.',
     run: 'Görüntülemeleri araştır', running: 'Wikimedia verisi isteniyor…', source: 'Wikimedia Analytics API',
     question: '“{title}” sayfası bu dönemde kaç kez görüntülendi?',
     answer: 'Veri dönen {days} günde toplam {total} sayfa görüntülemesi.',
@@ -88,15 +106,25 @@ export const wikiCopy = {
     resolved: 'Girilen başlık: {title}', articleLink: 'Wikipedia makalesi', dataLink: 'Wikimedia veri kaynağı (JSON)',
     helpLink: 'Ölçüm tanımı ve CC0 lisansı', next: 'Başka bir makale araştır',
     errors: {dates: 'Geçerli iki tarih seçin.', order: 'Bitiş günü başlangıç gününden sonra olmalı.',
-      bounds: 'Tarihleri izin verilen aralıkta seçin.', length: 'En fazla 90 gün seçin.', title: 'Tam ve geçerli bir makale başlığı girin.'},
+      bounds: 'Tarihleri izin verilen aralıkta seçin.', length: 'En fazla 90 gün seçin.', title: 'Geçerli bir ad, konu veya madde başlığı girin.'},
+    resolution: {
+      wiki_disambiguation: 'Bu ad birden fazla konuya karşılık geliyor.',
+      wiki_article_missing: 'Bu adla tam eşleşen bir madde bulunamadı.',
+      wiki_article_unsupported: 'Girilen ad araştırılabilir bir Wikipedia maddesi göstermiyor.',
+      choose: 'Araştırmak istediğiniz maddeyi seçin.',
+      change: 'Adı ya da Wikipedia dilini değiştirip tekrar arayın.',
+      identity: 'Bulunan madde',
+      invalidChoice: 'Bu seçim artık geçerli değil. Maddeleri yeniden bulun.',
+    },
   },
   en: {
     title: 'Wikipedia pageviews', intro: 'See how many daily views a Wikipedia article received in a period you choose.',
-    questionField: 'Research question or topic', questionRequired: 'Enter a research question or topic.',
+    compareIntro: 'Compare daily views for two Wikipedia articles on the same dates.',
+    questionField: 'Research question (optional)',
     followSingle: 'How did views of this article change in the preceding period?',
     followComparison: 'Did the difference between the two articles also appear in the preceding period?',
-    article: 'Exact article title', articleHelp: 'Enter the title shown on Wikipedia in the relevant language.',
-    compare: 'Compare two articles', second: 'Exact title of the second article', resolve: 'Verify article titles',
+    article: 'Wikipedia article', articleHelp: 'Enter a name, topic or article title.',
+    compare: 'Compare two articles', second: 'Second Wikipedia article', resolve: 'Find articles', resolveSingle: 'Find article',
     matched: 'Articles to use', compareRun: 'Compare these two articles',
     compareQuestion: 'How did “{first}” and “{second}” differ during this period?',
     comparisonAnswer: 'Across {days} shared days, “{first}” had {a} views and “{second}” had {b}.',
@@ -104,7 +132,7 @@ export const wikiCopy = {
     elapsed: 'Data retrieved', checkedAt: 'Titles verified',
     edition: 'Wikipedia language edition', editions: {en: 'English Wikipedia', tr: 'Turkish Wikipedia'},
     start: 'Start day', end: 'End day', window: 'UTC. Choose 2–90 days from July 1, 2015. Data for the most recent days can be delayed.',
-    notice: 'Running sends the article title and date range to Wikimedia.',
+    notice: 'Article search sends the name to Wikimedia. A pageview study sends the selected article and date range.',
     run: 'Research pageviews', running: 'Requesting Wikimedia data…', source: 'Wikimedia Analytics API',
     question: 'How many views did “{title}” receive in this period?',
     answer: 'The {days} reported days had {total} pageviews in total.',
@@ -116,6 +144,15 @@ export const wikiCopy = {
     resolved: 'Entered title: {title}', articleLink: 'Wikipedia article', dataLink: 'Wikimedia data source (JSON)',
     helpLink: 'Measurement definition and CC0 license', next: 'Research another article',
     errors: {dates: 'Select two valid dates.', order: 'The end day must be after the start day.',
-      bounds: 'Choose dates within the supported window.', length: 'Choose at most 90 days.', title: 'Enter a valid exact article title.'},
+      bounds: 'Choose dates within the supported window.', length: 'Choose at most 90 days.', title: 'Enter a valid name, topic or article title.'},
+    resolution: {
+      wiki_disambiguation: 'This name can refer to several topics.',
+      wiki_article_missing: 'No article matches this name exactly.',
+      wiki_article_unsupported: 'This name leads to a page outside the Wikipedia articles that can be studied.',
+      choose: 'Choose the article you want to study.',
+      change: 'Try a different name or Wikipedia language edition.',
+      identity: 'Article found',
+      invalidChoice: 'This selection has expired. Find the articles again.',
+    },
   },
 } as const;
