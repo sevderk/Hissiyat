@@ -13,6 +13,7 @@ import {ResearchResultLayout, ResultMetrics} from './research-result-layout';
 import type {EvidencePackage} from '@/lib/research-interpretation';
 import type {SeriesAnalysis} from '@/lib/series-analysis';
 import {SeriesAnalysisPanel} from './series-analysis';
+import {EventAnalystPanel} from './event-analyst';
 
 export function ExploreReferenceDetails({url, kind}: {url: string | null; kind?: ExploreReferenceKind}) {
   const turkish = useLocale() === 'tr';
@@ -47,6 +48,7 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, quest
   const locale = useLocale();
   const turkish = locale === 'tr';
   const [cursor, setActive] = useState<number>();
+  const [trigger, setTrigger] = useState<{date: string; seriesLabel?: string; nonce: number} | null>(null);
   const points = data.series[0].points;
   const date = (value: string, short = false) => {
     const time = value.includes('T');
@@ -115,10 +117,9 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, quest
         {analysis && <SeriesAnalysisPanel analysis={analysis} labels={data.series.map(line => region(line.region))} />}
         {matchedEvidence.map(({item}) => item && <details className="product-disclosure" data-testid="previous-insights" key={item.package_id}>
           <summary>{locale === 'tr' ? 'Önceki R1 kontrolleri ve takip seçenekleri' : 'Earlier R1 checks and follow-up options'}</summary>
-          <ResearchInsights runId={runId} evidence={item} data={data} allowModel={false} />
+          <ResearchInsights runId={runId} evidence={item} data={data} />
         </details>)}
-        {matchedEvidence.map(({item}) => item && <ResearchRobustness key={item.package_id} runId={runId} evidence={item} data={data}
-          allowModel={false} />)}
+        {matchedEvidence.map(({item}) => item && <ResearchRobustness key={item.package_id} runId={runId} evidence={item} data={data} />)}
       </>}
       details={<section id="trends-interpretation">
         {referenceKind === 'original' && <p>{t('requestedRange', {start: date(data.start), end: date(data.end)})}</p>}
@@ -144,6 +145,11 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, quest
         <figure className="trend-figure">
           <figcaption>{t('measurement')} · {interval}</figcaption>
           <TrendPlot points={points} comparison={data.series[1]?.points} activeIndex={active} onSelect={setActive} ticks={[100, 50, 0]}
+            anomalies={analysis?.anomalies}
+            onAnomalyClick={(anomaly, idx) => {
+              setActive(idx);
+              setTrigger(prev => ({date: anomaly.date, seriesLabel: anomaly.series_label, nonce: (prev?.nonce ?? 0) + 1}));
+            }}
             chartLabel={t('chartLabel', {regions: data.series.map(({region: code}) => region(code)).join(' / ')})}
             formatDate={value => date(value, true)} formatValue={number} />
           <ul className="trend-legend">
@@ -173,6 +179,18 @@ export function TrendsCsvResults({data, sha256, runId, evidence, analysis, quest
           ))}</tbody>
         </table></details>
       </section>
+      <EventAnalystPanel
+        runId={runId}
+        activeDate={points[active].date}
+        onSelectDate={iso => {
+          const idx = points.findIndex(p => p.date.slice(0, 10) === iso);
+          if (idx >= 0) setActive(idx);
+        }}
+        anomalies={analysis?.anomalies}
+        divergences={analysis?.divergences}
+        peakLag={analysis?.peak_lag}
+        triggerDate={trigger}
+      />
     </ResearchResultLayout>
   );
 }

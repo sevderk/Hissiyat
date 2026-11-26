@@ -136,6 +136,16 @@
     "too_large": "The upload exceeds the file limit.",
     "backend_unavailable": "The local research server could not be reached. Run the workspace launcher and open the address it prints.",
     "workspace_version_mismatch": "This address uses an older or incompatible research server. Run the workspace launcher and open the address it prints.",
-    "run_finished": "The run finished in the meantime. Refresh its status."
+    "run_finished": "The run finished in the meantime. Refresh its status.",
+    "gemini_auth_failed": "Gemini API authentication failed. Check HISSIYAT_GEMINI_API_KEY in your local backend/.env file.",
+    "gemini_model_not_found": "The configured Gemini model was not found. Check HISSIYAT_GEMINI_MODEL.",
+    "gemini_bad_request": "Gemini API rejected the request payload.",
+    "gemini_rate_limited": "Gemini API rate limit reached. Please retry in a moment.",
+    "gemini_timeout": "Gemini API timed out. Please try again.",
+    "gemini_ssl_error": "TLS/SSL verification failed while reaching Gemini API.",
+    "gemini_network_error": "Network error reaching Gemini API.",
+    "gemini_blocked": "Gemini returned an empty or filtered response.",
+    "gemini_invalid_output": "Gemini returned malformed JSON output.",
+    "gemini_unavailable": "Gemini API is currently unreachable. Retrieved dated open-source evidence remains available."
   }
 }

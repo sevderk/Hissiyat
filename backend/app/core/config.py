@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     google_trends_approved_request: SecretStr | None = Field(default=None, repr=False)
     google_trends_api_key: SecretStr | None = Field(default=None, repr=False)
     google_trends_summary_contract: SecretStr | None = Field(default=None, repr=False)
+    gemini_api_key: SecretStr | None = Field(default=None, repr=False)
+    gemini_model: str = "gemini-2.5-flash"
     local_analysis_model_dir: Path | None = Field(default=None, repr=False)
     local_polis_directory: Path | None = Field(default=None, repr=False)
 

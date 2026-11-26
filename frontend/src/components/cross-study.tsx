@@ -13,6 +13,7 @@ import type {JourneyScope} from '@/lib/research-journey-scope';
 import {ResearchResultLayout, ResultMetrics} from './research-result-layout';
 import {ExploreReferenceDetails} from './trends-csv-results';
 import {TrendPlot} from './trend-plot';
+import {EventAnalystPanel} from './event-analyst';
 import {WikiArticleSelection} from './wiki-article-selection';
 
 type FilePreview = {bytes: ArrayBuffer; text: string; info: ReturnType<typeof inspectTrendsCsv>};
@@ -233,11 +234,12 @@ export function CrossStudyForm({initial, journey, active = true}: {initial?: Dra
   </section>;
 }
 
-export function CrossStudyResult({scope, data}: {scope: CrossScope; data: CrossResult}) {
+export function CrossStudyResult({runId, scope, data}: {runId: string; scope: CrossScope; data: CrossResult}) {
   const language = useLocale() === 'tr' ? 'tr' : 'en';
   const copy = crossCopy[language];
   const wiki = wikiCopy[language];
   const [active, setActive] = useState(0);
+  const [trigger, setTrigger] = useState<{date: string; seriesLabel?: string; nonce: number} | null>(null);
   const selected = data.wiki.points[active];
   if (!matchesWikiResult(scope.wiki, data.wiki) || !selected || data.explore.length !== data.wiki.points.length
       || data.explore.some((item, index) => item.date !== data.wiki.points[index].date)) {
@@ -248,8 +250,20 @@ export function CrossStudyResult({scope, data}: {scope: CrossScope; data: CrossR
   const fmt = (value: string) => date.format(new Date(value));
   const step = Math.max(1, Math.ceil(data.wiki.summary.peak_views / 4));
   const charts = [
-    {title: copy.views, points: data.wiki.points, unit: copy.viewUnit, ticks: [4, 3, 2, 1, 0].map(value => value * step)},
-    {title: copy.index, points: data.explore, unit: copy.pointUnit, ticks: [100, 75, 50, 25, 0]},
+    {
+      title: copy.views,
+      points: data.wiki.points,
+      unit: copy.viewUnit,
+      ticks: [4, 3, 2, 1, 0].map(value => value * step),
+      anomalies: (data.anomalies ?? []).filter(a => a.series_label !== 'Google Trends Explore'),
+    },
+    {
+      title: copy.index,
+      points: data.explore,
+      unit: copy.pointUnit,
+      ticks: [100, 75, 50, 25, 0],
+      anomalies: (data.anomalies ?? []).filter(a => a.series_label === 'Google Trends Explore'),
+    },
   ];
   const csvRegion = scope.explore.regions[0];
   const geography = csvRegion === 'worldwide' ? (language === 'tr' ? 'Dünya geneli' : 'Worldwide')
@@ -305,11 +319,28 @@ export function CrossStudyResult({scope, data}: {scope: CrossScope; data: CrossR
         <p className="result-chart-note">{index === 0 ? `${data.wiki.title} · ${wiki.editions[data.wiki.edition]}`
           : `${scope.explore.term} · ${geography}`}</p>
         <TrendPlot points={chart.points} activeIndex={active} onSelect={setActive}
+          anomalies={chart.anomalies}
+          onAnomalyClick={(anomaly, idx) => {
+            setActive(idx);
+            setTrigger(prev => ({date: anomaly.date, seriesLabel: anomaly.series_label, nonce: (prev?.nonce ?? 0) + 1}));
+          }}
           ticks={chart.ticks} chartLabel={chart.title} formatDate={fmt} formatValue={number.format} />
         <p className="result-chart-selection" role="status">{fmt(point.date)} · {point.value === null || (index === 1 && point.value === 0)
           ? (point.status === 'suppressed' ? '<1' : point.value === 0 ? (language === 'tr' ? '0 (belirsiz)' : '0 (ambiguous)') : wiki.missing)
           : `${number.format(point.value)} ${chart.unit}`}</p>
       </figure>;
     })}
+    <EventAnalystPanel
+      runId={runId}
+      activeDate={selected.date}
+      onSelectDate={iso => {
+        const idx = data.wiki.points.findIndex(p => p.date.slice(0, 10) === iso);
+        if (idx >= 0) setActive(idx);
+      }}
+      anomalies={data.anomalies}
+      divergences={data.divergences}
+      peakLag={data.peak_lag}
+      triggerDate={trigger}
+    />
   </ResearchResultLayout>;
 }

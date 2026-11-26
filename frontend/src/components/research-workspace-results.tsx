@@ -229,7 +229,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
           sha256={run.scope.sha256} runId={run.id} evidence={evidence} analysis={run.analysis}
           question={run.scope.question} geographySource={run.scope.geography_source} referenceKind={run.scope.reference_kind} />}
       {run.result.kind === 'trends' && run.scope.source === 'trends' && ('series' in run.result.data
-        ? <LiveTrendsResultView key={run.id} scope={run.scope} data={run.result.data} analysis={run.analysis} />
+        ? <LiveTrendsResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} analysis={run.analysis} />
         : <ApiResult run={run} copy={copy} evidence={evidence} />)}
       {run.result.kind === 'trends_related' && run.scope.source === 'trends_related' &&
         <TrendsRelatedResult result={run.result.data} scope={run.scope} copy={copy} />}
@@ -241,9 +241,9 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
         <WikiComparisonResult key={run.id} scope={run.scope} data={run.result.data}
           analysis={run.analysis} runId={run.id} saved={run.series_interpretation} />}
       {run.result.kind === 'wiki_explore' && run.scope.source === 'wiki_explore' &&
-        <CrossStudyResult key={run.id} scope={run.scope} data={run.result.data} />}
+        <CrossStudyResult key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'wiki_trends' && run.scope.source === 'wiki_trends' &&
-        <WikiTrendsResultView key={run.id} scope={run.scope} data={run.result.data} />}
+        <WikiTrendsResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&
         <TrendsStudyResultView scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'simulation' && (localSimulation && simulationEvidence

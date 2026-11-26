@@ -1,5 +1,5 @@
 import {isExploreCountry} from './explore-geography.ts';
-import type {SeriesSummary} from './series-analysis.ts';
+import type {PeakLag, SeriesAnomaly, SeriesDivergence, SeriesSummary} from './series-analysis.ts';
 import type {TrendPoint} from './trends-research.ts';
 import type {WikiPageviewResult, WikiPageviewScope} from './wiki-pageviews.ts';
 
@@ -83,6 +83,9 @@ export type WikiTrendsResult = {
   resolved_at: string;
   collected_at: string;
   trends_ambiguous_zero: number;
+  anomalies?: SeriesAnomaly[];
+  divergences?: SeriesDivergence[];
+  peak_lag?: PeakLag | null;
 };
 
 export const featuredGeographies = ['TR', 'worldwide', 'US', 'GB', 'DE', 'FR'] as const;

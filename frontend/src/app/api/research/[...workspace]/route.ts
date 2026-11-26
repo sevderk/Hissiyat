@@ -9,13 +9,13 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v8';
+const workspaceProtocol = 'research-workspace-v9';
 const ownerCookie = 'hissiyat_research_history';
 const ownerPattern = /^[a-f0-9]{64}$/;
 const id = '[a-f0-9]{32}';
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
-  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/${id}/(save|cancel|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
+  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/${id}/(save|cancel|explain-date|ai-brief|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
   PATCH: new RegExp(`^drafts/${id}$`),
   DELETE: new RegExp(`^runs/${id}$`),
 };
@@ -149,6 +149,8 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       minilm_configured: workspace.minilm_configured === true,
       durable_history_configured: workspace.durable_history_configured === true,
       trends_api_configured: workspace.trends_api_configured === true,
+      gemini_api_configured: workspace.gemini_api_configured === true,
+      gemini_model: typeof workspace.gemini_model === 'string' ? workspace.gemini_model : 'gemini-2.5-flash',
       workspace_protocol: workspaceProtocol, workspace_proxy_protocol: workspaceProtocol,
       workspace_instance: workspace.workspace_instance,
     }, {headers: noStore});
@@ -162,6 +164,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     const upstream = await fetch(`${localApi}/workspace/${path}`, {
       method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(path.endsWith('/interpretation') || path.endsWith('/series-interpretation') ? 160000
+        : path.endsWith('/explain-date') || path.endsWith('/ai-brief') ? 50000
         : path.endsWith('/wiki-preview') ? 52000 : path.endsWith('/text-preview') ? 20000 : 10000),
     });
     const value = await upstream.json().catch(() => undefined);

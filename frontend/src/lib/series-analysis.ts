@@ -1,4 +1,16 @@
 type Window = {start: string; end: string; mean: number};
+export type SeriesAnomaly = {
+  date: string; value: number; baseline: number; ratio: number | null;
+  z_score: number; series_label: string; kind: 'peak' | 'surge' | 'drop';
+};
+export type SeriesDivergence = {
+  date: string; leader: string; other: string; leader_value: number; other_value: number;
+  leader_z: number; other_z: number; gap_z: number;
+};
+export type PeakLag = {
+  first_series: string; second_series: string; first_peak_date: string; second_peak_date: string;
+  lag_days: number; abs_lag_days: number; lead_series: string | null;
+};
 export type SeriesSummary = {
   slots: number; used: number; excluded: number; total: number | null; mean: number | null; median: number | null;
   peak: {date: string; value: number} | null; trough: {date: string; value: number} | null;
@@ -11,6 +23,9 @@ export type SeriesAnalysis = {
   version: 'observed-daily-windows-v1'; unit: 'pageviews' | 'explore_index_points' | 'trends_api_index';
   cadence: string; series: SeriesSummary[]; ai_reviewed: boolean; ai_available: boolean;
   aligned: {days: number; mean_difference: number; total_difference: number | null} | null;
+  anomalies?: SeriesAnomaly[];
+  divergences?: SeriesDivergence[];
+  peak_lag?: PeakLag | null;
 };
 export const followUps = {
   coverage: 'repeat_complete', zero_baseline: 'choose_nonzero_window', difference: 'repeat_aligned',

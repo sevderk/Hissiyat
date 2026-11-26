@@ -19,6 +19,7 @@ import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type 
 import {ResearchResultLayout, ResultMetrics} from './research-result-layout';
 import {SeriesAnalysisPanel} from './series-analysis';
 import {TrendPlot} from './trend-plot';
+import {EventAnalystPanel} from './event-analyst';
 import {WikiArticleSelection} from './wiki-article-selection';
 
 function fill(template: string, values: Record<string, string>) {
@@ -247,12 +248,13 @@ export function LiveTrendsForm({initial, journey, active = true}: {
   );
 }
 
-export function LiveTrendsResultView({scope, data, analysis}: {
-  scope: LiveTrendsScope; data: LiveTrendsResult; analysis?: SeriesAnalysis;
+export function LiveTrendsResultView({runId, scope, data, analysis}: {
+  runId: string; scope: LiveTrendsScope; data: LiveTrendsResult; analysis?: SeriesAnalysis;
 }) {
   const locale = useLocale() === 'tr' ? 'tr' : 'en';
   const copy = liveTrendsCopy[locale];
   const [cursor, setActive] = useState<number>();
+  const [trigger, setTrigger] = useState<{date: string; seriesLabel?: string; nonce: number} | null>(null);
   const primary = data.series[0];
   const secondary = data.series[1];
   if (!primary || !primary.points.length) {
@@ -261,8 +263,8 @@ export function LiveTrendsResultView({scope, data, analysis}: {
   const number = new Intl.NumberFormat(locale, {maximumFractionDigits: 2});
   const shortDate = new Intl.DateTimeFormat(locale, {month: 'short', day: 'numeric', timeZone: 'UTC'});
   const fullDate = new Intl.DateTimeFormat(locale, {dateStyle: 'medium', timeZone: 'UTC'});
-  const fmtShort = (value: string) => shortDate.format(new Date(value + 'T00:00:00Z'));
-  const fmtFull = (value: string) => fullDate.format(new Date(value + 'T00:00:00Z'));
+  const fmtShort = (value: string) => shortDate.format(new Date(value.includes('T') ? value : value + 'T00:00:00Z'));
+  const fmtFull = (value: string) => fullDate.format(new Date(value.includes('T') ? value : value + 'T00:00:00Z'));
   const geoLabel = formatTrendsGeography(data.requested_geography, locale);
   const fictional = data.source === 'fictional_trends_research';
   const allValues = data.series.flatMap(s => s.points.map(p => p.value ?? 0));
@@ -352,6 +354,11 @@ export function LiveTrendsResultView({scope, data, analysis}: {
           ticks={ticks}
           activeIndex={active}
           onSelect={setActive}
+          anomalies={analysis?.anomalies}
+          onAnomalyClick={(anomaly, idx) => {
+            setActive(idx);
+            setTrigger(prev => ({date: anomaly.date, seriesLabel: anomaly.series_label, nonce: (prev?.nonce ?? 0) + 1}));
+          }}
           chartLabel={copy.chartTitle}
           formatDate={fmtShort}
           formatValue={number.format}
@@ -366,6 +373,18 @@ export function LiveTrendsResultView({scope, data, analysis}: {
         )}
         <p className="result-chart-selection" role="status">{selectedLabel}</p>
       </figure>
+      <EventAnalystPanel
+        runId={runId}
+        activeDate={pointA.date}
+        onSelectDate={iso => {
+          const idx = primary.points.findIndex(p => p.date.slice(0, 10) === iso);
+          if (idx >= 0) setActive(idx);
+        }}
+        anomalies={analysis?.anomalies}
+        divergences={analysis?.divergences}
+        peakLag={analysis?.peak_lag}
+        triggerDate={trigger}
+      />
     </ResearchResultLayout>
   );
 }
@@ -584,13 +603,14 @@ export function WikiTrendsForm({initial, journey, active = true}: {
   );
 }
 
-export function WikiTrendsResultView({scope, data}: {scope: WikiTrendsScope; data: WikiTrendsResult}) {
+export function WikiTrendsResultView({runId, scope, data}: {runId: string; scope: WikiTrendsScope; data: WikiTrendsResult}) {
   const locale = useLocale() === 'tr' ? 'tr' : 'en';
   const copy = liveTrendsCopy[locale];
   const wx = copy.wikiCross;
   const cross = crossCopy[locale];
   const wiki = wikiCopy[locale];
   const [active, setActive] = useState(0);
+  const [trigger, setTrigger] = useState<{date: string; seriesLabel?: string; nonce: number} | null>(null);
   if (!matchesWikiResult(scope.wiki, data.wiki) || !data.wiki.points.length || !data.trends.points.length) {
     return <p role="alert" className="study-error">{workspaceCopy[locale].errors.invalid_response}</p>;
   }
@@ -627,6 +647,7 @@ export function WikiTrendsResultView({scope, data}: {scope: WikiTrendsScope; dat
       unit: cross.viewUnit,
       ticks: [4, 3, 2, 1, 0].map(v => v * wikiStep),
       isTrends: false,
+      anomalies: (data.anomalies ?? []).filter(a => a.series_label.startsWith('Wikipedia:')),
     },
     {
       title: wx.trendsChart,
@@ -636,6 +657,7 @@ export function WikiTrendsResultView({scope, data}: {scope: WikiTrendsScope; dat
       unit: copy.indexUnit,
       ticks: [4, 3, 2, 1, 0].map(v => v * trendsStep),
       isTrends: true,
+      anomalies: (data.anomalies ?? []).filter(a => a.series_label.startsWith('Google Trends:')),
     },
   ];
 
@@ -704,6 +726,12 @@ export function WikiTrendsResultView({scope, data}: {scope: WikiTrendsScope; dat
             points={chart.points}
             activeIndex={alignedDaily ? active : undefined}
             onSelect={alignedDaily ? setActive : undefined}
+            anomalies={chart.anomalies}
+            onAnomalyClick={anomaly => {
+              const idx = data.wiki.points.findIndex(p => p.date.slice(0, 10) === anomaly.date.slice(0, 10));
+              if (idx >= 0) setActive(idx);
+              setTrigger(prev => ({date: anomaly.date, seriesLabel: anomaly.series_label, nonce: (prev?.nonce ?? 0) + 1}));
+            }}
             ticks={chart.ticks}
             chartLabel={chart.title}
             formatDate={fmt}
@@ -718,6 +746,18 @@ export function WikiTrendsResultView({scope, data}: {scope: WikiTrendsScope; dat
           </p>
         </figure>
       ))}
+      <EventAnalystPanel
+        runId={runId}
+        activeDate={selectedWiki.date}
+        onSelectDate={iso => {
+          const idx = data.wiki.points.findIndex(p => p.date.slice(0, 10) === iso);
+          if (idx >= 0) setActive(idx);
+        }}
+        anomalies={data.anomalies}
+        divergences={data.divergences}
+        peakLag={data.peak_lag}
+        triggerDate={trigger}
+      />
     </ResearchResultLayout>
   );
 }

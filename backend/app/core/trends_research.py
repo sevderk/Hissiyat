@@ -5,6 +5,7 @@ from datetime import date, timedelta
 import math
 import re
 from typing import Literal
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,7 +14,17 @@ MAX_POINTS = 2000
 MAX_TERMS = 5
 CADENCES = ("daily", "weekly", "monthly", "yearly")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+MONTH_DATE = re.compile(r"[0-9]{4}-[0-9]{2}")
+YEAR_DATE = re.compile(r"[0-9]{4}")
 GEO = re.compile(r"(?:worldwide|[A-Z]{2}(?:-[A-Z0-9]{1,3})?)")
+
+
+def _fold_term(value: str) -> str:
+    """Locale-resilient term normalization (handles Turkish İ/I/ı and combining diacritics)."""
+    cleaned = " ".join(unicodedata.normalize("NFC", value).split())
+    cleaned = cleaned.replace("İ", "i").replace("I", "i").replace("ı", "i")
+    decomposed = unicodedata.normalize("NFKD", cleaned.casefold())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
 class GraphError(ValueError):
@@ -52,11 +63,22 @@ def graph_line(payload, term=TERM):
     return line
 
 
-def _period_date(value):
-    if not isinstance(value, str) or not DATE.fullmatch(value):
+def _period_date(value, *, flexible: bool = False):
+    if not isinstance(value, str):
+        raise GraphError("invalid_period_start")
+    raw = value.strip()
+    if DATE.fullmatch(raw):
+        iso = raw
+    elif flexible and len(raw) >= 10 and DATE.fullmatch(raw[:10]) and raw[10] in ("T", " "):
+        iso = raw[:10]
+    elif flexible and MONTH_DATE.fullmatch(raw):
+        iso = raw + "-01"
+    elif flexible and YEAR_DATE.fullmatch(raw):
+        iso = raw + "-01-01"
+    else:
         raise GraphError("invalid_period_start")
     try:
-        return date.fromisoformat(value)
+        return date.fromisoformat(iso)
     except ValueError:
         raise GraphError("invalid_period_start") from None
 
@@ -110,7 +132,7 @@ def _parse_v1beta_line(line: dict, expected_term: str, *, geography: str, start_
     raw_term = line.get("term")
     if not isinstance(raw_term, str) or not raw_term.strip():
         raise GraphError("unexpected_term")
-    if raw_term.casefold() != expected_term.casefold():
+    if _fold_term(raw_term) != _fold_term(expected_term):
         raise GraphError("unexpected_term")
     raw_points = line.get("points")
     if (not isinstance(raw_points, list) or not 0 < len(raw_points) <= MAX_POINTS
@@ -120,7 +142,7 @@ def _parse_v1beta_line(line: dict, expected_term: str, *, geography: str, start_
     parsed: list[tuple[date, int | float | None]] = []
     previous = None
     for point in raw_points:
-        day = _period_date(point.get("date"))
+        day = _period_date(point.get("date"), flexible=True)
         if previous is not None and day <= previous:
             raise GraphError("invalid_period_sequence")
         value = _numeric_value(point.get("value"))
@@ -130,8 +152,14 @@ def _parse_v1beta_line(line: dict, expected_term: str, *, geography: str, start_
     dates = [day for day, _ in parsed]
     cadence = infer_cadence(dates)
 
-    # Allow weekly buckets anchored up to 6 days before start_month-01.
-    earliest_allowed = date.fromisoformat(start_month + "-01") - timedelta(days=6 if cadence == "weekly" else 0)
+    # Allow provider bucket anchors: weekly up to 7 days before start_month-01, yearly anchored to Jan 1.
+    start_anchor = date.fromisoformat(start_month + "-01")
+    if cadence == "yearly":
+        earliest_allowed = date(start_anchor.year, 1, 1)
+    elif cadence == "weekly":
+        earliest_allowed = start_anchor - timedelta(days=7)
+    else:
+        earliest_allowed = start_anchor
     end_year, end_m = map(int, end_month.split("-"))
     next_month = date(end_year + (end_m == 12), (end_m % 12) + 1, 1)
     latest_allowed = next_month - timedelta(days=1)
@@ -203,23 +231,22 @@ def parse_v1beta_graph(payload: object, *, terms: list[str], geography: str, sta
         raw_term = item.get("term")
         if not isinstance(raw_term, str) or not raw_term.strip():
             raise GraphError("unexpected_term")
-        key = raw_term.casefold()
+        key = _fold_term(raw_term)
         if key in by_term:
             raise GraphError("unexpected_lines")
         by_term[key] = item
 
     parsed_series = []
     for requested_term in terms:
-        matched = by_term.get(requested_term.casefold())
+        matched = by_term.get(_fold_term(requested_term))
         if matched is None:
             raise GraphError("unexpected_term")
         parsed_series.append(_parse_v1beta_line(
             matched, requested_term, geography=geography, start_month=start_month, end_month=end_month,
         ))
 
-    cadence = parsed_series[0]["cadence"]
-    if any(item["cadence"] != cadence for item in parsed_series[1:]):
-        raise GraphError("invalid_period_sequence")
+    cadence_rank = {name: rank for rank, name in enumerate(CADENCES)}
+    cadence = min((item["cadence"] for item in parsed_series), key=lambda name: cadence_rank[name])
 
     # Align dates across multi-term lines so TrendPlot receives a shared calendar axis.
     if len(parsed_series) > 1:

@@ -11,6 +11,7 @@ import type {JourneyScope} from '@/lib/research-journey-scope';
 import {ResearchResultLayout, ResultMetrics} from './research-result-layout';
 import {SeriesAnalysisPanel} from './series-analysis';
 import {TrendPlot} from './trend-plot';
+import {EventAnalystPanel} from './event-analyst';
 import {WikiArticleSelection} from './wiki-article-selection';
 
 const fill = (template: string, values: Record<string, string>) =>
@@ -206,12 +207,13 @@ export function WikiPageviewsForm({initial, journey, comparison, active = true}:
   </section>;
 }
 
-export function WikiPageviewsResult({scope, data, analysis}: {
+export function WikiPageviewsResult({scope, data, analysis, runId}: {
   scope: WikiPageviewScope; data: WikiPageviewResult; analysis?: SeriesAnalysis; runId: string; saved?: SeriesDecision;
 }) {
   const language = useLocale() === 'tr' ? 'tr' : 'en';
   const copy = wikiCopy[language];
   const [cursor, setActive] = useState<number>();
+  const [trigger, setTrigger] = useState<{date: string; seriesLabel?: string; nonce: number} | null>(null);
   if (!matchesWikiResult(scope, data)) return <p className="study-error" role="alert">{workspaceCopy[language].errors.invalid_response}</p>;
   const number = new Intl.NumberFormat(language);
   const date = new Intl.DateTimeFormat(language, {month: 'short', day: 'numeric', timeZone: 'UTC'});
@@ -243,21 +245,37 @@ export function WikiPageviewsResult({scope, data, analysis}: {
     <figure className="product-result-card t1-result-chart">
       <figcaption>{copy.chart}</figcaption>
       <TrendPlot points={points} activeIndex={active} onSelect={setActive} ticks={[4, 3, 2, 1, 0].map(value => value * step)}
+        anomalies={analysis?.anomalies}
+        onAnomalyClick={(anomaly, idx) => {
+          setActive(idx);
+          setTrigger(prev => ({date: anomaly.date, seriesLabel: anomaly.series_label, nonce: (prev?.nonce ?? 0) + 1}));
+        }}
         chartLabel={copy.chart} formatDate={formatDate} formatValue={count} />
       <label htmlFor="wiki-chart-day">{copy.selectDay}<input id="wiki-chart-day" type="range" min={0} max={points.length - 1}
         value={active} aria-valuetext={selectedLabel} onChange={event => setActive(event.target.valueAsNumber)} /></label>
       <p className="result-chart-selection" role="status">{selectedLabel}</p>
       {summary.missing_days > 0 && <p className="result-chart-note">{fill(copy.gaps, {missing: count(summary.missing_days), days: count(points.length)})}</p>}
     </figure>
+    <EventAnalystPanel
+      runId={runId}
+      activeDate={selected.date}
+      onSelectDate={iso => {
+        const idx = points.findIndex(p => p.date.slice(0, 10) === iso);
+        if (idx >= 0) setActive(idx);
+      }}
+      anomalies={analysis?.anomalies}
+      triggerDate={trigger}
+    />
   </ResearchResultLayout>;
 }
 
-export function WikiComparisonResult({scope, data, analysis}: {
+export function WikiComparisonResult({scope, data, analysis, runId}: {
   scope: WikiPageviewScope; data: WikiComparison; analysis: SeriesAnalysis; runId: string; saved?: SeriesDecision;
 }) {
   const language = useLocale() === 'tr' ? 'tr' : 'en';
   const copy = wikiCopy[language];
   const [cursor, setActive] = useState<number>();
+  const [trigger, setTrigger] = useState<{date: string; seriesLabel?: string; nonce: number} | null>(null);
   const [first, second] = data.articles;
   if (!first || !second || !scope.second_title || first.page_id === second.page_id
     || !matchesWikiResult(scope, first) || !matchesWikiResult({...scope, title: scope.second_title}, second)
@@ -314,10 +332,27 @@ export function WikiComparisonResult({scope, data, analysis}: {
       <ul className="trend-legend">{data.articles.map((item, index) => <li key={item.page_id}>
         <i className={index ? 'legend-comparison' : 'legend-observed'} aria-hidden="true" />{item.title}</li>)}</ul>
       <TrendPlot points={first.points} comparison={second.points} ticks={[4, 3, 2, 1, 0].map(v => v * step)} activeIndex={active} onSelect={setActive}
+        anomalies={analysis.anomalies}
+        onAnomalyClick={(anomaly, idx) => {
+          setActive(idx);
+          setTrigger(prev => ({date: anomaly.date, seriesLabel: anomaly.series_label, nonce: (prev?.nonce ?? 0) + 1}));
+        }}
         chartLabel={copy.chart} formatDate={value => short.format(new Date(value))} formatValue={number.format} />
       <label htmlFor="wiki-chart-day">{copy.selectDay}<input id="wiki-chart-day" type="range" min={0} max={first.points.length - 1}
         value={active} aria-valuetext={selected} onChange={event => setActive(event.target.valueAsNumber)} /></label>
       <p className="result-chart-selection" role="status">{selected}</p>
     </figure>
+    <EventAnalystPanel
+      runId={runId}
+      activeDate={a.date}
+      onSelectDate={iso => {
+        const idx = first.points.findIndex(p => p.date.slice(0, 10) === iso);
+        if (idx >= 0) setActive(idx);
+      }}
+      anomalies={analysis.anomalies}
+      divergences={analysis.divergences}
+      peakLag={analysis.peak_lag}
+      triggerDate={trigger}
+    />
   </ResearchResultLayout>;
 }

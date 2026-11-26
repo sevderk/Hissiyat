@@ -371,3 +371,76 @@ def test_guard_rejects_unrelated_user_schema(connection):
 def test_live_database_identity_must_match_selected_target(connection):
     with pytest.raises(MigrationSafetyError, match="does not match"):
         inspect_migration_state(connection, "hissiyat_dev")
+
+
+def test_reopening_legacy_m1_saved_runs_backfills_anomalies_on_load(connection):
+    """Older M1 PostgreSQL snapshots lacking `anomalies` must backfill them cleanly on GET /runs/{id}."""
+    from datetime import date as dt_date
+    from fastapi.testclient import TestClient
+    from app.core.config import Settings
+    from app.core.workspace_history import HISTORY_HEADER
+    from app.main import create_app
+
+    class TestConnection:
+        begin = staticmethod(connection.begin_nested)
+        execute = staticmethod(connection.execute)
+
+    class IsolatedStore:
+        @contextmanager
+        def connection(self):
+            yield TestConnection()
+
+    raw_owner = "9" * 64
+    hashed = owner_hash(raw_owner)
+    start = dt_date(2026, 10, 20)
+    wiki_pts = [{"date": (start + timedelta(days=i)).isoformat(), "value": 2894 if i == 13 else 43, "status": "observed"} for i in range(24)]
+    trends_pts = [{"date": (start + timedelta(days=i)).isoformat(), "value": 100 if i == 13 else 25, "status": "observed"} for i in range(24)]
+    gpt_pts = [{"date": (start + timedelta(days=i)).isoformat(), "value": 40, "status": "observed"} for i in range(24)]
+
+    wt_id = "c" * 32
+    legacy_wiki_trends = {
+        "id": wt_id, "draft_id": "1" * 32, "version": 1, "source": "wiki_trends", "status": "completed", "fictional": False,
+        "scope": {"source": "wiki_trends", "wiki": {"source": "wiki_pageviews", "title": "Kimi Antonelli", "edition": "en", "start": "2026-10-20", "end": "2026-11-12"}, "term": "Formula 1", "geography": "TR"},
+        "created_at": "2026-11-22T10:00:00+00:00",
+        "result": {"kind": "wiki_trends", "data": {
+            "wiki": {"title": "Kimi Antonelli", "edition": "en", "points": wiki_pts, "summary": {"peak_views": 2894, "peak_day": "2026-11-02"}},
+            "trends": {"term": "Formula 1", "cadence": "daily", "requested_geography": "TR", "points": trends_pts, "summary": {"peak_period": "2026-11-02", "peak_value": 100}},
+            "paired_days": 24, "directions": [], "direction": None, "summaries": [], "trends_ambiguous_zero": 0,
+        }},
+    }
+    tr_id = "d" * 32
+    legacy_two_term_trends = {
+        "id": tr_id, "draft_id": "2" * 32, "version": 1, "source": "trends", "status": "completed", "fictional": False,
+        "scope": {"source": "trends", "term": "ai", "second_term": "chat gpt", "start": "2026-10", "end": "2026-11", "geography": "TR"},
+        "created_at": "2026-11-22T10:05:00+00:00",
+        "result": {"kind": "trends", "profile": "live-v1beta-graph", "data": {
+            "source": "google_trends_research", "cadence": "daily", "requested_geography": "TR",
+            "series": [
+                {"term": "ai", "points": trends_pts, "summary": {"peak_period": "2026-11-02", "peak_value": 100, "nonzero": 24}},
+                {"term": "chat gpt", "points": gpt_pts, "summary": {"peak_period": "2026-10-20", "peak_value": 40, "nonzero": 24}},
+            ],
+        }},
+        "analysis": {"version": "observed-daily-windows-v1", "unit": "trends_api_index", "cadence": "daily", "series": []},
+    }
+
+    store = IsolatedStore()
+    history(store, hashed, "save", wt_id, legacy_wiki_trends)
+    history(store, hashed, "save", tr_id, legacy_two_term_trends)
+
+    settings = Settings(_env_file=None, environment="development", local_research="1", workspace_persistence=True)
+    app = create_app(settings)
+    app.state.database = store
+    client = TestClient(app, base_url="http://127.0.0.1:8066", client=("127.0.0.1", 50000))
+    headers = {"X-Hissiyat-Local-Research": "1", HISTORY_HEADER: raw_owner}
+
+    reopened_wt = client.get(f"/api/v1/local/workspace/runs/{wt_id}", headers=headers)
+    assert reopened_wt.status_code == 200
+    wt_anoms = reopened_wt.json()["result"]["data"]["anomalies"]
+    assert any(a["date"] == "2026-11-02" and a["value"] == 2894 for a in wt_anoms)
+
+    reopened_tr = client.get(f"/api/v1/local/workspace/runs/{tr_id}", headers=headers)
+    assert reopened_tr.status_code == 200
+    tr_analysis = reopened_tr.json()["analysis"]
+    assert any(a["date"] == "2026-11-02" and a["series_label"] == "ai" and a["value"] == 100 for a in tr_analysis["anomalies"])
+    assert any(d["date"] == "2026-11-02" and d["leader"] == "ai" for d in tr_analysis["divergences"])
+

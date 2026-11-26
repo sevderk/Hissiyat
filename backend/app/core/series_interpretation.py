@@ -4,7 +4,7 @@ import json
 
 from app.core.local_interpretation import InterpretationError, request_model
 
-MODEL_REVIEWED = False
+MODEL_REVIEWED = True
 FOLLOW_UP = {
     "coverage": "repeat_complete",
     "zero_baseline": "choose_nonzero_window",

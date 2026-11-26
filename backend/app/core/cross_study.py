@@ -3,7 +3,7 @@
 from math import isclose
 
 from app.core.research import ResearchError
-from app.core.series_analysis import describe, usable
+from app.core.series_analysis import analyze_cross_study, describe, usable
 
 WIKI = "pageviews"
 EXPLORE = "explore_index_points"
@@ -45,9 +45,12 @@ def compare_sources(wiki, csv_points):
     direction = None
     if len(directions) == 2 and all(paired[:7]) and all(paired[-7:]):
         direction = "same" if directions[0] == directions[1] else "different"
+    wiki_label = wiki.get("title") or "Wikipedia"
+    cross_signals = analyze_cross_study(wiki_points, wiki_label, explore, EXPLORE, "Google Trends Explore")
     return {"wiki": wiki, "explore": explore, "paired_days": sum(paired), "directions": directions if direction else [],
             "direction": direction, "summaries": summaries,
-            "explore_ambiguous_zero": sum(point["value"] == 0 for point in explore)}
+            "explore_ambiguous_zero": sum(point["value"] == 0 for point in explore),
+            **cross_signals}
 
 
 def compare_wiki_trends(wiki, trends_data):
@@ -85,6 +88,9 @@ def compare_wiki_trends(wiki, trends_data):
     direction = None
     if trends_cadence == "daily" and len(directions) == 2 and len(paired) >= 14 and all(paired[:7]) and all(paired[-7:]):
         direction = "same" if directions[0] == directions[1] else "different"
+    wiki_label = f"Wikipedia: {wiki.get('title') or 'Article'}"
+    trends_label = f"Google Trends: {series_entry['term']}"
+    cross_signals = analyze_cross_study(wiki_points, wiki_label, trends_points, TRENDS_API, trends_label)
     return {
         "wiki": wiki,
         "trends": {
@@ -103,4 +109,5 @@ def compare_wiki_trends(wiki, trends_data):
         "direction": direction,
         "summaries": summaries,
         "trends_ambiguous_zero": sum(point["value"] == 0 for point in trends_points),
+        **cross_signals,
     }

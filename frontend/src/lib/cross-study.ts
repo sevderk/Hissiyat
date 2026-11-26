@@ -1,13 +1,14 @@
 import type {ExploreDraft} from './research-workspace';
 import type {WikiPageviewScope, WikiPageviewResult} from './wiki-pageviews';
 import type {TrendPoint} from './trends-research';
-import type {SeriesSummary} from './series-analysis';
+import type {PeakLag, SeriesAnomaly, SeriesDivergence, SeriesSummary} from './series-analysis';
 
 export type CrossScope = {source: 'wiki_explore'; question?: string | null; wiki: WikiPageviewScope; explore: ExploreDraft};
 export type CrossResult = {
   wiki: WikiPageviewResult; explore: TrendPoint[]; paired_days: number; direction: 'same' | 'different' | null;
   directions: ('rising' | 'falling' | 'flat')[]; summaries: [SeriesSummary, SeriesSummary];
   resolved_at: string; collected_at: string; explore_ambiguous_zero: number;
+  anomalies?: SeriesAnomaly[]; divergences?: SeriesDivergence[]; peak_lag?: PeakLag | null;
 };
 export const crossCopy = {
   tr: {

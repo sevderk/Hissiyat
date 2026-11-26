@@ -1,4 +1,5 @@
 import {trendPath, type TrendPoint} from '@/lib/trends-research';
+import type {SeriesAnomaly} from '@/lib/series-analysis';
 
 type Props = {
   points: TrendPoint[];
@@ -9,12 +10,16 @@ type Props = {
   comparison?: TrendPoint[];
   activeIndex?: number;
   onSelect?: (index: number) => void;
+  anomalies?: SeriesAnomaly[];
+  onAnomalyClick?: (anomaly: SeriesAnomaly, index: number) => void;
 };
 
-const plotTop = -7;
-const plotHeight = 214;
+const plotTop = -12;
+const plotHeight = 224;
 
-export function TrendPlot({points, ticks, chartLabel, formatDate, formatValue, comparison, activeIndex, onSelect}: Props) {
+export function TrendPlot({
+  points, ticks, chartLabel, formatDate, formatValue, comparison, activeIndex, onSelect, anomalies, onAnomalyClick,
+}: Props) {
   const position = points.map(point => Date.parse(point.date));
   const span = position[position.length - 1] - position[0];
   const x = (index: number) => span ? 20 + (position[index] - position[0]) * 760 / span : 400;
@@ -25,6 +30,29 @@ export function TrendPlot({points, ticks, chartLabel, formatDate, formatValue, c
   const upper = ticks[0] / divisor;
   const y = (value: number) => upper === lower ? 100 : 200 * (upper - value / divisor) / (upper - lower);
   const series = comparison ? [points, comparison] : [points];
+
+  // Map detected anomalies onto chart point coordinates (deduplicated by date+value)
+  const anomalyMarkers: {anomaly: SeriesAnomaly; index: number; cx: number; cy: number}[] = [];
+  if (anomalies && anomalies.length > 0) {
+    const seen = new Set<string>();
+    for (const anomaly of anomalies) {
+      let idx = points.findIndex(p => p.date === anomaly.date);
+      if (idx < 0) idx = points.findIndex(p => p.date.slice(0, 10) === anomaly.date.slice(0, 10));
+      if (idx < 0) continue;
+      const p0 = points[idx];
+      const p1 = comparison?.[idx];
+      let targetVal: number | null = null;
+      if (p0?.value !== null && p0?.value === anomaly.value) targetVal = p0.value;
+      else if (p1 && p1.value !== null && p1.value === anomaly.value) targetVal = p1.value;
+      else if (p0?.value !== null && p1?.value != null) targetVal = Math.max(p0.value, p1.value);
+      else targetVal = p0?.value ?? p1?.value ?? null;
+      if (targetVal === null) continue;
+      const key = `${idx}:${targetVal}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      anomalyMarkers.push({anomaly, index: idx, cx: x(idx), cy: y(targetVal)});
+    }
+  }
 
   return (
     <div className="trend-chart">
@@ -59,6 +87,28 @@ export function TrendPlot({points, ticks, chartLabel, formatDate, formatValue, c
                 className="trend-dot" vectorEffect="non-scaling-stroke" />
             ))}
           </g>)}
+          {anomalyMarkers.map(({anomaly, index, cx, cy}) => {
+            const tooltip = [
+              formatDate(anomaly.date),
+              anomaly.series_label,
+              formatValue(anomaly.value),
+              anomaly.ratio ? `${anomaly.ratio}×` : null,
+            ].filter(Boolean).join(' · ');
+            return (
+              <g key={`anom-${anomaly.date}-${anomaly.series_label}`}
+                className={`trend-anomaly-group ${anomaly.kind === 'drop' ? 'is-drop' : 'is-spike'}`}
+                data-testid="trend-anomaly-pin"
+                onClick={event => {
+                  event.stopPropagation();
+                  onSelect?.(index);
+                  onAnomalyClick?.(anomaly, index);
+                }}>
+                <title>{tooltip}</title>
+                <circle cx={cx} cy={cy} r={11} className="trend-anomaly-halo" vectorEffect="non-scaling-stroke" />
+                <circle cx={cx} cy={cy} r={5.5} className="trend-anomaly-pin" vectorEffect="non-scaling-stroke" />
+              </g>
+            );
+          })}
         </svg>
         <div className="trend-x" aria-hidden="true">
           <span>{formatDate(points[0].date)}</span>

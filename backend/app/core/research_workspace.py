@@ -27,7 +27,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v8"
+WORKSPACE_PROTOCOL = "research-workspace-v9"
 
 
 def valid_question(value):
@@ -269,6 +269,16 @@ class CivilPilotClaim(Input):
     code: str = Field(pattern=r"^[a-f0-9]{48}$")
 
 
+class ExplainDateInput(Input):
+    date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    language: Literal["tr", "en"] = "tr"
+    series_label: str | None = Field(default=None, max_length=200)
+
+
+class AiBriefInput(Input):
+    language: Literal["tr", "en"] = "tr"
+
+
 @dataclass(frozen=True)
 class TrendsProfile:
     """Optional custom summary contract used only by legacy fixture tests."""
@@ -293,6 +303,7 @@ class Session:
     runs: dict = field(default_factory=dict)
     insight_priorities: dict = field(default_factory=dict)
     robustness_plans: dict = field(default_factory=dict)
+    event_analyses: dict = field(default_factory=dict)
     tasks: set = field(default_factory=set)
 
     def completed_bytes(self):
@@ -375,6 +386,7 @@ def retire_run(session, run_id):
     run = session.runs.pop(run_id)
     session.insight_priorities.pop(run_id, None)
     session.robustness_plans.pop(run_id, None)
+    session.event_analyses.pop(run_id, None)
     draft = session.drafts.get(run["draft_id"])
     if draft and draft["version"] == run["version"]:
         session.drafts.pop(run["draft_id"])

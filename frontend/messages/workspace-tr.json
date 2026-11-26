@@ -136,6 +136,16 @@
     "too_large": "İstek dosya sınırını aşıyor.",
     "backend_unavailable": "Yerel araştırma sunucusuna ulaşılamadı. Çalışma alanı başlatıcısını çalıştırıp verdiği adresi açın.",
     "workspace_version_mismatch": "Bu adres eski veya uyumsuz bir araştırma sunucusuna bağlı. Çalışma alanı başlatıcısını çalıştırıp verdiği adresi açın.",
-    "run_finished": "Çalışma bu sırada tamamlandı. Sonuç durumunu yenileyin."
+    "run_finished": "Çalışma bu sırada tamamlandı. Sonuç durumunu yenileyin.",
+    "gemini_auth_failed": "Gemini API kimlik doğrulaması başarısız oldu. backend/.env içindeki HISSIYAT_GEMINI_API_KEY değerini kontrol edin.",
+    "gemini_model_not_found": "Seçili Gemini modeli bulunamadı. HISSIYAT_GEMINI_MODEL ayarını kontrol edin.",
+    "gemini_bad_request": "Gemini API isteği reddedildi.",
+    "gemini_rate_limited": "Gemini API istek sınırı aşıldı. Kısa bir süre sonra yeniden deneyin.",
+    "gemini_timeout": "Gemini API yanıtı zaman aşımına uğradı. Lütfen tekrar deneyin.",
+    "gemini_ssl_error": "Gemini API için TLS/SSL bağlantısı doğrulanamadı.",
+    "gemini_network_error": "Gemini API sunucusuna ağ bağlantısı kurulamadı.",
+    "gemini_blocked": "Gemini yanıtı boş veya filtrelenmiş döndü.",
+    "gemini_invalid_output": "Gemini yanıtı beklenen JSON yapısında dönmedi.",
+    "gemini_unavailable": "Gemini API servisine şu anda ulaşılamıyor. Tarihli açık kaynak kanıtları yine de incelenebilir."
   }
 }

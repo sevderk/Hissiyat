@@ -15,21 +15,25 @@ from starlette.requests import ClientDisconnect
 from app.api.v1.local_interpretation import InterpretationInput
 from app.api.v1.local_research import is_local_research_request, reply
 from app.core.cross_study import compare_sources, compare_wiki_trends, cross_csv
+from app.core.event_analyst import (
+    AnalystError, GeminiEventAnalystProvider, explain_run_date, generate_run_brief, get_cached_gemini_model,
+)
 from app.core.local_interpretation import InterpretationError, MODEL_ALIAS, PROMPT_VERSION, generate_interpretation, require_v2_plan
 from app.core.research import ResearchError, run_research
 from app.core.research_evidence import EvidencePackage, build_evidence
 from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
-    MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, CivilPilotClaim, CrossScope, ExploreScope,
-    OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, UpdateDraft, WikiPreview, WikiTrendsScope,
-    retire_run, timestamp,
+    MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, AiBriefInput, CivilPilotClaim, CrossScope,
+    ExplainDateInput, ExploreScope, OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun,
+    UpdateDraft, WikiPreview, WikiTrendsScope, retire_run, timestamp,
 )
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
 from app.core.trends_related import RelatedScope
 from app.core.wiki_pageviews import WikiPageviewScope, resolve_wiki_choices, run_wiki_pageviews, select_wiki_choices
 from app.core.series_analysis import analyze_series
+from app.core.run_signals import ensure_series_signals
 from app.core.series_interpretation import MODEL_REVIEWED, choose_interpretation
 from app.core.workspace_history import HISTORY_HEADER, HistoryError, history, owner_hash
 from app.trends_preview import run_live_trends_graph, run_workspace_top_queries, run_workspace_trends, valid_key
@@ -105,6 +109,24 @@ def history_problem(error):
 def configured_trends_key(request):
     key = request.app.state.settings.google_trends_api_key
     return key if key is not None and valid_key(key.get_secret_value()) else None
+
+
+def configured_gemini_key(request):
+    key = request.app.state.settings.gemini_api_key
+    return key if key is not None and valid_key(key.get_secret_value()) else None
+
+
+def event_analyst_provider(request):
+    override = getattr(request.app.state, "event_analyst_provider", None)
+    if override is not None:
+        return override, None
+    key = configured_gemini_key(request)
+    if key is None:
+        return None, None
+    try:
+        return GeminiEventAnalystProvider(key, request.app.state.settings.gemini_model), None
+    except AnalystError as error:
+        return None, error
 
 
 def official_access(request, scope=None):
@@ -365,7 +387,8 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
         if isinstance(scope, ExploreScope):
             result, evidence = await asyncio.to_thread(csv.result_for, scope)
             data = result["data"]
-            analysis = analyze_series([item["points"] for item in data["series"]], "explore_index_points", data["interval"])
+            labels = [f"{scope.term} ({item['region']})" if len(data["series"]) > 1 else scope.term for item in data["series"]]
+            analysis = analyze_series([item["points"] for item in data["series"]], "explore_index_points", data["interval"], labels=labels)
         elif isinstance(scope, CrossScope):
             csv_points, evidence = cross_csv(scope, csv)
             wiki = await asyncio.to_thread(run_wiki_pageviews, scope.wiki, wiki_preview)
@@ -403,7 +426,8 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             response = await asyncio.to_thread(run_wiki_pageviews, scope, wiki_preview)
             result = {"kind": "wiki_comparison" if scope.second_title else "wiki_pageviews", "data": response}
             lines = response["articles"] if scope.second_title else [response]
-            analysis = analyze_series([item["points"] for item in lines], "pageviews", "daily")
+            labels = [item.get("title", "") for item in lines]
+            analysis = analyze_series([item["points"] for item in lines], "pageviews", "daily", labels=labels)
             evidence = []
         elif isinstance(scope, RelatedScope):
             response = await asyncio.to_thread(run_workspace_top_queries, scope, key, related)
@@ -415,7 +439,8 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
                 property=scope.property, category=scope.category,
                 graph=workspace.fixture_transport, fictional=workspace.fixture_transport is not None,
             )
-            analysis = analyze_series([item["points"] for item in data["series"]], "trends_api_index", data["cadence"])
+            labels = [item["term"] for item in data["series"]]
+            analysis = analyze_series([item["points"] for item in data["series"]], "trends_api_index", data["cadence"], labels=labels)
             result = {"kind": "trends", "data": data,
                       "profile": "fictional-v1beta-graph" if workspace.fixture_transport is not None else "live-v1beta-graph"}
             evidence = []
@@ -609,10 +634,10 @@ async def read_run(request: Request, run_id: str):
         try:
             saved = await stored(request, "read", run_id)
             if saved:
-                return reply(200, saved)
+                return reply(200, ensure_series_signals(saved))
         except HistoryError as error:
-            return reply(200, {**run, "history_error": str(error)}) if run else history_problem(error)
-    return reply(200, run) if run else problem(404, "not_found")
+            return reply(200, {**ensure_series_signals(run), "history_error": str(error)}) if run else history_problem(error)
+    return reply(200, ensure_series_signals(run)) if run else problem(404, "not_found")
 
 
 @router.post("/runs/{run_id}/save")
@@ -630,7 +655,7 @@ async def save_run(request: Request, run_id: str):
         saved = await stored(request, "save" if run else "read", run_id, run)
     except HistoryError as error:
         return history_problem(error)
-    return reply(200, saved) if saved else problem(404, "not_found")
+    return reply(200, ensure_series_signals(saved)) if saved else problem(404, "not_found")
 
 
 @router.post("/runs/{run_id}/cancel")
@@ -857,13 +882,95 @@ async def interpret_robustness(request: Request, run_id: str, package_id: str):
         request.app.state.text_analysis_busy = False
 
 
+TIME_SERIES_SOURCES = frozenset({"wiki_pageviews", "trends", "explore", "wiki_explore", "wiki_trends"})
+
+
+async def load_run_for_analyst(request: Request, session, run_id: str):
+    if not IDENTIFIER.fullmatch(run_id):
+        return None, problem(404, "not_found")
+    run = session.runs.get(run_id) if session else None
+    if run is None and history_owner(request) and request.app.state.settings.workspace_persistence:
+        try:
+            run = await stored(request, "read", run_id)
+        except HistoryError as error:
+            return None, history_problem(error)
+    if run is None:
+        return None, problem(404, "not_found")
+    if run.get("status") != "completed" or run.get("source") not in TIME_SERIES_SOURCES or not run.get("result"):
+        return None, problem(422, "interpretation_not_supported")
+    return ensure_series_signals(run), None
+
+
+@router.post("/runs/{run_id}/explain-date")
+async def explain_date(request: Request, run_id: str):
+    _, session = access(request)
+    try:
+        payload = await read_input(request, ExplainDateInput, 1024)
+    except ValueError as error:
+        return invalid(error)
+    run, err = await load_run_for_analyst(request, session, run_id)
+    if err is not None:
+        return err
+    provider, provider_error = event_analyst_provider(request)
+    cache_key = ("date", payload.date, payload.language, payload.series_label or "", provider.model if provider else "no_key")
+    if session is not None and provider_error is None:
+        cached = session.event_analyses.get(run_id, {}).get(cache_key)
+        if cached is not None:
+            return reply(200, {**cached, "cached": True})
+    try:
+        kwargs = {"series_label": payload.series_label, "provider": provider}
+        if provider_error is not None:
+            kwargs["provider_error"] = provider_error
+        result = await asyncio.to_thread(explain_run_date, run, payload.date, payload.language, **kwargs)
+    except ValueError:
+        return problem(400, "invalid_input")
+    except AnalystError as error:
+        return problem(error.status, error.code)
+    if session is not None and result.get("ai_status") in ("verified", "abstained"):
+        session.event_analyses.setdefault(run_id, {})[cache_key] = result
+    return reply(200, {**result, "cached": False})
+
+
+@router.post("/runs/{run_id}/ai-brief")
+async def ai_brief(request: Request, run_id: str):
+    _, session = access(request)
+    try:
+        payload = await read_input(request, AiBriefInput, 512)
+    except ValueError as error:
+        return invalid(error)
+    run, err = await load_run_for_analyst(request, session, run_id)
+    if err is not None:
+        return err
+    provider, provider_error = event_analyst_provider(request)
+    cache_key = ("brief", payload.language, provider.model if provider else "no_key")
+    if session is not None and provider_error is None:
+        cached = session.event_analyses.get(run_id, {}).get(cache_key)
+        if cached is not None:
+            return reply(200, {**cached, "cached": True})
+    try:
+        kwargs = {"provider": provider}
+        if provider_error is not None:
+            kwargs["provider_error"] = provider_error
+        result = await asyncio.to_thread(generate_run_brief, run, payload.language, **kwargs)
+    except AnalystError as error:
+        return problem(error.status, error.code)
+    if session is not None and result.get("ai_status") in ("verified", "abstained"):
+        session.event_analyses.setdefault(run_id, {})[cache_key] = result
+    return reply(200, {**result, "cached": False})
+
+
 @router.get("/capabilities")
 async def capabilities(request: Request):
     access(request)
+    gemini_key = configured_gemini_key(request)
+    configured_model = request.app.state.settings.gemini_model
+    active_model = get_cached_gemini_model(gemini_key, configured_model) or configured_model
     return reply(200, {
         "minilm_configured": request.app.state.settings.local_analysis_model_dir is not None,
         "durable_history_configured": request.app.state.settings.workspace_persistence,
         "trends_api_configured": configured_trends_key(request) is not None,
+        "gemini_api_configured": gemini_key is not None,
+        "gemini_model": active_model,
         "workspace_protocol": WORKSPACE_PROTOCOL,
         "workspace_instance": request.app.state.workspace_instance,
     })
