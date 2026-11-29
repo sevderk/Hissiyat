@@ -1166,6 +1166,306 @@ a:focus-visible {
   line-height: 1.48;
 }
 
+/* M3: Wikimedia Edit Activity Strip & Live Public Discourse (Hissiyat) */
+.wiki-edit-strip {
+  display: grid;
+  gap: .7rem;
+  border-color: #cedfd5;
+  background: #fbfdfb;
+}
+.wiki-edit-strip-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .4rem 1rem;
+}
+.wiki-edit-strip-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 750;
+  color: #194537;
+}
+.wiki-edit-strip-summary {
+  margin: .2rem 0 0;
+  font-size: .88rem;
+  color: #425e52;
+  font-variant-numeric: tabular-nums;
+}
+.wiki-edit-burst-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: .2rem .6rem;
+  border-radius: 999px;
+  background: #fff3e0;
+  border: 1px solid #e2b87b;
+  color: #7c4209;
+  font-size: .78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.wiki-edit-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 3.1rem;
+  padding: .3rem .4rem .2rem;
+  border-radius: .45rem;
+  background: #f1f6f3;
+  border: 1px solid #dbe7e0;
+}
+.wiki-edit-bar-slot {
+  flex: 1 1 0;
+  min-width: 2px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: flex-end;
+  cursor: pointer;
+}
+.wiki-edit-bar-fill {
+  display: block;
+  width: 100%;
+  border-radius: 2px 2px 0 0;
+  background: #5b937b;
+  transition: background-color 120ms ease;
+}
+.wiki-edit-bar-slot.is-peak .wiki-edit-bar-fill {
+  background: #c86d1f;
+}
+.wiki-edit-bar-slot.is-selected {
+  outline: 2px solid #164f43;
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+.wiki-edit-bar-slot:hover .wiki-edit-bar-fill {
+  background: #164f43;
+}
+.discourse-followup-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem 1.25rem;
+  border-color: #c2dacd;
+  background: linear-gradient(90deg, #f3faf6 0%, #ffffff 100%);
+}
+.discourse-followup-callout strong {
+  color: #164234;
+  font-size: 1rem;
+}
+.discourse-source-checks {
+  display: grid;
+  gap: .55rem;
+  margin-block: .5rem;
+  padding: .8rem .95rem;
+  border: 1px solid #d2e0d7;
+  border-radius: .55rem;
+  background: #f9fcfa;
+}
+.discourse-source-checks.is-editorial {
+  border-style: dashed;
+  border-color: #c5d3cb;
+  background: #f6f8f7;
+}
+.editorial-disclosure {
+  margin-top: .5rem;
+  padding-top: .65rem;
+  border-top: 1px dashed #d4e0d8;
+}
+.discourse-source-checks legend {
+  font-weight: 700;
+  color: #1b4839;
+  padding-inline: .3rem;
+}
+.discourse-source-option {
+  align-items: flex-start;
+  gap: .55rem;
+}
+.discourse-source-option span {
+  display: grid;
+  gap: .12rem;
+}
+.discourse-source-option small {
+  color: #496559;
+  font-weight: 400;
+  font-size: .84rem;
+}
+.hissiyat-profile-card,
+.hissiyat-themes-card,
+.discourse-excerpts-card {
+  display: grid;
+  gap: .85rem;
+}
+.hissiyat-card-head h2,
+.hissiyat-themes-card h2 {
+  margin: 0;
+  color: #174435;
+  font-size: 1.15rem;
+  font-weight: 750;
+}
+.hissiyat-bars {
+  display: grid;
+  gap: .85rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hissiyat-bar-row {
+  display: grid;
+  gap: .28rem;
+}
+.hissiyat-bar-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem .75rem;
+}
+.hissiyat-bar-label strong {
+  color: #1c3f32;
+  font-size: .95rem;
+}
+.hissiyat-bar-stat {
+  font-size: .88rem;
+  font-weight: 650;
+  color: #2f5748;
+  font-variant-numeric: tabular-nums;
+}
+.hissiyat-bar-track {
+  height: .72rem;
+  border-radius: 999px;
+  background: #e6efe9;
+  overflow: hidden;
+}
+.hissiyat-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: width 260ms ease;
+}
+.hissiyat-bar-row.is-experience .hissiyat-bar-fill { background: #2c6f8e; }
+.hissiyat-bar-row.is-need_question .hissiyat-bar-fill { background: #b47b1c; }
+.hissiyat-bar-row.is-concern_critique .hissiyat-bar-fill { background: #b94a48; }
+.hissiyat-bar-row.is-positive_support .hissiyat-bar-fill { background: #2d8659; }
+.hissiyat-bar-row.is-neutral .hissiyat-bar-fill { background: #7b8f85; }
+.hissiyat-bar-note {
+  margin: 0;
+  font-size: .82rem;
+  color: #4f695d;
+}
+.theme-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: .75rem;
+}
+.theme-card {
+  display: grid;
+  gap: .5rem;
+  padding: .85rem .95rem;
+  border-radius: .55rem;
+  border: 1px solid #d4e3da;
+  background: #f9fcfa;
+}
+.theme-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem .5rem;
+}
+.theme-card-head h3 {
+  margin: 0;
+  font-size: .96rem;
+  font-weight: 700;
+  color: #174435;
+}
+.theme-card-size {
+  font-size: .8rem;
+  font-weight: 650;
+  color: #3f6354;
+  font-variant-numeric: tabular-nums;
+}
+.theme-keyword-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.theme-keyword-pills li {
+  padding: .2rem .55rem;
+  border-radius: 999px;
+  background: #e7f2ec;
+  border: 1px solid #c4dcd0;
+  color: #1c4c3b;
+  font-size: .82rem;
+  font-weight: 550;
+}
+.theme-keyword-pills .kw-count {
+  opacity: .75;
+  font-variant-numeric: tabular-nums;
+}
+.top-keywords-strip {
+  display: grid;
+  gap: .45rem;
+  padding-top: .7rem;
+  border-top: 1px solid #e1ebe5;
+}
+.discourse-brief-headline {
+  margin: 0;
+  color: #154032;
+  font-size: 1.05rem;
+  font-weight: 750;
+}
+.discourse-brief-themes {
+  margin: .35rem 0 0;
+  padding-left: 1.15rem;
+  display: grid;
+  gap: .25rem;
+  color: #274a3d;
+}
+.discourse-excerpt-list {
+  display: grid;
+  gap: .65rem;
+  margin: .65rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.discourse-excerpt-list li {
+  padding: .65rem .8rem;
+  border-radius: .45rem;
+  border: 1px solid #dfe8e2;
+  background: #fff;
+  display: grid;
+  gap: .3rem;
+}
+.discourse-excerpt-body {
+  margin: 0;
+  color: #273e34;
+  font-size: .88rem;
+  line-height: 1.5;
+}
+.discourse-dim-pill {
+  padding: .08rem .42rem;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 650;
+}
+.discourse-dim-pill.is-experience { background: #e6f1f7; color: #1c506b; }
+.discourse-dim-pill.is-need_question { background: #fdf3dc; color: #7a520b; }
+.discourse-dim-pill.is-concern_critique { background: #fbeaea; color: #842928; }
+.discourse-dim-pill.is-positive_support { background: #e4f5ec; color: #1b603e; }
+.discourse-status-list {
+  margin: .35rem 0 .65rem;
+  padding-left: 1.15rem;
+  display: grid;
+  gap: .2rem;
+}
+
 @media (max-width: 48rem) {
   .analysis-heading { align-items: start; flex-direction: column; }
   .trend-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }

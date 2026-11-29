@@ -181,7 +181,9 @@ export function EventAnalystPanel({
                     startDateInvestigation(iso, item.series_label || undefined);
                   }}
                 >
-                  <span className="anomaly-chip-kind">{copy.anomalyKinds[item.kind]}</span>
+                  <span className="anomaly-chip-kind">
+                    {item.is_sustained_plateau ? (locale === 'tr' ? 'Plato' : 'Plateau') : copy.anomalyKinds[item.kind]}
+                  </span>
                   <strong>{fmtShort(iso)}</strong>
                   {item.series_label && <span className="anomaly-chip-series">{item.series_label}</span>}
                   {item.ratio != null && <span className="anomaly-chip-ratio">{numFmt.format(item.ratio)}×</span>}

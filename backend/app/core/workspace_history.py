@@ -20,6 +20,7 @@ KINDS = {
     "wiki_explore": {"wiki_explore"},
     "trends": {"trends"},
     "wiki_trends": {"wiki_trends"},
+    "discourse": {"discourse"},
 }
 table = workspace_saved_runs.to_metadata(MetaData(), schema="public")
 
@@ -32,14 +33,30 @@ def owner_hash(value):
     return sha256(value.encode("ascii")).hexdigest() if re.fullmatch(r"[a-f0-9]{64}", value) else None
 
 
+def _sanitized_result_for_history(run):
+    result = run["result"]
+    if run["source"] != "discourse":
+        return result
+    # Strict privacy boundary: NEVER persist raw third-party post excerpts to PostgreSQL.
+    # Store only anonymized aggregate metrics, 4-dimension Hissiyat counts, themes, and caveats.
+    data = result.get("data") or {}
+    safe_data = {key: value for key, value in data.items() if key not in ("excerpts", "editorial_excerpts")}
+    safe_data["excerpts"] = []
+    safe_data["editorial_excerpts"] = []
+    safe_data["excerpts_stripped_on_save"] = True
+    return {**result, "data": safe_data}
+
+
 def snapshot(run):
     if (run["status"] != "completed" or run.get("fictional") or
             run.get("result", {}).get("kind") not in KINDS.get(run["source"], ())):
         raise HistoryError("history_ineligible")
     # These values come from normalized results built by the supported adapters,
-    # never client-submitted snapshots, CSV bytes, or model output.
+    # never client-submitted snapshots, CSV bytes, raw third-party posts, or model output.
     fields = ("id", "draft_id", "version", "source", "scope", "created_at", "status", "result", "evidence", "analysis")
-    data = {"format": FORMAT, "run": {key: run[key] for key in fields if key in run}}
+    stored_run = {key: run[key] for key in fields if key in run}
+    stored_run["result"] = _sanitized_result_for_history(run)
+    data = {"format": FORMAT, "run": stored_run}
     if len(json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_SNAPSHOT_BYTES:
         raise HistoryError("history_size")
     return data

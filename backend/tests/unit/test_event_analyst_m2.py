@@ -865,7 +865,7 @@ def test_gemini_provider_handles_thought_parts_and_thinking_config_retry(monkeyp
     out = provider.analyze("sys", {"a": 1})
     assert out["headline"] == "Clean JSON"
     assert len(calls) == 2
-    assert calls[0][1] == 30
+    assert calls[0][1] == 15
     assert calls[0][0]["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
     assert "thinkingConfig" not in calls[1][0]["generationConfig"]
 
@@ -945,7 +945,7 @@ def test_explain_date_returns_http_200_with_evidence_and_sanitized_ai_error_on_g
     caps = client.get(ROOT + "/capabilities", headers=LOCAL)
     assert caps.status_code == 200
     assert caps.json()["gemini_api_configured"] is True
-    assert caps.json()["workspace_protocol"] == "research-workspace-v9"
+    assert caps.json()["workspace_protocol"] == "research-workspace-v10"
 
     # Seed an older M1-style completed wiki_trends run WITHOUT anomalies in session to verify backfill + fallback!
     created = client.post(ROOT + "/drafts", json={"source": "trends"}, headers=LOCAL)

@@ -21,6 +21,8 @@ import {SeriesAnalysisPanel} from './series-analysis';
 import {TrendPlot} from './trend-plot';
 import {EventAnalystPanel} from './event-analyst';
 import {WikiArticleSelection} from './wiki-article-selection';
+import {WikiEditBurstStrip} from './wiki-edit-burst';
+import {discourseFollowUpHref, liveDiscourseCopy} from '@/lib/live-discourse';
 
 function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{([a-z]+)\}/g, (match, key: string) => values[key] ?? match);
@@ -309,7 +311,15 @@ export function LiveTrendsResultView({runId, scope, data, analysis}: {
         scope: `${geoLabel} · ${data.start_month} – ${data.end_month} · ${copy.cadences[data.cadence]}`,
       }}
       measurementNote={<p>{copy.measurementNote}</p>}
-      next={<><p>{copy.follow}</p><Link className="entry-link" href="/research?preset=trends-live">{copy.nextLink}</Link></>}
+      next={<>
+        <p>{copy.follow}</p>
+        <div className="product-actions">
+          <Link className="entry-action" href={discourseFollowUpHref(primary.term, locale)}>
+            {liveDiscourseCopy[locale].followUpButton}
+          </Link>
+          <Link className="entry-link" href="/research?preset=trends-live">{copy.nextLink}</Link>
+        </div>
+      </>}
       statistics={analysis && <SeriesAnalysisPanel analysis={analysis} labels={data.series.map(s => s.term)} />}
       details={
         <>
@@ -385,6 +395,22 @@ export function LiveTrendsResultView({runId, scope, data, analysis}: {
         peakLag={analysis?.peak_lag}
         triggerDate={trigger}
       />
+      <aside className="product-result-card discourse-followup-callout">
+        <div>
+          <strong>{liveDiscourseCopy[locale].followUpButton}</strong>
+          <p className="result-chart-note">{liveDiscourseCopy[locale].followUpHint}</p>
+        </div>
+        <div className="product-actions">
+          <Link className="entry-action" href={discourseFollowUpHref(primary.term, locale)}>
+            {secondary ? primary.term : liveDiscourseCopy[locale].run}
+          </Link>
+          {secondary && (
+            <Link className="product-secondary" href={discourseFollowUpHref(secondary.term, locale)}>
+              {secondary.term}
+            </Link>
+          )}
+        </div>
+      </aside>
     </ResearchResultLayout>
   );
 }
@@ -673,7 +699,15 @@ export function WikiTrendsResultView({runId, scope, data}: {runId: string; scope
         scope: `${fmt(scope.wiki.start)} – ${fmt(scope.wiki.end)} · ${geoLabel}`,
       }}
       measurementNote={<p>{wx.limit}</p>}
-      next={<><p>{wx.follow}</p><Link className="entry-link" href="/research?preset=wiki-trends">{wx.title}</Link></>}
+      next={<>
+        <p>{wx.follow}</p>
+        <div className="product-actions">
+          <Link className="entry-action" href={discourseFollowUpHref(data.trends.term, data.wiki.edition, data.wiki.title)}>
+            {liveDiscourseCopy[locale].followUpButton}
+          </Link>
+          <Link className="entry-link" href="/research?preset=wiki-trends">{wx.title}</Link>
+        </div>
+      </>}
       statistics={
         <>
           {charts.map((chart, index) => {
@@ -746,6 +780,15 @@ export function WikiTrendsResultView({runId, scope, data}: {runId: string; scope
           </p>
         </figure>
       ))}
+      <WikiEditBurstStrip
+        activity={data.wiki.edit_activity}
+        articleTitle={data.wiki.title}
+        activeDate={selectedWiki.date}
+        onSelectDate={iso => {
+          const idx = data.wiki.points.findIndex(p => p.date.slice(0, 10) === iso);
+          if (idx >= 0) setActive(idx);
+        }}
+      />
       <EventAnalystPanel
         runId={runId}
         activeDate={selectedWiki.date}
@@ -758,6 +801,15 @@ export function WikiTrendsResultView({runId, scope, data}: {runId: string; scope
         peakLag={data.peak_lag}
         triggerDate={trigger}
       />
+      <aside className="product-result-card discourse-followup-callout">
+        <div>
+          <strong>{liveDiscourseCopy[locale].followUpButton}</strong>
+          <p className="result-chart-note">{liveDiscourseCopy[locale].followUpHint}</p>
+        </div>
+        <Link className="entry-action" href={discourseFollowUpHref(data.trends.term, data.wiki.edition, data.wiki.title)}>
+          {liveDiscourseCopy[locale].run}
+        </Link>
+      </aside>
     </ResearchResultLayout>
   );
 }

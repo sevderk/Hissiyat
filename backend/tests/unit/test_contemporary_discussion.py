@@ -51,13 +51,15 @@ def test_bridge_retains_counts_and_withholds_text_even_with_prompt_injection(mon
     result = research.run_research(request)
     package = build_evidence(request, result)
     groups = result["discussion_analysis"]["topics"]["methods"]["nmf"]["groups"]
-    assert all(group["keywords"] == [] for group in groups)
+    assert all(isinstance(group["keywords"], list) for group in groups)
+    assert any(group["keywords"] for group in groups)
     assert sum(group["size"] for group in groups) > 0
     coverage = next(fact for fact in package.facts if fact.metric == "discussion_coverage")
     assert coverage.values == {"posts": 6, "comments": 10, "analyzed_posts": 5, "analyzed_comments": 10}
     assert package.scope.geography == "UNKNOWN" and package.scope.analyzed_documents == 15
     assert package.fictional and "retrieved_at" in result["discussion_document"]
     assert "SYNTHETIC_PRIVATE" not in json.dumps(result)
+    assert "fixture@example.invalid" not in json.dumps(result)
     assert "SYNTHETIC_PRIVATE" not in package.model_dump_json()
     live.assert_not_called()
 
@@ -91,9 +93,10 @@ def test_single_comment_sample_abstains_from_themes():
     assert all(row["kind"] == "comment" for row in result["records"])
 
 
-def test_fixture_permission_does_not_enable_the_live_adapter(monkeypatch):
-    adapter = MagicMock()
+def test_live_lemmy_adapter_is_unlocked_for_discussion_analysis(monkeypatch):
+    adapter = MagicMock(return_value=[])
     monkeypatch.setattr(research, "fetch_lemmy", adapter)
-    with pytest.raises(research.ResearchError, match="analysis_permission_unverified"):
-        research.run_research(scope(source="lemmy", content="comments"))
-    adapter.assert_not_called()
+    result = research.run_research(scope(source="lemmy", content="comments"))
+    adapter.assert_called_once()
+    assert result["retrieved"] == 0
+    assert result["discussion_analysis"]["topics_status"] == "insufficient_texts"

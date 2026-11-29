@@ -1,7 +1,7 @@
 """Pluggable Contextual AI Event Analyst with server-side Gemini REST provider."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
 import hashlib
 import json
 import re
@@ -22,8 +22,9 @@ from app.core.run_signals import ensure_series_signals
 from app.core.series_analysis import analyze_cross_study, analyze_series
 
 GEMINI_HOST = "generativelanguage.googleapis.com"
-GEMINI_TIMEOUT_SECONDS = 30
-GEMINI_LIST_TIMEOUT_SECONDS = 8
+GEMINI_TIMEOUT_SECONDS = 15
+GEMINI_LIST_TIMEOUT_SECONDS = 5
+CASCADE_BUDGET_SECONDS = 34.0
 GEMINI_MAX_RESPONSE_BYTES = 512 * 1024
 GEMINI_MAX_OUTPUT_TOKENS = 1600
 LIST_MODELS_TTL_SECONDS = 30 * 60
@@ -42,6 +43,8 @@ _KEYLIKE_RE = re.compile(r"AIza[0-9A-Za-z_\-]{10,}|(?i:key)\s*[=:]\s*\S+|x-goog-
 _CACHE_LOCK = threading.Lock()
 # Session-level cache mapping (key_fingerprint, requested_model) -> first working Gemini text model.
 _WORKING_MODEL_CACHE: dict[tuple[str, str], str] = {}
+# Fast healthy model per API key fingerprint so warm calls skip dead/slow default models immediately.
+_LAST_HEALTHY_MODEL_BY_KEY: dict[str, str] = {}
 # 30-minute TTL cache mapping key_fingerprint -> (expires_at, ranked_model_names).
 _LIST_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
 
@@ -53,14 +56,16 @@ def _key_fingerprint(secret: str) -> str:
 def clear_gemini_model_cache() -> None:
     with _CACHE_LOCK:
         _WORKING_MODEL_CACHE.clear()
+        _LAST_HEALTHY_MODEL_BY_KEY.clear()
         _LIST_MODELS_CACHE.clear()
 
 
 def get_cached_gemini_model(api_key: SecretStr | None, requested_model: str = DEFAULT_GEMINI_MODEL) -> str | None:
     if api_key is None:
         return None
+    fp = _key_fingerprint(api_key.get_secret_value())
     with _CACHE_LOCK:
-        return _WORKING_MODEL_CACHE.get((_key_fingerprint(api_key.get_secret_value()), requested_model))
+        return _WORKING_MODEL_CACHE.get((fp, requested_model)) or _LAST_HEALTHY_MODEL_BY_KEY.get(fp)
 
 
 def filter_and_rank_gemini_models(models_payload: list[dict]) -> list[str]:
@@ -333,9 +338,12 @@ class GeminiEventAnalystProvider:
         return self._parse(raw)
 
     def analyze(self, system_prompt: str, user_payload: dict) -> dict:
-        cache_key = (_key_fingerprint(self._secret()), self.requested_model)
+        fp = _key_fingerprint(self._secret())
+        cache_key = (fp, self.requested_model)
         with _CACHE_LOCK:
             cached_model = _WORKING_MODEL_CACHE.get(cache_key)
+            if not cached_model and self.requested_model in (DEFAULT_GEMINI_MODEL, "auto"):
+                cached_model = _LAST_HEALTHY_MODEL_BY_KEY.get(fp)
 
         candidates: list[str] = []
         if cached_model:
@@ -355,8 +363,11 @@ class GeminiEventAnalystProvider:
         last_error: AnalystError | None = None
         idx = 0
         retried_sole_primary = False
+        cascade_started = time.monotonic()
 
         while idx < len(candidates) and len(attempted) < MAX_CASCADE_MODELS:
+            if attempted and (time.monotonic() - cascade_started) >= CASCADE_BUDGET_SECONDS:
+                break
             candidate = candidates[idx]
             idx += 1
             if candidate in attempted:
@@ -366,6 +377,7 @@ class GeminiEventAnalystProvider:
                 parsed = self._try_model(candidate, system_prompt, user_payload)
                 with _CACHE_LOCK:
                     _WORKING_MODEL_CACHE[cache_key] = candidate
+                    _LAST_HEALTHY_MODEL_BY_KEY[fp] = candidate
                 return parsed
             except AnalystError as error:
                 status_tag = str(error.http_status) if error.http_status is not None else error.code
@@ -375,6 +387,8 @@ class GeminiEventAnalystProvider:
                 with _CACHE_LOCK:
                     if _WORKING_MODEL_CACHE.get(cache_key) == candidate:
                         _WORKING_MODEL_CACHE.pop(cache_key, None)
+                    if _LAST_HEALTHY_MODEL_BY_KEY.get(fp) == candidate:
+                        _LAST_HEALTHY_MODEL_BY_KEY.pop(fp, None)
                 if _is_cascade_error(error):
                     if not discovered:
                         discovered = True
@@ -528,6 +542,18 @@ def _run_series_snapshot(run: dict) -> dict:
             divergences = recomputed["divergences"]
             peak_lag = recomputed["peak_lag"]
 
+    edit_activities: list[dict] = []
+    if kind == "wiki_pageviews" and isinstance(data.get("edit_activity"), dict):
+        edit_activities.append({"label": data.get("title") or "Wikipedia", **data["edit_activity"]})
+    elif kind == "wiki_comparison":
+        for a in data.get("articles") or []:
+            if isinstance(a.get("edit_activity"), dict):
+                edit_activities.append({"label": a.get("title") or "Wikipedia", **a["edit_activity"]})
+    elif kind in ("wiki_explore", "wiki_trends"):
+        w = data.get("wiki") or {}
+        if isinstance(w.get("edit_activity"), dict):
+            edit_activities.append({"label": w.get("title") or "Wikipedia", **w["edit_activity"]})
+
     all_dates = [p["date"] for entry in series_entries for p in entry["points"] if isinstance(p.get("date"), str)]
     return {
         "source": source,
@@ -540,7 +566,61 @@ def _run_series_snapshot(run: dict) -> dict:
         "anomalies": anomalies,
         "divergences": divergences,
         "peak_lag": peak_lag,
+        "edit_activities": edit_activities,
         "targets": extract_run_targets(run),
+    }
+
+
+def _wiki_edit_context(snapshot: dict, target_date: str | None = None) -> dict | None:
+    """Summarize Wikipedia revision activity and detect sustained boxcar plateaus without concurrent edits."""
+    activities = snapshot.get("edit_activities") or []
+    matching_anomaly = None
+    if target_date:
+        matching_anomaly = next(
+            (a for a in snapshot.get("anomalies") or [] if str(a.get("date", "")).startswith(target_date)),
+            None,
+        )
+    else:
+        matching_anomaly = next(
+            (a for a in snapshot.get("anomalies") or [] if a.get("is_sustained_plateau")),
+            None,
+        )
+    is_plateau = bool(matching_anomaly and matching_anomaly.get("is_sustained_plateau"))
+    if not activities and not is_plateau:
+        return None
+
+    window_days: set[str] = set()
+    ref_date = target_date or (str(matching_anomaly["date"])[:10] if matching_anomaly else None)
+    if ref_date:
+        try:
+            center = date.fromisoformat(ref_date[:10])
+            window_days = {(center + timedelta(days=d)).isoformat() for d in range(-2, 3)}
+        except ValueError:
+            window_days = set()
+
+    total_edits = 0
+    window_edits = 0
+    peak_edit_day = None
+    peak_edits = 0
+    for act in activities:
+        total_edits += int(act.get("total_edits") or 0)
+        if (act.get("peak_edits") or 0) > peak_edits:
+            peak_edits = int(act["peak_edits"])
+            peak_edit_day = act.get("peak_day")
+        for row in act.get("daily") or []:
+            if row.get("date") in window_days:
+                window_edits += int(row.get("edits") or 0)
+
+    has_edit_data = bool(activities)
+    low_concurrent_edits = has_edit_data and window_edits <= 2
+    return {
+        "has_edit_data": has_edit_data,
+        "total_study_edits": total_edits if has_edit_data else None,
+        "peak_edit_day": peak_edit_day,
+        "peak_edits": peak_edits if has_edit_data else None,
+        "concurrent_window_edits": window_edits if (has_edit_data and window_days) else None,
+        "is_sustained_plateau": is_plateau,
+        "sustained_plateau_low_edits": bool(is_plateau and (low_concurrent_edits or not has_edit_data)),
     }
 
 
@@ -572,6 +652,7 @@ def _date_metrics_for(snapshot: dict, target_date: str) -> list[dict]:
             "ratio": anomaly["ratio"] if anomaly else None,
             "z_score": anomaly["z_score"] if anomaly else None,
             "anomaly_kind": anomaly["kind"] if anomaly else None,
+            "is_sustained_plateau": bool(anomaly.get("is_sustained_plateau")) if anomaly else False,
         })
     return metrics
 
@@ -598,6 +679,7 @@ def _system_prompt(language: str, mode: str) -> str:
         f"4. {date_rule}\n"
         "5. Maintain strict measurement honesty: Wikipedia pageviews are NOT unique people; Google Trends values are relative search interest, NOT absolute search counts; temporal overlap is NOT proven causation.\n"
         "6. If the supplied `evidence` does not genuinely corroborate an event for this spike, set `abstained`: true and return an empty `hypotheses` list.\n"
+        "7. SUSTAINED PLATEAU DISCIPLINE: Check `series_facts.wiki_edit_context`. When a Wikipedia spike has `is_sustained_plateau: true` (multi-day boxcar view surge) with minimal concurrent article edits (`sustained_plateau_low_edits: true`) and `evidence` lacks matching breaking news explaining the multi-day surge, explicitly state in `uncertainty_note` (and abstain if uncorroborated) that this sustained multi-day plateau with near-zero editorial activity resembles a non-news / platform referral / app-prefetch / automated traffic surge rather than a single breaking event.\n"
         "Return ONLY valid JSON with this exact schema:\n"
         "{\n"
         '  "headline": "concise 1-sentence executive takeaway",\n'
@@ -781,6 +863,7 @@ def explain_run_date(
     retrieval_ms = _ms_since(r_start)
     evidence = retrieval["evidence"]
 
+    edit_ctx = _wiki_edit_context(snapshot, normalized_date)
     series_facts = {
         "source": snapshot["source"],
         "unit": snapshot["unit"],
@@ -794,6 +877,7 @@ def explain_run_date(
         "anomalies": snapshot["anomalies"][:5],
         "divergences": snapshot["divergences"][:3],
         "peak_lag": snapshot["peak_lag"],
+        **({"wiki_edit_context": edit_ctx} if edit_ctx else {}),
     }
 
     base_payload = {
@@ -874,6 +958,7 @@ def generate_run_brief(
                 seen_urls.add(item["url"])
                 combined_evidence.append({**item, "id": f"E{len(combined_evidence) + 1}"})
 
+    brief_edit_ctx = _wiki_edit_context(snapshot, None)
     series_facts = {
         "source": snapshot["source"],
         "unit": snapshot["unit"],
@@ -885,6 +970,7 @@ def generate_run_brief(
         "anomalies": snapshot["anomalies"][:5],
         "divergences": snapshot["divergences"][:3],
         "peak_lag": snapshot["peak_lag"],
+        **({"wiki_edit_context": brief_edit_ctx} if brief_edit_ctx else {}),
     }
 
     base_payload = {

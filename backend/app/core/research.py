@@ -21,9 +21,9 @@ SEARCH_ENDPOINT = "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts"
 LEMMY_ORIGIN = "https://lemmy.world"
 LEMMY_SEARCH_ENDPOINT = f"{LEMMY_ORIGIN}/api/v3/search"
 LIVE_SOURCES = ("bluesky", "lemmy", "wikimedia")
-APPROVAL_SOURCES = (*LIVE_SOURCES, "civil_comments", "google_trends")
+APPROVAL_SOURCES = ("civil_comments", "google_trends")
 TRENDS_COUNTRIES = ("TR", "US", "GB")
-ANALYSIS_SOURCES = ("fictional", "lemmy_fixture", "wikimedia", "civil_comments")
+ANALYSIS_SOURCES = ("fictional", "lemmy_fixture", "wikimedia", "civil_comments", "bluesky", "lemmy")
 POLIS_SOURCES = ("polis_fixture", "polis")
 POLIS_FIRST = date(2019, 8, 4)
 POLIS_LAST = date(2019, 9, 22)
@@ -43,9 +43,9 @@ TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[
 CAPABILITIES = {
     "fictional": {"status": "synthetic", "languages": ["en", "tr"], "geography": False, "max_items": MAX_POSTS},
     "bluesky": {"status": "public_api", "languages": ["en", "tr"], "geography": False, "max_items": MAX_POSTS},
-    "lemmy": {"status": "public_api", "languages": [], "geography": False, "max_items": MAX_POSTS},
+    "lemmy": {"status": "public_api", "languages": ["en", "tr"], "geography": False, "max_items": MAX_POSTS},
     "lemmy_fixture": {"status": "synthetic", "languages": [], "geography": False, "max_items": MAX_POSTS},
-    "wikimedia": {"status": "public_api", "languages": [], "geography": False, "max_items": MAX_POSTS},
+    "wikimedia": {"status": "public_api", "languages": ["en", "tr"], "geography": False, "max_items": MAX_POSTS},
     "civil_comments": {"status": "historical", "languages": ["en"], "geography": False, "max_items": CIVIL_SAMPLE_SIZE},
     "google_trends": {"status": "unavailable", "languages": [], "geography": False, "max_items": None},
     "polis_fixture": {"status": "synthetic", "languages": [], "geography": False, "max_items": MAX_POSTS},
@@ -131,8 +131,10 @@ class ResearchRequest(BaseModel):
             # Lemmy search may resolve object IDs. This adapter accepts textual searches only.
             raise ValueError("Use words for Lemmy searches.")
         if self.source == "wikimedia":
-            if self.query != WIKI_TITLE or self.mode != "topic" or self.content != "comments":
-                raise ValueError("Unsupported Wikimedia pilot scope.")
+            if self.mode != "topic" or self.content not in (None, "comments"):
+                raise ValueError("Unsupported Wikimedia scope.")
+            if any(char in "#<>[]{}|" for char in self.query) or "://" in self.query:
+                raise ValueError("Invalid Wikipedia title.")
         elif self.source == "civil_comments":
             if not (CIVIL_FIRST <= self.start_date <= self.end_date <= CIVIL_LAST and self.content == "comments"
                     and self.language == "en" and self.analyze_discussion):
@@ -205,10 +207,10 @@ def fetch_bluesky(scope: ResearchRequest) -> list:
     return fetch_posts(SEARCH_ENDPOINT, params)
 
 
-def fetch_lemmy(scope: ResearchRequest) -> list:
+def fetch_lemmy(scope: ResearchRequest, *, listing_type: str = "Local", sort: str = "New") -> list:
     search_type = "Comments" if scope.content == "comments" else "Posts"
     return fetch_posts(LEMMY_SEARCH_ENDPOINT, {
-        "q": scope.query, "type_": search_type, "listing_type": "Local", "sort": "New", "limit": MAX_POSTS,
+        "q": scope.query, "type_": search_type, "listing_type": listing_type, "sort": sort, "limit": MAX_POSTS,
     }, expected_type=search_type, collection_key=search_type.lower())
 
 
@@ -321,16 +323,17 @@ def normalize_post(post: object) -> Record | None:
                   timestamp, text, tags)
 
 
-def normalize_lemmy_post(view: object, *, comment: bool = False) -> tuple[Record | None, bool]:
+def normalize_lemmy_post(view: object, *, comment: bool = False, allow_federated: bool = False) -> tuple[Record | None, bool]:
     if not isinstance(view, dict):
         return None, False
     post, community = view.get("post"), view.get("community")
     if not isinstance(post, dict) or not isinstance(community, dict):
         return None, False
     # A missing safety or visibility flag cannot establish eligibility.
+    local_blocked = (not allow_federated) and (post.get("local") is not True or community.get("local") is not True)
     if (any(post.get(flag) is not False for flag in ("nsfw", "removed", "deleted"))
             or any(community.get(flag) is not False for flag in ("nsfw", "removed", "deleted", "hidden"))
-            or post.get("local") is not True or community.get("local") is not True
+            or local_blocked
             or community.get("visibility") != "Public"):
         return None, True
 
@@ -338,14 +341,15 @@ def normalize_lemmy_post(view: object, *, comment: bool = False) -> tuple[Record
     if type(post_id) is not int or not 0 < post_id <= 2_147_483_647:
         return None, False
     thread = f"{LEMMY_ORIGIN}/post/{post_id}"
-    if post.get("ap_id") != thread:
+    if not allow_federated and post.get("ap_id") != thread:
         return None, False
     if comment:
         item = view.get("comment")
         if not isinstance(item, dict):
             return None, False
+        comment_local_blocked = (not allow_federated) and item.get("local") is not True
         if (any(item.get(flag) is not False for flag in ("removed", "deleted"))
-                or item.get("local") is not True or ("nsfw" in item and item["nsfw"] is not False)):
+                or comment_local_blocked or ("nsfw" in item and item["nsfw"] is not False)):
             return None, True
         comment_id = item.get("id")
         if (type(comment_id) is not int or not 0 < comment_id <= 2_147_483_647
@@ -353,7 +357,7 @@ def normalize_lemmy_post(view: object, *, comment: bool = False) -> tuple[Record
             return None, False
         reference = f"{LEMMY_ORIGIN}/comment/{comment_id}"
         text = item.get("content")
-        if item.get("ap_id") != reference or not isinstance(text, str) or not text.strip() or len(text) > 20_000:
+        if (not allow_federated and item.get("ap_id") != reference) or not isinstance(text, str) or not text.strip() or len(text) > 20_000:
             return None, False
     else:
         item = post
@@ -458,11 +462,13 @@ def run_research(scope: ResearchRequest, *, model_directory=None, polis_director
         records, metrics, dataset_document = fetch_sample(scope)
         received, outside, invalid, duplicate, excluded = metrics
     elif scope.source == "wikimedia":
-        from app.core.wikimedia_discussion import fetch_discussion
+        from app.core.wikimedia_discussion import fetch_discussion, talk_page_urls
 
         records, metrics = fetch_discussion(scope)
         received, outside, invalid, duplicate, excluded = metrics
-        source_document = {"page": WIKI_PAGE, "history": WIKI_HISTORY, "license": "CC BY-SA 4.0",
+        edition = scope.language or "en"
+        page_url, history_url = talk_page_urls(scope.query, edition)
+        source_document = {"page": page_url, "history": history_url, "license": "CC BY-SA 4.0",
                            "license_url": WIKI_LICENSE, "retrieved_at": datetime.now(UTC).isoformat()}
     elif scope.source in ("lemmy", "lemmy_fixture"):
         fictional = scope.source == "lemmy_fixture"

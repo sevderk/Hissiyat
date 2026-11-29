@@ -79,3 +79,150 @@ def aggregate_expression_signals(texts: Sequence[str]) -> dict:
         "submitted_texts": len(texts), "emotions": emotions, "needs": needs,
         "experiences": {"reported": experience_count},
     }
+
+
+_TR_FOLD = str.maketrans({
+    "ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u",
+    "â": "a", "î": "i", "û": "u",
+})
+
+
+def _bilingual_fold(text: str) -> str:
+    lowered = text.replace("İ", "i").replace("I", "ı").lower()
+    return lowered.translate(_TR_FOLD)
+
+
+_HISSIYAT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "experience",
+        re.compile(
+            r"\b(?:"
+            # Turkish STRICT 1st-person lived-experience & personal-observation forms (never 3rd-person news verbs!)
+            r"denedim|denedik|deniyorum|deniyoruz|kullandim|kullandik|kullaniyorum|kullaniyoruz|"
+            r"yasadim|yasadik|yasiyorum|yasiyoruz|gordum|gorduk|goruyorum|goruyoruz|"
+            r"izledim|izledik|izliyorum|izliyoruz|gittim|gittik|gidiyorum|gidiyoruz|"
+            r"geldim|geldik|katildim|katildik|okudum|okuduk|dinledim|dinledik|"
+            r"bindim|bindik|gectim|gectik|kaldim|kaldik|aldim|aldik|"
+            r"fark ettim|fark ettik|sahit oldum|sahit olduk|karsilastim|karsilastik|"
+            r"test ettim|test ettik|bizzat|sahsen|kendi gozlerimle|"
+            r"(?:benim|kendi) deneyim\w*|tecrube(?:m|miz|lerim)\b|"
+            r"her gun kullaniyor\w*|ilk kez (?:denedim|gordum|izledim|kullandim|gittim|bindim)|"
+            # English STRICT 1st-person or explicit personal/live observation (never bare schedule/wire nouns!)
+            r"i(?:'ve| have)? (?:tried|used|experienced|watched|attended|visited|built|tested|"
+            r"worked with|bought|switched|completed|noticed|saw|seen|heard|witnessed|"
+            r"drove|ridden|commuted|lived|stayed|walked|flew|took)|"
+            r"we(?:'ve| have)? (?:tried|used|experienced|watched|attended|visited|tested|noticed|saw|seen|witnessed)|"
+            r"(?:i am|i'm|we are|we're|i was|we were) (?:watching|using|testing|trying|visiting|staying|living|commuting|attending)|"
+            r"watched\b|watching (?:him|her|them|it|the|kimi|this|live)\b|saw (?:him|her|them|it|kimi)\b|"
+            r"my experience|in my experience|our experience|personally|hands[- ]on|"
+            r"from my own|saw it live|watched it live|been using|daily driver"
+            r")\b"
+        ),
+    ),
+    (
+        "need_question",
+        re.compile(
+            r"\?|"
+            r"\b(?:"
+            # Turkish genuine inquiry, advice-seeking & question phrases
+            # Note: `soru` strictly excludes `sorusturma` (investigation), `sorun` (problem), `sorumlu` (responsible)!
+            r"acaba|sizce|nasil\b|nereden\b|nereye\b|hangisi\b|"
+            r"bilen var mi|var mi\b|olur mu\b|mumkun mu\b|degil mi\b|gelir mi\b|yapilir mi\b|"
+            r"soru(?:m|nuz|lar\w*|su|yu|ya)\b|"
+            r"oneri(?:niz|si|ler\w*)?\b|tavsiye(?:niz|si|ler\w*)?\b|yardim(?:ci)?\b|"
+            r"ariyorum\b|lazim\b|ihtiyac(?:im|imiz)\b|merak ediyor\w*|ne dusunuyorsunuz|fikri olan|"
+            # English genuine inquiry, curiosity & advice-seeking phrases
+            r"anyone know|does anyone|can anyone|could someone|anybody know|"
+            r"looking for (?:a|an|some|advice|recommendations?|tips|help|info)|"
+            r"any recommendations?|any tips|any advice|need (?:help|advice|guidance|info|information)|"
+            r"wonder(?:ing)? (?:if|whether|how|why|what|when)|curious (?:if|whether|how|why|about|to see)|"
+            r"how (?:do|can|should|does) (?:i|you|we|he|she|they|his|this)|should (?:i|we|they|he|she)\b|eli5"
+            r")\b"
+        ),
+    ),
+    (
+        "concern_critique",
+        re.compile(
+            r"\b(?:"
+            # Turkish concern, critique, friction & risk cues
+            # Note: `kaza` strictly excludes `kazan/kazani/kazandi/kazanc` (boiler / win / gain)!
+            # Note: `zam` strictly excludes `zaman` (time)! `sorun` strictly excludes `sorusturma`!
+            r"endise\w*|kaygi\w*|sorun(?:u|lar\w*|lu)?\b|problem\w*|hata(?:si|lar\w*|li)?\b|"
+            r"kaza(?:lar\w*|da|dan|ya|yi|si|sinda|sindan|nin)?\b|"
+            r"kotu\b|berbat\b|zayif\b|yetersiz\w*|yanlis\b|pahali\b|fahis\b|"
+            r"zam(?:lar\w*|mi|dan|ma)?\b|enflasyon\w*|kriz(?:i|de|den|ler\w*)?\b|"
+            r"kalabalik\b|gecik(?:me\w*|ti|iyor)\b|tehlike\w*|risk(?:i|li|ler\w*)?\b|"
+            r"elestir\w*|sikayet\w*|maalesef\b|yazik\b|uzucu\b|uzuldum\b|korkuyor\w*|"
+            r"baski\b|skandal\w*|rezalet\w*|bozuk\b|calismiyor\b|hayal kirikligi|"
+            r"sacma\w*|suphe(?:li|m)?\b|abartil\w*|istikrarsiz\w*|kaos\b|magdur\w*|"
+            # English concern, critique, friction & risk cues
+            r"worr(?:y|ied|ies|ying)\b|concern(?:ed|s|ing)?\b|problem(?:s|atic)?\b|"
+            r"broken\b|terrible\b|awful\b|horrible\b|overpriced\b|expensive\b|dangerous\b|"
+            r"disappoint(?:ed|ing|ment)\b|critici(?:sm|ze|zed|zing)\b|critique\b|"
+            r"frustrat(?:ed|ing|ion)\b|unfortunately\b|mistake(?:s)?\b|blunder\b|"
+            r"unacceptable\b|scam\b|unsafe\b|flaw(?:ed|s)?\b|complaint(?:s)?\b|"
+            r"worse\b|worst\b|skeptic(?:al)?\b|doubt(?:s|ful)?\b|"
+            r"overrated\b|overhyped\b|too early\b|rushed\b|inconsistent\b|"
+            r"struggl(?:e|ed|es|ing)\b|crashed\b|spun out\b|unfair\b|controvers(?:y|ial)\b|"
+            r"chaos\b|chaotic\b|disaster\b|shame\b|annoy(?:ed|ing)\b|afraid\b|risky\b"
+            r")\b"
+        ),
+    ),
+    (
+        "positive_support",
+        re.compile(
+            r"\b(?:"
+            # Turkish positive, appreciation & endorsement cues (excluding neutral wire verbs like 'kazandi'!)
+            r"harika\b|super\b|mukemmel\b|muhtesem\b|sahane\b|etkileyici\b|inanilmaz\b|"
+            r"olaganustu\b|cok iyi\b|cok guzel\b|gayet iyi\b|basarili\b|buyuk basari\b|"
+            r"hak etti\w*|tebrik\w*|alkis\w*|gurur\w*|destekliyor\w*|umut verici\b|umutlu\w*|"
+            r"sevindim\b|bayildim\b|begendim\b|begeniyorum\b|memnun\w*|faydali\b|yararli\b|"
+            r"tesekkur\w*|helal olsun\b|bravo\b|keyifli\b|heyecan verici\b|"
+            r"gelecek vaat\b|yetenekli\b|efsane\b|"
+            # English positive, appreciation & endorsement cues
+            r"great\b|awesome\b|amazing\b|love(?:d|s)?\b|impressive\b|impressed\b|"
+            r"congrat(?:s|ulations)\b|proud\b|excited\b|exciting\b|helpful\b|excellent\b|"
+            r"promising\b|glad\b|fantastic\b|brilliant\b|wonderful\b|thank(?:s|ful)\b|"
+            r"appreciate\b|well done\b|enjoy(?:ed|able)\b|incredible\b|unbelievable\b|"
+            r"superb\b|stellar\b|phenomenal\b|deserved\b|deserves\b|huge fan\b|"
+            r"masterclass\b|goat\b|talent(?:ed)?\b|future champion\b|outstanding\b|remarkable\b"
+            r")\b"
+        ),
+    ),
+)
+
+
+def classify_hissiyat_dimensions(text: str) -> list[str]:
+    """Return matching Hissiyat dimensions for one anonymized text (multi-label, TR+EN)."""
+    folded = _bilingual_fold(text)
+    return [dim_id for dim_id, pattern in _HISSIYAT_RULES if pattern.search(folded)]
+
+
+def hissiyat_profile(texts: Sequence[str]) -> dict:
+    """Compute a 4-dimension bilingual Hissiyat profile over anonymized texts (no single fake sentiment score)."""
+    counts = {dim_id: 0 for dim_id, _ in _HISSIYAT_RULES}
+    unclassified = 0
+    for text in texts:
+        matched = classify_hissiyat_dimensions(text)
+        if not matched:
+            unclassified += 1
+        for dim_id in matched:
+            counts[dim_id] += 1
+    total = len(texts)
+    dimensions = [
+        {
+            "id": dim_id,
+            "count": counts[dim_id],
+            "share_percent": round(counts[dim_id] / total * 100, 1) if total > 0 else 0.0,
+        }
+        for dim_id, _ in _HISSIYAT_RULES
+    ]
+    neutral_pct = round(unclassified / total * 100, 1) if total > 0 else 0.0
+    return {
+        "total_analyzed": total,
+        "multi_label": True,
+        "unclassified_count": unclassified,
+        "neutral_informational_count": unclassified,
+        "neutral_informational_percent": neutral_pct,
+        "dimensions": dimensions,
+    }

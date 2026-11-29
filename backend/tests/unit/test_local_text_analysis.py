@@ -51,7 +51,7 @@ def test_both_domains_and_group_counts_are_deterministic(client, collection, k):
     for group in result["groups"]:
         assert group["size"] > 0
         assert set(group) == {"size", "keywords"}
-        assert set(group["keywords"]) <= DISPLAY_TERMS
+        assert all(isinstance(word, str) and len(word) >= 3 and "@" not in word for word in group["keywords"])
 
 
 def test_replacing_texts_changes_groups_with_the_same_number_of_inputs():
@@ -207,7 +207,10 @@ def test_method_modes_use_the_same_submission_and_are_deterministic(client, coll
         for method in result["methods"].values():
             assert len(method["groups"]) == k
             assert sum(group["size"] for group in method["groups"]) + method["unassigned"] == len(texts)
-            assert all(set(group["keywords"]) <= DISPLAY_TERMS for group in method["groups"])
+            assert all(
+                all(isinstance(word, str) and len(word) >= 3 and "@" not in word for word in group["keywords"])
+                for group in method["groups"]
+            )
 
 
 def test_comparison_excludes_nmf_unassigned_texts(client):

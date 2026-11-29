@@ -15,6 +15,8 @@ import {ExploreReferenceDetails} from './trends-csv-results';
 import {TrendPlot} from './trend-plot';
 import {EventAnalystPanel} from './event-analyst';
 import {WikiArticleSelection} from './wiki-article-selection';
+import {WikiEditBurstStrip} from './wiki-edit-burst';
+import {discourseFollowUpHref, liveDiscourseCopy} from '@/lib/live-discourse';
 
 type FilePreview = {bytes: ArrayBuffer; text: string; info: ReturnType<typeof inspectTrendsCsv>};
 const countries = Array.from({length: 676}, (_, index) =>
@@ -330,6 +332,15 @@ export function CrossStudyResult({runId, scope, data}: {runId: string; scope: Cr
           : `${number.format(point.value)} ${chart.unit}`}</p>
       </figure>;
     })}
+    <WikiEditBurstStrip
+      activity={data.wiki.edit_activity}
+      articleTitle={data.wiki.title}
+      activeDate={selected.date}
+      onSelectDate={iso => {
+        const idx = data.wiki.points.findIndex(p => p.date.slice(0, 10) === iso);
+        if (idx >= 0) setActive(idx);
+      }}
+    />
     <EventAnalystPanel
       runId={runId}
       activeDate={selected.date}
@@ -342,5 +353,14 @@ export function CrossStudyResult({runId, scope, data}: {runId: string; scope: Cr
       peakLag={data.peak_lag}
       triggerDate={trigger}
     />
+    <aside className="product-result-card discourse-followup-callout">
+      <div>
+        <strong>{liveDiscourseCopy[language].followUpButton}</strong>
+        <p className="result-chart-note">{liveDiscourseCopy[language].followUpHint}</p>
+      </div>
+      <Link className="entry-action" href={discourseFollowUpHref(scope.explore.term, data.wiki.edition, data.wiki.title)}>
+        {liveDiscourseCopy[language].run}
+      </Link>
+    </aside>
   </ResearchResultLayout>;
 }

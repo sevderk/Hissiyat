@@ -86,6 +86,19 @@ ABSTAIN_COPY = {
     },
 }
 
+PLATEAU_ABSTAIN_COPY = {
+    "tr": {
+        "headline": "Çok günlük görüntüleme platosu — eşzamanlı haber veya düzenleme artışı saptanmadı",
+        "summary": "Seçilen tarih çok günlük yüksek bir görüntüleme platosunun içinde yer alıyor; ancak bu pencerede ne doğrulanmış bir son dakika haberi ne de maddede eşzamanlı bir düzenleme hareketliliği saptandı. Bu örüntü tekil bir haber olayından ziyade platform yönlendirmesi, uygulama ön-yüklemesi veya otomatik/bot trafik artışına işaret edebilir.",
+        "uncertainty": "Çok günlük kutu tipi (boxcar) görüntüleme platoları Wikipedia'da sıklıkla mobil uygulama, arama motoru bilgi kartı veya otomatik istemci trafiğinden kaynaklanabilir.",
+    },
+    "en": {
+        "headline": "Sustained multi-day view plateau — no concurrent news or edit burst found",
+        "summary": "The selected date sits inside a sustained multi-day pageview plateau with minimal concurrent Wikipedia edits and no corroborated breaking news in open sources. This pattern resembles platform referral, app prefetch, or automated/bot traffic rather than a single breaking event.",
+        "uncertainty": "Sustained boxcar-shaped Wikipedia pageview plateaus with near-zero editorial activity often reflect automated client, knowledge-panel, or app traffic rather than organic news-driven reading.",
+    },
+}
+
 
 def _clean_text(value: object, max_len: int = 600) -> str:
     if not isinstance(value, str):
@@ -458,11 +471,13 @@ def verify_event_analysis(
                 follow_ups.append({"label": label, "rationale": rationale})
 
     abstained = bool(raw_output.get("abstained")) or len(evidence_by_id) == 0 or len(verified_hypotheses) == 0
+    is_low_edit_plateau = bool((series_facts.get("wiki_edit_context") or {}).get("sustained_plateau_low_edits"))
     if abstained:
         verified_hypotheses = []
-        headline = ABSTAIN_COPY[lang]["headline"]
-        summary = ABSTAIN_COPY[lang]["summary"]
-        uncertainty_note = uncertainty_note or ABSTAIN_COPY[lang]["uncertainty"]
+        template = PLATEAU_ABSTAIN_COPY[lang] if is_low_edit_plateau else ABSTAIN_COPY[lang]
+        headline = template["headline"]
+        summary = template["summary"]
+        uncertainty_note = uncertainty_note or template["uncertainty"]
     else:
         if not headline:
             headline = verified_hypotheses[0]["claim"][:140]

@@ -36,11 +36,12 @@ test('workspace TR/EN message catalogs include Gemini error messages', () => {
   }
 });
 
-test('workspace API proxy uses protocol v9, 50s analyst timeout, and forwards Gemini capabilities', () => {
+test('workspace API proxy uses protocol v10, 50s analyst timeout, and forwards Gemini capabilities', () => {
   const routeSrc = readFileSync(new URL('../src/app/api/research/[...workspace]/route.ts', import.meta.url), 'utf8');
-  assert.ok(routeSrc.includes("workspaceProtocol = 'research-workspace-v9'"));
+  assert.ok(routeSrc.includes("workspaceProtocol = 'research-workspace-v10'"));
   assert.ok(routeSrc.includes('explain-date'));
   assert.ok(routeSrc.includes('ai-brief'));
+  assert.ok(routeSrc.includes('discourse-brief'));
   assert.ok(routeSrc.includes('50000'));
   assert.ok(routeSrc.includes('gemini_api_configured'));
   assert.ok(routeSrc.includes('gemini_model'));

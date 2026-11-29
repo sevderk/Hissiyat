@@ -27,7 +27,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v9"
+WORKSPACE_PROTOCOL = "research-workspace-v10"
 
 
 def valid_question(value):
@@ -43,7 +43,7 @@ class Input(BaseModel):
 class StartDraft(Input):
     source: Literal[
         "explore", "trends", "simulation", "text", "trends_simulation",
-        "trends_related", "wiki_pageviews", "wiki_explore", "wiki_trends",
+        "trends_related", "wiki_pageviews", "wiki_explore", "wiki_trends", "discourse",
     ]
 
 
@@ -174,11 +174,58 @@ class WikiTrendsScope(Input):
         return self.wiki.second_title is None
 
 
+DiscourseSourceLiteral = Literal["bluesky", "mastodon", "lemmy", "hackernews", "wikimedia_talk"]
+
+
+class DiscourseScope(Input):
+    source: Literal["discourse"]
+    query: str = Field(min_length=2, max_length=120)
+    language: Literal["tr", "en"] = "tr"
+    sources: list[DiscourseSourceLiteral] = Field(min_length=1, max_length=5)
+    wiki_title: str | None = Field(default=None, min_length=1, max_length=200)
+    question: str | None = Field(default=None, min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
+    _validate_question = field_validator("question")(valid_question)
+
+    @field_validator("query")
+    @classmethod
+    def check_query(cls, value: str) -> str:
+        import unicodedata
+
+        cleaned = " ".join(unicodedata.normalize("NFC", value).split())
+        if (not 2 <= len(cleaned) <= 120 or not any(ch.isalnum() for ch in cleaned)
+                or any(unicodedata.category(ch).startswith("C") for ch in cleaned)):
+            raise ValueError("invalid_discourse_query")
+        return cleaned
+
+    @field_validator("wiki_title")
+    @classmethod
+    def check_wiki_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        import unicodedata
+
+        cleaned = " ".join(unicodedata.normalize("NFC", value).replace("_", " ").split())
+        if not cleaned:
+            return None
+        if (len(cleaned) > 200 or "://" in cleaned
+                or any(ch in "#<>[]{}|" or unicodedata.category(ch).startswith("C") for ch in cleaned)):
+            raise ValueError("invalid_article_title")
+        return cleaned
+
+    @field_validator("sources")
+    @classmethod
+    def unique_sources(cls, value: list[DiscourseSourceLiteral]):
+        deduped = list(dict.fromkeys(value))
+        if not deduped:
+            raise ValueError("discourse_source_required")
+        return deduped
+
+
 class UpdateDraft(Input):
     version: int = Field(ge=1)
     scope: (
         ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope
-        | RelatedScope | WikiPageviewScope | CrossScope | WikiTrendsScope
+        | RelatedScope | WikiPageviewScope | CrossScope | WikiTrendsScope | DiscourseScope
     ) = Field(discriminator="source")
 
 
@@ -276,6 +323,10 @@ class ExplainDateInput(Input):
 
 
 class AiBriefInput(Input):
+    language: Literal["tr", "en"] = "tr"
+
+
+class DiscourseBriefInput(Input):
     language: Literal["tr", "en"] = "tr"
 
 

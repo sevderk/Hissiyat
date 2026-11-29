@@ -22,6 +22,8 @@ import {CrossStudyResult} from './cross-study';
 import {crossCopy} from '@/lib/cross-study';
 import {LiveTrendsResultView, WikiTrendsResultView} from './trends-live';
 import {liveTrendsCopy} from '@/lib/trends-live';
+import {LiveDiscourseResultView} from './live-discourse';
+import {liveDiscourseCopy} from '@/lib/live-discourse';
 
 const historyCopy = {
   tr: {saved: 'Kalıcı olarak kaydedildi', temporary: 'Geçici sonuç', save: 'Yerel geçmişe kaydet',
@@ -68,6 +70,7 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
           <p className="entry-meta">{item.source === 'wiki_pageviews' ? wikiCopy[locale === 'tr' ? 'tr' : 'en'].source
             : item.source === 'wiki_explore' ? crossCopy[language].title
             : item.source === 'wiki_trends' ? liveTrendsCopy[language].wikiCross.badge
+            : item.source === 'discourse' ? liveDiscourseCopy[language].badge
             : item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV'
             : item.source === 'trends_simulation' || item.fictional ? trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'].fiction
             : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
@@ -203,7 +206,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
   }
 
   const evidence = (run?.evidence ?? []).map(projectEvidencePackage).filter((item): item is EvidencePackage => Boolean(item));
-  const saveable = run?.status === 'completed' && !run.fictional && ['wiki_explore', 'explore', 'wiki_pageviews', 'trends', 'wiki_trends'].includes(run.source);
+  const saveable = run?.status === 'completed' && !run.fictional && ['wiki_explore', 'explore', 'wiki_pageviews', 'trends', 'wiki_trends', 'discourse'].includes(run.source);
   const simulation = run?.result?.kind === 'simulation' && run.scope.source === 'simulation' ? projectResearchResult(run.result.data) : null;
   const localSimulation = simulation?.scope.source === 'lemmy_fixture' && run?.scope.source === 'simulation'
     && simulation.scope.query === run.scope.term && simulation.scope.content === run.scope.content && simulation.scope.mode === run.scope.mode ? simulation : null;
@@ -214,7 +217,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     && item.facts.find(fact => fact.metric === 'sample')?.values.selected === localSimulation.records.length);
   return <>
     <Link className="entry-link entry-back" href="/results">← {copy.backResults}</Link>
-    <header className="entry-title result-page-title">{run?.result?.kind !== 'wiki_explore' && run?.result?.kind !== 'wiki_trends' && <h1>{copy.requestTitle}</h1>}
+    <header className="entry-title result-page-title">{run?.result?.kind !== 'wiki_explore' && run?.result?.kind !== 'wiki_trends' && run?.result?.kind !== 'discourse' && <h1>{copy.requestTitle}</h1>}
       {run && <p>{copy.expires.replace('{date}', formatTimestamp(run.expires_at, locale))}</p>}
     </header>
     {error && <p className="study-error" role="alert">{workspaceMessage(copy, error)}</p>}
@@ -244,6 +247,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
         <CrossStudyResult key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'wiki_trends' && run.scope.source === 'wiki_trends' &&
         <WikiTrendsResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
+      {run.result.kind === 'discourse' && run.scope.source === 'discourse' &&
+        <LiveDiscourseResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&
         <TrendsStudyResultView scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'simulation' && (localSimulation && simulationEvidence

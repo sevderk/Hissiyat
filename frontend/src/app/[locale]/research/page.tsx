@@ -16,29 +16,44 @@ import {loadCivilArchive} from '@/lib/civil-archive-server';
 import {TrendsWorkbench} from '@/components/trends-workbench';
 import {modes} from '@/lib/trends-study';
 import {crossCopy} from '@/lib/cross-study';
+import {liveDiscourseCopy} from '@/lib/live-discourse';
 import {isResearchMethod} from '@/lib/research-journey-scope';
 
 export default async function ResearchPage({params, searchParams}: {
   params: Promise<{locale: string}>;
-  searchParams: Promise<{question?: string | string[]; preset?: string | string[]; collection?: string | string[]; mode?: string | string[]}>;
+  searchParams: Promise<{
+    question?: string | string[];
+    preset?: string | string[];
+    collection?: string | string[];
+    mode?: string | string[];
+    topic?: string | string[];
+    lang?: string | string[];
+    wiki?: string | string[];
+  }>;
 }) {
   const {locale} = await params;
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
-  const {question, preset, collection, mode} = await searchParams;
+  const {question, preset, collection, mode, topic, lang, wiki} = await searchParams;
   const copy = researchCopy[locale];
   const requestHeaders = await headers();
   if (isResearchMethod(preset) || preset === 'trends' || preset === 'text') {
     const local = isLocalCatalogRequest(requestHeaders);
-    const {TopicResearch: topic, Product, ResultPresentation} = await getMessages();
+    const {TopicResearch: topicMsg, Product, ResultPresentation} = await getMessages();
+    const discoursePrefill = preset === 'discourse' ? {
+      topic: typeof topic === 'string' ? topic.slice(0, 120) : undefined,
+      lang: (lang === 'tr' ? 'tr' : lang === 'en' ? 'en' : undefined) as 'tr' | 'en' | undefined,
+      wiki: typeof wiki === 'string' ? wiki.slice(0, 200) : undefined,
+    } : undefined;
     return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
       {!isResearchMethod(preset) && <Link className="entry-link entry-back" href={preset === 'text' ? '/research?question=text' : '/research?question=interest'}>
         ← {preset === 'text' ? copy.questions.text.label : copy.research.importCrumb}
       </Link>}
-      {local ? <NextIntlClientProvider messages={{TopicResearch: topic, Product, ResultPresentation}}>
-        {isResearchMethod(preset) ? <ResearchJourney preset={preset} /> :
+      {local ? <NextIntlClientProvider messages={{TopicResearch: topicMsg, Product, ResultPresentation}}>
+        {isResearchMethod(preset) ? <ResearchJourney preset={preset} discoursePrefill={discoursePrefill} /> :
           <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]} preparedCivil={preset === 'text' && collection === 'civil'} />}
       </NextIntlClientProvider> : <header className="entry-title"><h1>{preset === 'cross' ? crossCopy[locale].title
+        : preset === 'discourse' ? liveDiscourseCopy[locale].title
         : preset === 'trends-live' || preset === 'wiki-trends' ? copy.sources.trends.title
         : copy.sources[preset === 'wiki-compare' ? 'pageviews' : preset].title}</h1><p>{copy.research.readOnly}</p></header>}
     </main>;

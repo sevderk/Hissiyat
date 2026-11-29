@@ -186,6 +186,52 @@ def test_saved_history_persists_live_trends_and_wiki_trends_without_raw_dumps(co
     assert history(IsolatedStore(), owner, "delete", wiki_trends_id)
 
 
+def test_saved_history_persists_discourse_aggregates_and_strips_raw_excerpts(connection):
+    class TestConnection:
+        begin = staticmethod(connection.begin_nested)
+        execute = staticmethod(connection.execute)
+
+    class IsolatedStore:
+        @contextmanager
+        def connection(self):
+            yield TestConnection()
+
+    owner = owner_hash("f" * 64)
+    run_id = "9" * 32
+    discourse_run = {
+        "source": "discourse",
+        "status": "completed",
+        "id": run_id,
+        "scope": {"source": "discourse", "query": "yapay zeka", "language": "tr", "sources": ["bluesky", "wikimedia_talk"]},
+        "result": {"kind": "discourse", "data": {
+            "query": "yapay zeka",
+            "language": "tr",
+            "sample_size": 5,
+            "sources_requested": ["bluesky", "wikimedia_talk"],
+            "sources_active": ["bluesky"],
+            "source_counts": {"bluesky": 5, "wikimedia_talk": 0},
+            "hissiyat_profile": {"total_analyzed": 5, "multi_label": True, "unclassified_count": 1, "dimensions": []},
+            "themes": [{"id": "theme-1", "label": "gizlilik · eğitim", "size": 5, "share_percent": 100.0, "keywords": ["gizlilik"]}],
+            "top_keywords": [{"term": "gizlilik", "doc_count": 3}],
+            "excerpts": [{"id": "P1", "source": "bluesky", "published_at": "2026-11-02T10:00:00+00:00",
+                          "dimensions": ["experience"], "excerpt": "SECRET_THIRD_PARTY_TEXT_MUST_NEVER_BE_STORED"}],
+            "excerpts_stripped_on_save": False,
+            "caveat": "N=5 anonymized sample.",
+            "collected_at": "2026-11-02T12:00:00+00:00",
+        }},
+        "created_at": "2026-11-26T12:00:00+00:00",
+    }
+    saved = history(IsolatedStore(), owner, "save", run_id, discourse_run)
+    reopened = history(IsolatedStore(), owner, "read", run_id)
+    assert reopened == saved
+    assert reopened["result"]["data"]["sample_size"] == 5
+    assert reopened["result"]["data"]["excerpts"] == []
+    assert reopened["result"]["data"]["excerpts_stripped_on_save"] is True
+    raw_row = connection.execute(select(table.c.snapshot).where(table.c.run_id == run_id)).scalar_one()
+    assert "SECRET_THIRD_PARTY_TEXT_MUST_NEVER_BE_STORED" not in json.dumps(raw_row)
+    assert history(IsolatedStore(), owner, "delete", run_id)
+
+
 def test_real_driver_destination_uses_published_endpoint_not_container_port(connection):
     settings = migration_settings("test")
     validate_connection_target(connection, settings)

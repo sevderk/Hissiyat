@@ -5,11 +5,23 @@ export type WikiPageviewScope = {
   question?: string | null;
 };
 
+export type WikiEditActivity = {
+  total_edits: number;
+  active_days: number;
+  peak_day: string | null;
+  peak_edits: number;
+  mean_daily_edits: number;
+  peak_ratio: number;
+  truncated: boolean;
+  daily: {date: string; edits: number}[];
+};
+
 export type WikiPageviewResult = {
   source: 'wikimedia_analytics'; measurement: 'article_pageviews'; edition: WikiPageviewScope['edition'];
   requested_title: string; title: string; page_id: number; start: string; end: string;
   access: 'all-access'; agent: 'user'; article_url: string; api_url: string; points: TrendPoint[];
   summary: {total: number; observed_days: number; missing_days: number; peak_views: number; peak_day: string; peak_ties: number};
+  edit_activity?: WikiEditActivity | null;
 };
 export type WikiArticle = Pick<WikiPageviewResult, 'title' | 'requested_title' | 'article_url' | 'page_id'> & {description?: string};
 export type WikiField = 'title' | 'second_title';

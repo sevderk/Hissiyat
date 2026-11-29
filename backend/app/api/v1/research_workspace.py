@@ -18,6 +18,7 @@ from app.core.cross_study import compare_sources, compare_wiki_trends, cross_csv
 from app.core.event_analyst import (
     AnalystError, GeminiEventAnalystProvider, explain_run_date, generate_run_brief, get_cached_gemini_model,
 )
+from app.core.live_discourse import collect_live_discourse, generate_discourse_brief
 from app.core.local_interpretation import InterpretationError, MODEL_ALIAS, PROMPT_VERSION, generate_interpretation, require_v2_plan
 from app.core.research import ResearchError, run_research
 from app.core.research_evidence import EvidencePackage, build_evidence
@@ -25,8 +26,8 @@ from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
     MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, AiBriefInput, CivilPilotClaim, CrossScope,
-    ExplainDateInput, ExploreScope, OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun,
-    UpdateDraft, WikiPreview, WikiTrendsScope, retire_run, timestamp,
+    DiscourseBriefInput, DiscourseScope, ExplainDateInput, ExploreScope, OfficialScope, PreviewText, SimulationScope,
+    StartDraft, StartRun, UpdateDraft, WikiPreview, WikiTrendsScope, retire_run, timestamp,
 )
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
@@ -391,12 +392,12 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             analysis = analyze_series([item["points"] for item in data["series"]], "explore_index_points", data["interval"], labels=labels)
         elif isinstance(scope, CrossScope):
             csv_points, evidence = cross_csv(scope, csv)
-            wiki = await asyncio.to_thread(run_wiki_pageviews, scope.wiki, wiki_preview)
+            wiki = await asyncio.to_thread(run_wiki_pageviews, scope.wiki, wiki_preview, include_edits=True)
             combined = compare_sources(wiki, csv_points)
             result = {"kind": "wiki_explore", "data": {**combined, "resolved_at": wiki_preview["resolved_at"],
                       "collected_at": timestamp(time())}}
         elif isinstance(scope, WikiTrendsScope):
-            wiki = await asyncio.to_thread(run_wiki_pageviews, scope.wiki, wiki_preview)
+            wiki = await asyncio.to_thread(run_wiki_pageviews, scope.wiki, wiki_preview, include_edits=True)
             trends = await asyncio.to_thread(
                 run_live_trends_graph, [scope.term], scope.geography,
                 scope.wiki.start[:7], scope.wiki.end[:7], key,
@@ -405,6 +406,16 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             combined = compare_wiki_trends(wiki, trends)
             result = {"kind": "wiki_trends", "data": {**combined, "resolved_at": wiki_preview["resolved_at"],
                       "collected_at": timestamp(time())}}
+            evidence = []
+        elif isinstance(scope, DiscourseScope):
+            discourse_data = await asyncio.to_thread(
+                collect_live_discourse,
+                scope.query,
+                scope.language,
+                list(scope.sources),
+                wiki_title=scope.wiki_title,
+            )
+            result = {"kind": "discourse", "data": discourse_data}
             evidence = []
         elif isinstance(scope, TextScope):
             response = await bounded_text(request.app.state, lambda: analyze_text_study(scope, text))
@@ -423,7 +434,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             result = {"kind": "trends_simulation", "data": simulate_trends_study(scope)}
             evidence = []
         elif isinstance(scope, WikiPageviewScope):
-            response = await asyncio.to_thread(run_wiki_pageviews, scope, wiki_preview)
+            response = await asyncio.to_thread(run_wiki_pageviews, scope, wiki_preview, include_edits=True)
             result = {"kind": "wiki_comparison" if scope.second_title else "wiki_pageviews", "data": response}
             lines = response["articles"] if scope.second_title else [response]
             labels = [item.get("title", "") for item in lines]
@@ -444,7 +455,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             result = {"kind": "trends", "data": data,
                       "profile": "fictional-v1beta-graph" if workspace.fixture_transport is not None else "live-v1beta-graph"}
             evidence = []
-        sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope, CrossScope, WikiTrendsScope))
+        sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope, CrossScope, WikiTrendsScope, DiscourseScope))
                       else any(summary.observed >= 2 for summary in csv.summaries) if isinstance(scope, ExploreScope)
                       else response["status"] == "completed" if isinstance(scope, TextScope)
                       else bool(response["matches"]) if isinstance(scope, RelatedScope)
@@ -601,6 +612,8 @@ def run_title(run):
             titles = [article["title"] for article in result.get("articles", ())]
             return " / ".join(titles or [scope["title"], scope["second_title"]])
         return result.get("title", scope["title"])
+    if run["source"] == "discourse":
+        return scope["query"]
     return scope.get("term", scope.get("title"))
 
 
@@ -955,6 +968,43 @@ async def ai_brief(request: Request, run_id: str):
     except AnalystError as error:
         return problem(error.status, error.code)
     if session is not None and result.get("ai_status") in ("verified", "abstained"):
+        session.event_analyses.setdefault(run_id, {})[cache_key] = result
+    return reply(200, {**result, "cached": False})
+
+
+@router.post("/runs/{run_id}/discourse-brief")
+async def discourse_brief(request: Request, run_id: str):
+    _, session = access(request)
+    if not IDENTIFIER.fullmatch(run_id):
+        return problem(404, "not_found")
+    try:
+        payload = await read_input(request, DiscourseBriefInput, 512)
+    except ValueError as error:
+        return invalid(error)
+    run = session.runs.get(run_id) if session else None
+    if run is None and history_owner(request) and request.app.state.settings.workspace_persistence:
+        try:
+            run = await stored(request, "read", run_id)
+        except HistoryError as error:
+            return history_problem(error)
+    if run is None:
+        return problem(404, "not_found")
+    if run.get("status") != "completed" or run.get("source") != "discourse" or not run.get("result"):
+        return problem(422, "interpretation_not_supported")
+    provider, provider_error = event_analyst_provider(request)
+    cache_key = ("discourse_brief", payload.language, provider.model if provider else "no_key")
+    if session is not None and provider_error is None:
+        cached = session.event_analyses.get(run_id, {}).get(cache_key)
+        if cached is not None:
+            return reply(200, {**cached, "cached": True})
+    try:
+        kwargs = {"provider": provider}
+        if provider_error is not None:
+            kwargs["provider_error"] = provider_error
+        result = await asyncio.to_thread(generate_discourse_brief, run, payload.language, **kwargs)
+    except AnalystError as error:
+        return problem(error.status, error.code)
+    if session is not None and result.get("ai_status") == "verified":
         session.event_analyses.setdefault(run_id, {})[cache_key] = result
     return reply(200, {**result, "cached": False})
 

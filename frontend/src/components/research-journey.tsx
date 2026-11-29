@@ -4,6 +4,7 @@ import {useState, useSyncExternalStore} from 'react';
 import {useLocale} from 'next-intl';
 import {CrossStudyForm} from './cross-study';
 import {ExploreStudyForm} from './explore-study-form';
+import {LiveDiscourseForm, type DiscoursePrefill} from './live-discourse';
 import {LiveTrendsForm, WikiTrendsForm} from './trends-live';
 import {WikiPageviewsForm} from './wiki-pageviews';
 import {isResearchMethod, readJourneyInput, researchMethods, type JourneyInput, type ResearchMethod} from '@/lib/research-journey-scope';
@@ -20,14 +21,16 @@ const copy = {
       'wiki-compare': 'İki Wikipedia makalesi',
       'trends-live': 'Google Trends API (Canlı)',
       'wiki-trends': 'Wikipedia + Google Trends API',
+      discourse: 'Canlı İnsan Söylemi (Hissiyat)',
       explore: 'Google Trends CSV',
       cross: 'Wikipedia + Google Trends CSV',
     },
     notes: {
-      pageviews: 'Bir makalenin günlük görüntülemeleri.',
-      'wiki-compare': 'Aynı günlerde iki makalenin görüntülemeleri.',
+      pageviews: 'Bir makalenin günlük görüntülemeleri ve düzenleme hareketliliği.',
+      'wiki-compare': 'Aynı günlerde iki makalenin görüntülemeleri ve düzenleme hareketliliği.',
       'trends-live': 'Resmî Google Trends Research API üzerinden bir veya iki arama teriminin canlı grafiği.',
       'wiki-trends': 'CSV indirmeden bir Wikipedia makalesi ile canlı Google Trends API arama ilgisini birlikte inceleyin.',
+      discourse: 'Bluesky, Wikipedia Tartışma ve Lemmy üzerindeki kamuya açık söylemi 4 boyutlu Hissiyat profili ve temalarla inceleyin.',
       explore: 'Bir Keşfet CSV dosyası gerekli.',
       cross: 'Bir makale ve aynı konuyu araştırmak için uygun bir Keşfet CSV dosyası gerekli.',
     },
@@ -43,14 +46,16 @@ const copy = {
       'wiki-compare': 'Two Wikipedia articles',
       'trends-live': 'Google Trends API (Live)',
       'wiki-trends': 'Wikipedia + Live Trends API',
+      discourse: 'Live Public Discourse (Hissiyat)',
       explore: 'Google Trends CSV',
       cross: 'Wikipedia + Explore CSV',
     },
     notes: {
-      pageviews: 'Daily views for one article.',
-      'wiki-compare': 'Views for two articles on the same dates.',
+      pageviews: 'Daily views and editorial edit bursts for one article.',
+      'wiki-compare': 'Views and edit activity for two articles on the same dates.',
       'trends-live': 'Live search-interest graph for one or two terms via Google Trends Research API.',
       'wiki-trends': 'Compare a Wikipedia article directly against live Google Trends API search interest—no CSV export needed.',
+      discourse: 'Inspect live public discourse across Bluesky, Wikipedia Talk, and Lemmy with a 4-dimension Hissiyat profile and themes.',
       explore: 'Requires a matching Explore CSV file.',
       cross: 'Requires an article and an Explore CSV file suitable for studying the same topic.',
     },
@@ -79,7 +84,7 @@ function patchInput(update: Partial<JourneyInput>) {
   window.dispatchEvent(new Event(storageKey));
 }
 
-export function ResearchJourney({preset}: {preset?: ResearchMethod}) {
+export function ResearchJourney({preset, discoursePrefill}: {preset?: ResearchMethod; discoursePrefill?: DiscoursePrefill}) {
   const language = useLocale() === 'tr' ? 'tr' : 'en';
   const text = copy[language];
   const [method, setMethod] = useState<ResearchMethod | undefined>(preset);
@@ -104,6 +109,11 @@ export function ResearchJourney({preset}: {preset?: ResearchMethod}) {
     const url = new URL(window.location.href);
     url.searchParams.set('preset', value);
     url.searchParams.delete('question');
+    if (value !== 'discourse') {
+      url.searchParams.delete('topic');
+      url.searchParams.delete('lang');
+      url.searchParams.delete('wiki');
+    }
     url.hash = '';
     window.history.replaceState(null, '', url.pathname + url.search);
   }
@@ -132,6 +142,9 @@ export function ResearchJourney({preset}: {preset?: ResearchMethod}) {
     </div>}
     {visited.includes('wiki-trends') && <div hidden={method !== 'wiki-trends'}>
       <WikiTrendsForm journey={journey} active={method === 'wiki-trends'} />
+    </div>}
+    {visited.includes('discourse') && <div hidden={method !== 'discourse'}>
+      <LiveDiscourseForm journey={journey} active={method === 'discourse'} prefill={discoursePrefill} />
     </div>}
     {visited.includes('explore') && <div hidden={method !== 'explore'}>
       <ExploreStudyForm journey={journey} active={method === 'explore'} />

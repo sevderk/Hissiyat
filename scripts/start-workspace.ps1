@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v9'
+$protocol = 'research-workspace-v10'
 $buildVersion = $protocol.Split('-')[-1]
 if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
     throw 'Web, API and model ports must be different.'
@@ -181,7 +181,7 @@ $caps = & $getApiWorkspace
 $trendsFlag = if ($caps.trends_api_configured) { 'ready' } else { 'not configured' }
 $geminiFlag = if ($caps.gemini_api_configured) { "ready ($($caps.gemini_model))" } else { 'not configured' }
 Write-Host "Live API status: Google Trends API = $trendsFlag | Gemini AI Event Analyst = $geminiFlag"
-Write-Host 'Wikimedia pageviews, Live Google Trends API (HISSIYAT_GOOGLE_TRENDS_API_KEY), AI Event Analyst (HISSIYAT_GEMINI_API_KEY), Trends CSV and cross-source research are available.'
+Write-Host 'Wikimedia pageviews & edit bursts, Live Google Trends API (HISSIYAT_GOOGLE_TRENDS_API_KEY), AI Event Analyst (HISSIYAT_GEMINI_API_KEY), Live Public Discourse (Bluesky, Wikipedia Talk, Lemmy), Trends CSV and cross-source research are available.'
 if ($PersistentHistory) {
     # Probe an empty, random history owner with a read-only request. The runs
     # route checks the actual history table even if generic readiness is green.

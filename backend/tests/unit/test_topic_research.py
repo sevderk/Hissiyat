@@ -154,12 +154,11 @@ def client(approval=None, environment="development", flag="1", peer="127.0.0.1",
     return TestClient(create_app(settings), base_url="http://127.0.0.1:8056", client=(peer, 50000))
 
 
-def test_preview_and_one_shot_permission(monkeypatch):
+def test_preview_and_loopback_guards_for_unlocked_bluesky(monkeypatch):
     adapter = MagicMock(return_value=[post()])
     monkeypatch.setattr(research, "fetch_bluesky", adapter)
     request = {**SCOPE, "mode": "event"}
-    with client(SecretStr(json.dumps(request))) as local:
-        assert local.post(ENDPOINT, json=SCOPE, headers=HEADERS).json() == {"code": "approval_required"}
+    with client() as local:
         assert local.post(ENDPOINT, json=request, headers={**HEADERS, "Origin": "https://example.invalid"}).status_code == 404
         assert local.post(ENDPOINT, json=request).status_code == 404
         assert local.post(ENDPOINT + "?query=fictional", json=request, headers=HEADERS).status_code == 400
@@ -168,19 +167,18 @@ def test_preview_and_one_shot_permission(monkeypatch):
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store" and "set-cookie" not in response.headers
         assert MARKER not in response.text
-        assert local.post(ENDPOINT, json=request, headers=HEADERS).status_code == 403
         assert ENDPOINT not in local.get("/openapi.json").json()["paths"]
     adapter.assert_called_once_with(scope(mode="event"))
 
 
-def test_failed_attempt_consumes_approval_and_oversize_does_not(monkeypatch):
+def test_rate_limit_propagates_and_oversize_does_not_call_adapter(monkeypatch):
     adapter = MagicMock(side_effect=research.ResearchError("rate_limited", 429))
     monkeypatch.setattr(research, "fetch_bluesky", adapter)
-    with client(SecretStr(json.dumps(SCOPE))) as local:
+    with client() as local:
         response = local.post(ENDPOINT, json={**SCOPE, "query": "a" * 4100}, headers=HEADERS)
         assert response.status_code == 413
+        adapter.assert_not_called()
         assert local.post(ENDPOINT, json=SCOPE, headers=HEADERS).json() == {"code": "rate_limited"}
-        assert local.post(ENDPOINT, json=SCOPE, headers=HEADERS).status_code == 403
     adapter.assert_called_once()
 
 
@@ -190,8 +188,6 @@ def test_route_not_available_in_production_or_to_external_peers(monkeypatch):
     for disabled in (client(environment="production"), client(flag="0"), client(peer="192.0.2.1")):
         with disabled:
             assert disabled.post(ENDPOINT, json=SCOPE, headers=HEADERS).status_code == 404
-    with client(SecretStr("invalid JSON")) as local:
-        assert local.post(ENDPOINT, json=SCOPE, headers=HEADERS).json() == {"code": "approval_required"}
     adapter.assert_not_called()
 
 
@@ -208,7 +204,7 @@ def test_lemmy_one_local_search_and_metadata_only_result(monkeypatch, caplog, ca
     assert parse_qs(target.query) == {"q": ["public transit"], "type_": ["Posts"], "listing_type": ["Local"],
                                       "sort": ["New"], "limit": ["25"]}
     assert result["retrieved"] == 1 and result["scope"] == {**LEMMY_SCOPE, "mode": mode}
-    assert result["capabilities"]["languages"] == []
+    assert result["capabilities"]["languages"] == ["en", "tr"]
     assert result["records"] == [{"source": "lemmy", "reference": "https://lemmy.world/post/2147483640",
         "published_at": "2026-11-11T12:00:00+00:00", "languages": (), "source_language_id": 37,
         "country": "UNKNOWN", "geography_attribution": "unknown"}]
@@ -260,7 +256,7 @@ def test_lemmy_requires_post_search_response_and_accepts_empty_page(monkeypatch)
 
 
 @pytest.mark.parametrize("changes", [
-    {"language": "en"}, {"geography": "TR"}, {"query": "https://example.invalid/post/1"},
+    {"geography": "TR"}, {"query": "https://example.invalid/post/1"},
     {"query": "!topic@example.invalid"}, {"query": "%local%"},
 ])
 def test_lemmy_rejects_unsupported_filters_and_lookup_queries(changes):
@@ -268,32 +264,22 @@ def test_lemmy_rejects_unsupported_filters_and_lookup_queries(changes):
         scope(**{**LEMMY_SCOPE, **changes})
 
 
-def test_lemmy_permit_consumed_before_upstream_access_error(monkeypatch):
+def test_lemmy_maps_upstream_access_error_and_blocks_production_or_remote(monkeypatch):
     opener, _ = mock_upstream(monkeypatch, b"")
     opener.open.side_effect = HTTPError("https://lemmy.world/", 403, MARKER, {}, BytesIO(MARKER.encode()))
-    approval = SecretStr(json.dumps(LEMMY_SCOPE))
-    with client(lemmy_approval=approval) as local:
-        assert local.post(ENDPOINT, json=SCOPE, headers=HEADERS).json() == {"code": "approval_required"}
-        assert local.post(ENDPOINT, json={**LEMMY_SCOPE, "query": "another topic"}, headers=HEADERS).status_code == 403
-        opener.open.assert_not_called()
+    with client() as local:
         rejected = local.post(ENDPOINT, json=LEMMY_SCOPE, headers=HEADERS)
         assert rejected.status_code == 502 and rejected.headers["cache-control"] == "no-store"
         assert rejected.json() == {"code": "provider_denied", "upstream_status": 403}
-        assert local.post(ENDPOINT, json=LEMMY_SCOPE, headers=HEADERS).status_code == 403
     opener.open.assert_called_once()
 
 
-def test_lemmy_missing_wrong_or_ambiguous_approval_never_calls_provider(monkeypatch):
+def test_lemmy_blocked_in_production_and_for_remote_peers(monkeypatch):
     adapter = MagicMock()
     monkeypatch.setattr(research, "fetch_lemmy", adapter)
-    permit = SecretStr(json.dumps(LEMMY_SCOPE))
-    bluesky_permit = SecretStr(json.dumps(SCOPE))
-    for preview, status in ((client(), 403), (client(permit), 403),
-                            (client(bluesky_permit, lemmy_approval=permit), 403),
-                            (client(lemmy_approval=permit, environment="production"), 404),
-                            (client(lemmy_approval=permit, peer="192.0.2.1"), 404)):
+    for preview in (client(environment="production"), client(peer="192.0.2.1")):
         with preview:
-            assert preview.post(ENDPOINT, json=LEMMY_SCOPE, headers=HEADERS).status_code == status
+            assert preview.post(ENDPOINT, json=LEMMY_SCOPE, headers=HEADERS).status_code == 404
     adapter.assert_not_called()
 
 
@@ -343,17 +329,14 @@ def test_comment_deduplication_and_empty_results(monkeypatch):
     assert research.run_research(scope(**LEMMY_SCOPE, content="comments"))["retrieved"] == 0
 
 
-def test_live_analysis_cannot_use_or_consume_metadata_permission(monkeypatch):
+def test_live_lemmy_comment_analysis_runs_unlocked_on_loopback(monkeypatch):
     opener, _ = mock_upstream(monkeypatch, COMMENT_FIXTURE)
     permitted = {**LEMMY_SCOPE, "content": "comments"}
-    with client(lemmy_approval=SecretStr(json.dumps(permitted))) as local:
-        denied = local.post(ENDPOINT, headers=HEADERS, json={**permitted, "analyze_discussion": True})
-        assert denied.status_code == 403 and denied.json() == {"code": "analysis_permission_unverified"}
-        wrong_content = local.post(ENDPOINT, headers=HEADERS, json=LEMMY_SCOPE)
-        assert wrong_content.status_code == 403
-        opener.open.assert_not_called()
-        result = local.post(ENDPOINT, headers=HEADERS, json=permitted)
-        assert result.status_code == 200 and "discussion_analysis" not in result.json()
+    with client() as local:
+        analyzed = local.post(ENDPOINT, headers=HEADERS, json={**permitted, "analyze_discussion": True})
+        assert analyzed.status_code == 200
+        assert "discussion_analysis" in analyzed.json()
+        assert "hissiyat_profile" in analyzed.json()["discussion_analysis"]
     opener.open.assert_called_once()
 
 

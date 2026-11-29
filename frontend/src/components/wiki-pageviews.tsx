@@ -13,6 +13,8 @@ import {SeriesAnalysisPanel} from './series-analysis';
 import {TrendPlot} from './trend-plot';
 import {EventAnalystPanel} from './event-analyst';
 import {WikiArticleSelection} from './wiki-article-selection';
+import {WikiEditBurstStrip} from './wiki-edit-burst';
+import {discourseFollowUpHref, liveDiscourseCopy} from '@/lib/live-discourse';
 
 const fill = (template: string, values: Record<string, string>) =>
   template.replace(/\{([a-z]+)\}/g, (match, key: string) => values[key] ?? match);
@@ -232,7 +234,15 @@ export function WikiPageviewsResult({scope, data, analysis, runId}: {
       : `“${data.title}” received ${count(summary.total)} pageviews.`,
     scope: `${copy.editions[data.edition]} · ${displayDate(data.start)} – ${displayDate(data.end)}`,
   }} measurementNote={<p>{copy.limitations}</p>}
-    next={<><p>{copy.followSingle}</p><Link className="entry-link" href="/research?preset=pageviews">{copy.next}</Link></>}
+    next={<>
+      <p>{copy.followSingle}</p>
+      <div className="product-actions">
+        <Link className="entry-action" href={discourseFollowUpHref(data.title, data.edition, data.title)}>
+          {liveDiscourseCopy[language].followUpButton}
+        </Link>
+        <Link className="entry-link" href="/research?preset=pageviews">{copy.next}</Link>
+      </div>
+    </>}
     statistics={analysis && <SeriesAnalysisPanel analysis={analysis} labels={[]} />}
     details={<><p>{copy.method}</p>
       {data.title !== data.requested_title && <p>{fill(copy.resolved, {title: data.requested_title})}</p>}
@@ -241,6 +251,13 @@ export function WikiPageviewsResult({scope, data, analysis, runId}: {
     <ResultMetrics items={[
       {label: language === 'tr' ? 'Ölçülen gün' : 'Days with data', value: count(summary.observed_days)},
       {label: language === 'tr' ? 'En çok görüntülenen gün' : 'Highest day', value: count(summary.peak_views), note: displayDate(summary.peak_day)},
+      ...(data.edit_activity ? [{
+        label: language === 'tr' ? 'Düzenleme Hareketliliği' : 'Edit Activity',
+        value: `${count(data.edit_activity.total_edits)}${data.edit_activity.truncated ? '+' : ''}`,
+        note: data.edit_activity.peak_day
+          ? `${language === 'tr' ? 'Zirve' : 'Peak'}: ${displayDate(data.edit_activity.peak_day)} (${count(data.edit_activity.peak_edits)})`
+          : (language === 'tr' ? 'Revizyon yok' : 'No edits'),
+      }] : []),
     ]} />
     <figure className="product-result-card t1-result-chart">
       <figcaption>{copy.chart}</figcaption>
@@ -256,6 +273,14 @@ export function WikiPageviewsResult({scope, data, analysis, runId}: {
       <p className="result-chart-selection" role="status">{selectedLabel}</p>
       {summary.missing_days > 0 && <p className="result-chart-note">{fill(copy.gaps, {missing: count(summary.missing_days), days: count(points.length)})}</p>}
     </figure>
+    <WikiEditBurstStrip
+      activity={data.edit_activity}
+      activeDate={selected.date}
+      onSelectDate={iso => {
+        const idx = points.findIndex(p => p.date.slice(0, 10) === iso);
+        if (idx >= 0) setActive(idx);
+      }}
+    />
     <EventAnalystPanel
       runId={runId}
       activeDate={selected.date}
@@ -266,6 +291,15 @@ export function WikiPageviewsResult({scope, data, analysis, runId}: {
       anomalies={analysis?.anomalies}
       triggerDate={trigger}
     />
+    <aside className="product-result-card discourse-followup-callout">
+      <div>
+        <strong>{liveDiscourseCopy[language].followUpButton}</strong>
+        <p className="result-chart-note">{liveDiscourseCopy[language].followUpHint}</p>
+      </div>
+      <Link className="entry-action" href={discourseFollowUpHref(data.title, data.edition, data.title)}>
+        {liveDiscourseCopy[language].run}
+      </Link>
+    </aside>
   </ResearchResultLayout>;
 }
 
@@ -314,7 +348,12 @@ export function WikiComparisonResult({scope, data, analysis, runId}: {
     answer,
     scope: `${copy.editions[scope.edition]} · ${day(scope.start)} – ${day(scope.end)}`}}
     measurementNote={<p>{copy.limitations}</p>} next={<><p>{copy.followComparison}</p>
-      <Link className="entry-link" href="/research?preset=wiki-compare">{copy.compare}</Link></>}
+      <div className="product-actions">
+        <Link className="entry-action" href={discourseFollowUpHref(first.title, scope.edition, first.title)}>
+          {liveDiscourseCopy[language].followUpButton} · {first.title}
+        </Link>
+        <Link className="entry-link" href="/research?preset=wiki-compare">{copy.compare}</Link>
+      </div></>}
     statistics={<SeriesAnalysisPanel analysis={analysis} labels={[first.title, second.title]} />}
     details={<><p>{copy.method}</p><p>{copy.checkedAt} · {dateTime.format(new Date(data.resolved_at))} UTC</p>
       <p>{copy.elapsed} · {dateTime.format(new Date(data.collected_at))} UTC</p>
@@ -342,6 +381,24 @@ export function WikiComparisonResult({scope, data, analysis, runId}: {
         value={active} aria-valuetext={selected} onChange={event => setActive(event.target.valueAsNumber)} /></label>
       <p className="result-chart-selection" role="status">{selected}</p>
     </figure>
+    <WikiEditBurstStrip
+      activity={first.edit_activity}
+      articleTitle={first.title}
+      activeDate={a.date}
+      onSelectDate={iso => {
+        const idx = first.points.findIndex(p => p.date.slice(0, 10) === iso);
+        if (idx >= 0) setActive(idx);
+      }}
+    />
+    <WikiEditBurstStrip
+      activity={second.edit_activity}
+      articleTitle={second.title}
+      activeDate={a.date}
+      onSelectDate={iso => {
+        const idx = first.points.findIndex(p => p.date.slice(0, 10) === iso);
+        if (idx >= 0) setActive(idx);
+      }}
+    />
     <EventAnalystPanel
       runId={runId}
       activeDate={a.date}
@@ -354,5 +411,19 @@ export function WikiComparisonResult({scope, data, analysis, runId}: {
       peakLag={analysis.peak_lag}
       triggerDate={trigger}
     />
+    <aside className="product-result-card discourse-followup-callout">
+      <div>
+        <strong>{liveDiscourseCopy[language].followUpButton}</strong>
+        <p className="result-chart-note">{liveDiscourseCopy[language].followUpHint}</p>
+      </div>
+      <div className="product-actions">
+        <Link className="entry-action" href={discourseFollowUpHref(first.title, scope.edition, first.title)}>
+          {first.title}
+        </Link>
+        <Link className="product-secondary" href={discourseFollowUpHref(second.title, scope.edition, second.title)}>
+          {second.title}
+        </Link>
+      </div>
+    </aside>
   </ResearchResultLayout>;
 }

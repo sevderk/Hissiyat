@@ -2,6 +2,7 @@ type Window = {start: string; end: string; mean: number};
 export type SeriesAnomaly = {
   date: string; value: number; baseline: number; ratio: number | null;
   z_score: number; series_label: string; kind: 'peak' | 'surge' | 'drop';
+  is_sustained_plateau?: boolean;
 };
 export type SeriesDivergence = {
   date: string; leader: string; other: string; leader_value: number; other_value: number;

@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 import json
 import re
 from threading import Lock
+import time
 from typing import Literal
 import unicodedata
 from urllib.error import HTTPError, URLError
@@ -17,10 +18,20 @@ from app.core.research import NoRedirect, ResearchError
 FIRST_DAY = date(2015, 7, 1)
 MAX_DAYS = 90
 MAX_BODY = 256 * 1024
+EDIT_MAX_BODY = 512 * 1024
+MAX_EDIT_PAGES = 3
+EDIT_CACHE_TTL = 15 * 60
 SEARCH_LIMIT = 6
 USER_AGENT = "HissiyatResearch/1.0 (https://github.com/sevderk/Hissiyat; academic research)"
 ANALYTICS = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article"
 _active = Lock()
+_edit_cache_lock = Lock()
+_edit_cache: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
+
+
+def clear_edit_cache() -> None:
+    with _edit_cache_lock:
+        _edit_cache.clear()
 
 
 def article_title(value):
@@ -297,19 +308,138 @@ def confirm_wiki_articles(scope):
         _active.release()
 
 
-def fetch_wiki_series(scope, article):
+def _read_revisions_json(url: str) -> dict:
+    """Dedicated bounded transport for revision-count lookups (isolated from pageview read_json)."""
+    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=6) as response:
+        if response.status != 200 or response.headers.get_content_type() != "application/json":
+            raise ResearchError("invalid_response", 502)
+        raw = response.read(EDIT_MAX_BODY + 1)
+        if len(raw) > EDIT_MAX_BODY:
+            raise ResearchError("invalid_response", 502)
+        payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ResearchError("invalid_response", 502)
+    return payload
+
+
+def fetch_wiki_edit_activity(
+    edition: str,
+    title: str,
+    start: str,
+    end: str,
+    *,
+    fetcher=None,
+) -> dict | None:
+    """Fetch bounded daily UTC Wikipedia revision counts over [start, end] (max 3 pages, 15-min cache)."""
+    if edition not in ("en", "tr") or not isinstance(title, str) or not title.strip():
+        return None
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError:
+        return None
+    if first > last or (last - first).days >= MAX_DAYS:
+        return None
+
+    cache_key = (edition, title, start, end)
+    if fetcher is None:
+        now = time.monotonic()
+        with _edit_cache_lock:
+            cached = _edit_cache.get(cache_key)
+            if cached is not None and now < cached[0]:
+                return cached[1]
+
+    days = [(first + timedelta(days=offset)).isoformat() for offset in range((last - first).days + 1)]
+    counts = dict.fromkeys(days, 0)
+    transport = fetcher or _read_revisions_json
+    rvcontinue: str | None = None
+    truncated = False
+
+    try:
+        for page_index in range(MAX_EDIT_PAGES):
+            params: dict[str, str | int] = {
+                "action": "query",
+                "format": "json",
+                "formatversion": 2,
+                "prop": "revisions",
+                "titles": title,
+                "rvprop": "timestamp|size",
+                "rvlimit": 500,
+                "rvstart": f"{end}T23:59:59Z",
+                "rvend": f"{start}T00:00:00Z",
+                "maxlag": 5,
+            }
+            if rvcontinue:
+                params["rvcontinue"] = rvcontinue
+            url = f"https://{edition}.wikipedia.org/w/api.php?{urlencode(params)}"
+            payload = transport(url)
+            if not isinstance(payload, dict) or "error" in payload:
+                return None
+            pages = (payload.get("query") or {}).get("pages")
+            if not isinstance(pages, list) or not pages or not isinstance(pages[0], dict):
+                break
+            revisions = pages[0].get("revisions") or []
+            if isinstance(revisions, list):
+                for rev in revisions:
+                    if not isinstance(rev, dict):
+                        continue
+                    ts = rev.get("timestamp")
+                    if isinstance(ts, str) and len(ts) >= 10:
+                        day = ts[:10]
+                        if day in counts:
+                            counts[day] += 1
+            cont = payload.get("continue")
+            next_token = cont.get("rvcontinue") if isinstance(cont, dict) else None
+            if isinstance(next_token, str) and next_token:
+                if page_index + 1 >= MAX_EDIT_PAGES:
+                    truncated = True
+                    break
+                rvcontinue = next_token
+            else:
+                break
+    except (ResearchError, HTTPError, URLError, TimeoutError, OSError, ValueError, TypeError, KeyError):
+        return None
+
+    total_edits = sum(counts.values())
+    active_days = sum(1 for v in counts.values() if v > 0)
+    peak_edits = max(counts.values()) if counts else 0
+    peak_day = next((day for day in days if counts[day] == peak_edits), None) if peak_edits > 0 else None
+    mean_daily = round(total_edits / len(days), 2) if days else 0.0
+    peak_ratio = round(peak_edits / mean_daily, 2) if mean_daily > 0 else 0.0
+    result = {
+        "total_edits": total_edits,
+        "active_days": active_days,
+        "peak_day": peak_day,
+        "peak_edits": peak_edits,
+        "mean_daily_edits": mean_daily,
+        "peak_ratio": peak_ratio,
+        "truncated": truncated,
+        "daily": [{"date": day, "edits": counts[day]} for day in days],
+    }
+    if fetcher is None:
+        with _edit_cache_lock:
+            _edit_cache[cache_key] = (time.monotonic() + EDIT_CACHE_TTL, result)
+    return result
+
+
+def fetch_wiki_series(scope, article, *, include_edits: bool = False):
     slug = article["title"].replace(" ", "_")
     encoded = quote(slug, safe="")
     start, end = (value.replace("-", "") + "00" for value in (scope.start, scope.end))
     api_url = f"{ANALYTICS}/{scope.edition}.wikipedia/all-access/user/{encoded}/daily/{start}/{end}"
     points, summary = collect_points(read_json(api_url), scope, slug)
-    return {"source": "wikimedia_analytics", "measurement": "article_pageviews", "edition": scope.edition,
-            "start": scope.start, "end": scope.end, "access": "all-access", "agent": "user",
-            "api_url": api_url, "points": points, "summary": summary,
-            **{key: article[key] for key in ("title", "requested_title", "page_id", "article_url")}}
+    record = {"source": "wikimedia_analytics", "measurement": "article_pageviews", "edition": scope.edition,
+              "start": scope.start, "end": scope.end, "access": "all-access", "agent": "user",
+              "api_url": api_url, "points": points, "summary": summary,
+              **{key: article[key] for key in ("title", "requested_title", "page_id", "article_url")}}
+    if include_edits:
+        edit_activity = fetch_wiki_edit_activity(scope.edition, article["title"], scope.start, scope.end)
+        if edit_activity is not None:
+            record["edit_activity"] = edit_activity
+    return record
 
 
-def run_wiki_pageviews(scope, confirmed=None):
+def run_wiki_pageviews(scope, confirmed=None, *, include_edits: bool = False):
     # Keep requests sequential even if a browser cancels while I/O is active.
     if not _active.acquire(blocking=False):
         raise ResearchError("busy", 429)
@@ -317,9 +447,9 @@ def run_wiki_pageviews(scope, confirmed=None):
         if scope.second_title:
             if not confirmed:
                 raise ResearchError("wiki_preview_required", 409)
-            return {"articles": [fetch_wiki_series(scope, article) for article in confirmed["articles"]],
+            return {"articles": [fetch_wiki_series(scope, article, include_edits=include_edits) for article in confirmed["articles"]],
                     "resolved_at": confirmed["resolved_at"], "collected_at": datetime.now(UTC).isoformat()}
         article = confirmed["articles"][0] if confirmed else resolve_scope_article(scope, scope.title)
-        return fetch_wiki_series(scope, article)
+        return fetch_wiki_series(scope, article, include_edits=include_edits)
     finally:
         _active.release()

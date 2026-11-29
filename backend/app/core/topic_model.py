@@ -7,15 +7,54 @@ NEGATIONS = frozenset({
     "cannot", "neither", "never", "no", "nobody", "none", "noone",
     "nor", "not", "nothing", "nowhere", "without",
 })
+TURKISH_NEGATIONS = frozenset({
+    "değil", "degil", "yok", "hiç", "hic", "asla", "olmaz", "olmadı", "olmadi",
+})
+TURKISH_STOP_WORDS = frozenset({
+    "acaba", "ama", "ancak", "artık", "artik", "aslında", "aslinda", "az", "bana", "bazı", "bazi",
+    "belki", "ben", "bende", "benden", "beni", "benim", "beri", "beş", "bile", "bin", "bir", "biraz",
+    "birçok", "bircok", "biri", "birkaç", "birkac", "birşey", "birsey", "biz", "bizde", "bizden",
+    "bize", "bizi", "bizim", "böyle", "boyle", "böylece", "bu", "buna", "bunda", "bundan", "bunlar",
+    "bunları", "bunların", "bunu", "bunun", "burada", "bütün", "butun", "çoğu", "cogu", "çok", "cok",
+    "çünkü", "cunku", "da", "daha", "dahi", "de", "defa", "diye", "dokuz", "dolayı", "dolayi",
+    "dört", "eğer", "eger", "en", "fakat", "falan", "filan", "gibi", "göre", "gore", "hâlâ", "hala",
+    "hangi", "hani", "hatta", "hem", "henüz", "henuz", "hep", "hepsi", "her", "herhangi", "herkes",
+    "herkese", "herkesi", "için", "icin", "iki", "ile", "ilgili", "ise", "işte", "iste", "itibaren",
+    "kadar", "karşın", "karsin", "kendi", "kendine", "kendini", "kendisi", "ki", "kim", "kime",
+    "kimi", "kimin", "kimse", "mı", "mi", "mu", "mü", "nasıl", "nasil", "ne", "neden", "nedenle",
+    "nerde", "nerede", "nereye", "neyse", "niçin", "nicin", "niye", "o", "olan", "olarak", "oldu",
+    "olduğu", "oldugu", "olduk", "olduğunu", "olmak", "olmasa", "olmuş", "olmus", "olsa", "olsun",
+    "olur", "olursa", "oluyor", "on", "ona", "onda", "ondan", "onlar", "onlara", "onlardan",
+    "onları", "onların", "onu", "onun", "orada", "oysa", "oysaki", "öbür", "önce", "once", "ötürü",
+    "öyle", "oyle", "pek", "rağmen", "ragmen", "sadece", "sanki", "sekiz", "sen", "sende", "senden",
+    "seni", "senin", "siz", "sizde", "sizden", "size", "sizi", "sizin", "sonra", "şayet", "şey",
+    "sey", "şeyden", "şeyi", "şeyler", "şimdi", "simdi", "şöyle", "şu", "su", "şuna", "şunda",
+    "şundan", "şunlar", "şunu", "tabi", "tam", "tüm", "tum", "tümü", "üç", "üzere", "uzere", "var",
+    "vardı", "vardi", "ve", "veya", "ya", "yani", "yapılan", "yapilan", "yapmak", "yedi", "yerine",
+    "yine", "yoksa", "zaten", "zira", "gün", "gun", "yıl", "yil", "zaman", "kadar", "diğer", "diger",
+    "ayrıca", "ayrica", "şekilde", "sekilde", "birlikte", "bugün", "bugun", "dün", "dun", "yarın",
+    "yarin", "büyük", "buyuk", "küçük", "kucuk", "yeni", "eski", "ilk", "son", "fazla", "etmek",
+    "edilen", "olarak", "olup", "üzerinde", "uzerinde", "hakkında", "hakkinda", "tarafından",
+    "tarafindan", "göre", "gore", "karşı", "karsi", "içinde", "icinde", "dışında", "disinda",
+    "http", "https", "www", "com", "org", "net", "html", "amp", "utm", "href",
+})
 
 
-def fit_tfidf(texts, *, max_features=None):
+def combined_stop_words() -> list[str]:
+    from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
+
+    return sorted((ENGLISH_STOP_WORDS - NEGATIONS) | (TURKISH_STOP_WORDS - TURKISH_NEGATIONS))
+
+
+def fit_tfidf(texts, *, max_features=None, ngram_range=(1, 1), bilingual=True):
     from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 
+    stops = combined_stop_words() if bilingual else sorted(ENGLISH_STOP_WORDS - NEGATIONS)
     vectorizer = TfidfVectorizer(
         token_pattern=r"(?u)\b[^\W\d_]+(?:'[^\W\d_]+)?\b",
-        stop_words=sorted(ENGLISH_STOP_WORDS - NEGATIONS),
+        stop_words=stops,
         max_features=max_features,
+        ngram_range=ngram_range,
     )
     matrix = vectorizer.fit_transform(texts)
     return matrix, vectorizer.get_feature_names_out()

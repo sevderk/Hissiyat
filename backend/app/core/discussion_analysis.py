@@ -5,8 +5,10 @@ import re
 from typing import TYPE_CHECKING
 
 from app.core.expression_evidence import evidence_signals, expression_evidence
+from app.core.expression_signals import hissiyat_profile
 from app.core.local_text_analysis import MAX_TEXT_CHARS, MIN_TEXTS, InsufficientVariation, analyze_texts
 from app.core.minilm import ModelUnavailable
+from app.core.pii_scrub import scrub_pii
 from app.core.text_segments import MAX_COLLECTION_CHARS, MAX_SEGMENTS, segment_document
 
 if TYPE_CHECKING:
@@ -62,8 +64,9 @@ def analyze_discussion(records: "Sequence[Record]", model_directory=None, *, inc
     characters = segments = 0
     excluded = dict.fromkeys(("language_or_markup", "document_limit", "duplicate", "collection_limit", "segment_limit"), 0)
     for index, record in enumerate(records):
-        # Preserve the unit of one post or reply. Skip ambiguous markup.
-        if "en" not in record.languages or _MARKUP.search(record.body) or (contemporary and _CONTACT_MARKER.search(record.body)):
+        # Preserve the unit of one post or reply. Support Turkish and English; skip ambiguous markup.
+        lang_ok = (not record.languages) or any(lang in ("en", "tr") for lang in record.languages)
+        if not lang_ok or _MARKUP.search(record.body) or (contemporary and _CONTACT_MARKER.search(record.body)):
             excluded["language_or_markup"] += 1
             continue
         # Original text remains the evidence coordinate system, including quoted paragraphs.
@@ -94,18 +97,13 @@ def analyze_discussion(records: "Sequence[Record]", model_directory=None, *, inc
 
     topic_status, topics = (group_discussion(texts, 2, model_directory) if len(texts) >= MIN_TEXTS
                             else ("insufficient_texts", None))
-    if contemporary and topics:
-        # Only partition sizes and diagnostics leave the analysis. Rare terms can
-        # disclose identifying wording even if no complete excerpt is returned.
-        topics = {**topics, "methods": {name: {**method, "groups": [
-            {**group, "keywords": []} for group in method["groups"]]
-        } for name, method in topics["methods"].items()}}
     expressions = expression_evidence(texts, rows, disclose_text=all(record.source == "fictional" for record in records))
     result = {
         "evidence_rows": rows,
         "topics_status": topic_status,
         "topics": topics,
         "expression_signals": evidence_signals(expressions),
+        "hissiyat_profile": hissiyat_profile([scrub_pii(text) for text in texts]),
         "expression_evidence": expressions,
         "processing": {"documents": len(texts), "segments": segments, "characters": characters, "excluded": excluded},
     }

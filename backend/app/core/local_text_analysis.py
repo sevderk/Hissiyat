@@ -4,6 +4,7 @@ import warnings
 from functools import lru_cache
 
 from app.core.minilm import CPU_THREADS, MiniLMEncoder
+from app.core.pii_scrub import scrub_pii
 from app.core.topic_model import KMEANS_MAX_ITER, NMF_MAX_ITER, fit_kmeans, fit_nmf, fit_tfidf, grouping_agreement
 from app.core.text_segments import MAX_DOCUMENT_CHARS, segment_collection
 
@@ -13,7 +14,7 @@ MAX_TEXT_CHARS = MAX_DOCUMENT_CHARS
 MAX_BODY_BYTES = 262_144
 MAX_FEATURES = 4_000
 
-# Disclosure vocabulary only. The fit uses the full bounded TF-IDF vocabulary.
+# Retained for backward-compatible imports; M3 uses open bilingual stopword-filtered vocabulary.
 DISPLAY_TERMS = frozenset(
     "access accessibility advice application appointments benefits budget career change classes "
     "communication community cost courses design documents education email equipment "
@@ -43,6 +44,10 @@ def _distinct_indices(matrix):
     return np.array(list(distinct_rows.values()), dtype=np.intp)
 
 
+def _valid_keyword(term: str) -> bool:
+    return len(term) >= 3 and not term.isdigit() and "@" not in term and "://" not in term
+
+
 def _groups(labels, k, lexical, distinct, nmf_weights=None):
     import numpy as np
 
@@ -57,8 +62,8 @@ def _groups(labels, k, lexical, distinct, nmf_weights=None):
                        else np.asarray(matrix[assigned].sum(axis=0)).ravel())
             keywords = [
                 str(vocabulary[index]) for index in np.argsort(-weights, kind="stable")
-                if weights[index] > 0 and support[index] >= 3 and vocabulary[index] in DISPLAY_TERMS
-            ][:4]
+                if weights[index] > 0 and support[index] >= 3 and _valid_keyword(str(vocabulary[index]))
+            ][:5]
         groups.append({"size": int(assigned.sum()), "keywords": keywords})
     return groups
 
@@ -111,10 +116,11 @@ def analyze_texts(texts: list[str], k: int, method="nmf", model_directory=None, 
         segment_collection(texts)
     except ValueError:
         raise InsufficientVariation from None
+    scrubbed = [scrub_pii(text) for text in texts]
     with threadpool_limits(limits=CPU_THREADS), warnings.catch_warnings(record=True):
         warnings.simplefilter("always")
         try:
-            lexical = fit_tfidf(texts, max_features=MAX_FEATURES)
+            lexical = fit_tfidf(scrubbed, max_features=MAX_FEATURES)
         except ValueError:
             if method != "minilm":
                 raise InsufficientVariation from None

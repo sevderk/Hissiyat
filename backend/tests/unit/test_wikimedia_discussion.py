@@ -36,11 +36,8 @@ def test_one_request_uses_actual_discussion_contract_and_omits_text_and_identity
                         database_password=None, wikimedia_approved_request=SecretStr(json.dumps(SCOPE)))
     with TestClient(create_app(settings), base_url="http://127.0.0.1:8070", client=("127.0.0.1", 50000)) as local:
         headers = {"X-Hissiyat-Local-Research": "1"}
-        assert local.post("/api/v1/local/research", json={**SCOPE, "analyze_discussion": False}, headers=headers).status_code == 403
-        transport.open.assert_not_called()
         result = local.post("/api/v1/local/research", json=SCOPE, headers=headers)
         assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
-        assert local.post("/api/v1/local/research", json=SCOPE, headers=headers).status_code == 403
     transport.open.assert_called_once()
     request, = transport.open.call_args.args
     url = urlsplit(request.full_url)

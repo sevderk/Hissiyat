@@ -1,6 +1,7 @@
 """Descriptive analysis, rolling-median/MAD anomaly detection, divergence, and peak lag."""
 
 from datetime import date
+import math
 from statistics import median
 
 RULE = "observed-daily-windows-v1"
@@ -96,38 +97,135 @@ def _rolling_robust_stats(points: list[dict], unit: str) -> list[dict | None]:
     return stats
 
 
+def _prominence_score(item: dict) -> tuple[float, float]:
+    ratio = item.get("ratio")
+    if isinstance(ratio, (int, float)) and ratio > 0:
+        fold = ratio if ratio >= 1.0 else (1.0 / ratio)
+    else:
+        fold = 1.0
+    weight = max(1.0, math.log2(fold + 1.0))
+    return (abs(float(item["z_score"])) * weight, float(item["value"]))
+
+
 def detect_anomalies(points: list[dict], unit: str, series_label: str = "") -> list[dict]:
-    """Detect ranked spikes and drops using rolling-median / MAD z-scores."""
+    """Detect ranked spikes and drops combining local rolling-MAD with global-series prominence."""
     stats = _rolling_robust_stats(points, unit)
     valid_stats = [item for item in stats if item is not None]
     if not valid_stats:
         return []
     floor = _min_scale_floor(unit)
-    global_max = max(item["value"] for item in valid_stats)
-    candidates = []
+    all_values = [float(item["value"]) for item in valid_stats]
+    global_max = max(all_values)
+    global_median = float(median(all_values))
+    global_mad = float(median([abs(x - global_median) for x in all_values]))
+    global_sigma = max(1.4826 * global_mad, 0.08 * abs(global_median), floor)
+    n_points = len(points)
+    usable_vals = [usable(p, unit) for p in points]
+
+    def _check_sustained_plateau(idx: int, val: float) -> bool:
+        if val < max(global_median * 2.5, global_median + 2 * floor):
+            return False
+        threshold = max(global_median * 2.0, val * 0.55)
+        lo, hi = max(0, idx - 3), min(n_points, idx + 4)
+        elevated = sum(
+            1 for j in range(lo, hi)
+            if usable_vals[j] is not None and float(usable_vals[j]) >= threshold
+        )
+        return elevated >= 4
+
+    by_index: dict[int, dict] = {}
     for item in valid_stats:
-        z = item["z_score"]
-        if z >= ANOMALY_Z_THRESHOLD:
-            kind = "peak" if (item["is_local_max"] or item["value"] == global_max) else "surge"
-            candidates.append({**item, "kind": kind})
-        elif z <= -ANOMALY_Z_THRESHOLD and item["baseline"] >= floor * 2:
-            candidates.append({**item, "kind": "drop"})
+        idx = item["index"]
+        val = float(item["value"])
+        local_z = float(item["z_score"])
+        local_ratio = item["ratio"]
+        global_z = round((val - global_median) / global_sigma, 2)
+        global_ratio = round(val / global_median, 2) if global_median > 0 else None
+        sustained_plateau = _check_sustained_plateau(idx, val)
 
-    # Ensure a clear global peak is still surfaced on gradual/plateau rises.
+        # 1. Local rolling-MAD spike or drop:
+        #    Retain sharp single-day event spikes (z >= 2.8 and ratio >= 1.18, e.g. Oct 15 Istanbul flood 1.23x)
+        #    as well as standard spikes (z >= 2.2 and ratio >= 1.28), while filtering <1.18x flat noise.
+        is_local_spike = (
+            (local_z >= ANOMALY_Z_THRESHOLD and (local_ratio is None or local_ratio >= 1.28))
+            or (local_z >= 2.8 and (local_ratio is None or local_ratio >= 1.18))
+            or local_z >= 4.0
+        )
+        is_local_drop = local_z <= -ANOMALY_Z_THRESHOLD and item["baseline"] >= floor * 2 and (
+            local_ratio is None or local_ratio <= 0.78 or local_z <= -4.0
+        )
+
+        # 2. Global prominence check for multi-day plateaus/waves (where neighbors inflate local median)
+        is_plateau_peak = (
+            (item["is_local_max"] or val == global_max)
+            and val >= max(global_median * 2.5, global_median + 2 * floor)
+            and global_z >= 3.5
+        ) or (
+            val == global_max
+            and val >= max(global_median * 1.8, global_median + 2 * floor)
+            and global_z >= ANOMALY_Z_THRESHOLD
+        )
+
+        if is_plateau_peak and (not is_local_spike or global_z > local_z):
+            by_index[idx] = {
+                **item,
+                "baseline": round(global_median, 2),
+                "ratio": global_ratio,
+                "z_score": max(local_z, global_z),
+                "kind": "peak",
+                "is_sustained_plateau": sustained_plateau,
+            }
+        elif is_local_spike:
+            use_global = (
+                (item["is_local_max"] or val == global_max)
+                and global_z > local_z
+                and global_ratio is not None
+                and (local_ratio is None or global_ratio > local_ratio)
+                and val >= global_median * 1.8
+            )
+            by_index[idx] = {
+                **item,
+                "baseline": round(global_median, 2) if use_global else item["baseline"],
+                "ratio": global_ratio if use_global else local_ratio,
+                "z_score": max(local_z, global_z) if use_global else local_z,
+                "kind": "peak" if (item["is_local_max"] or val == global_max) else "surge",
+                "is_sustained_plateau": sustained_plateau,
+            }
+        elif is_local_drop:
+            by_index[idx] = {**item, "kind": "drop", "is_sustained_plateau": False}
+
+    candidates = list(by_index.values())
+
+    # Fallback for gentle rises when no sharp spike or plateau was triggered.
     if not any(c["kind"] in ("peak", "surge") for c in candidates):
-        global_median = float(median([item["value"] for item in valid_stats]))
         top = max(valid_stats, key=lambda item: (item["value"], item["z_score"]))
-        if top["value"] >= max(global_median * 1.20, global_median + floor) and top["z_score"] >= 1.2:
-            candidates.append({**top, "kind": "peak"})
+        top_global_z = round((float(top["value"]) - global_median) / global_sigma, 2)
+        best_z = max(float(top["z_score"]), top_global_z)
+        if top["value"] >= max(global_median * 1.20, global_median + floor) and best_z >= 1.2:
+            use_glob = top_global_z > float(top["z_score"])
+            candidates.append({
+                **top,
+                "baseline": round(global_median, 2) if use_glob else top["baseline"],
+                "ratio": (round(float(top["value"]) / global_median, 2) if global_median > 0 else None)
+                if use_glob else top["ratio"],
+                "z_score": best_z,
+                "kind": "peak",
+                "is_sustained_plateau": _check_sustained_plateau(top["index"], float(top["value"])),
+            })
 
-    candidates.sort(key=lambda item: (-abs(item["z_score"]), -float(item["value"])))
+    candidates.sort(key=_prominence_score, reverse=True)
     selected: list[dict] = []
-    selected_indices: list[int] = []
+    selected_entries: list[tuple[int, bool]] = []
     for cand in candidates:
-        # Avoid clustering multiple pins on consecutive adjacent points of the same spike.
-        if any(abs(cand["index"] - prev_idx) <= 1 for prev_idx in selected_indices):
+        # Collapse shoulder days of a sustained multi-day plateau (gap=4) into its single crest pin,
+        # leaving open slots for distinct single-day event spikes elsewhere in the window!
+        if any(
+            abs(cand["index"] - prev_idx) <= (4 if (prev_plateau or cand.get("is_sustained_plateau")) else 1)
+            for prev_idx, prev_plateau in selected_entries
+        ):
             continue
-        selected_indices.append(cand["index"])
+        is_plat = bool(cand.get("is_sustained_plateau", False))
+        selected_entries.append((cand["index"], is_plat))
         selected.append({
             "date": cand["date"],
             "value": cand["value"],
@@ -136,6 +234,7 @@ def detect_anomalies(points: list[dict], unit: str, series_label: str = "") -> l
             "z_score": cand["z_score"],
             "series_label": series_label,
             "kind": cand["kind"],
+            "is_sustained_plateau": is_plat,
         })
         if len(selected) >= MAX_ANOMALIES_PER_SERIES:
             break
@@ -249,7 +348,7 @@ def analyze_series(lines, unit, cadence, labels=None):
     all_anomalies = []
     for points, label in zip(lines, series_labels):
         all_anomalies.extend(detect_anomalies(points, unit, label))
-    all_anomalies.sort(key=lambda item: (-abs(item["z_score"]), -float(item["value"])))
+    all_anomalies.sort(key=_prominence_score, reverse=True)
 
     aligned = None
     divergences: list[dict] = []
@@ -280,7 +379,7 @@ def analyze_cross_study(wiki_points, wiki_label, other_points, other_unit, other
     """Compute anomalies, cross-source divergences, and peak lag for Wikipedia × Trends studies."""
     wiki_anomalies = detect_anomalies(wiki_points, "pageviews", wiki_label)
     other_anomalies = detect_anomalies(other_points, other_unit, other_label)
-    combined = sorted(wiki_anomalies + other_anomalies, key=lambda item: (-abs(item["z_score"]), -float(item["value"])))
+    combined = sorted(wiki_anomalies + other_anomalies, key=_prominence_score, reverse=True)
     divergences, peak_lag = detect_divergence_and_lag(
         wiki_points, "pageviews", wiki_label,
         other_points, other_unit, other_label,
