@@ -17,6 +17,7 @@ import {TrendsWorkbench} from '@/components/trends-workbench';
 import {modes} from '@/lib/trends-study';
 import {crossCopy} from '@/lib/cross-study';
 import {liveDiscourseCopy} from '@/lib/live-discourse';
+import {unified360Copy} from '@/lib/unified-360';
 import {isResearchMethod} from '@/lib/research-journey-scope';
 
 export default async function ResearchPage({params, searchParams}: {
@@ -52,7 +53,8 @@ export default async function ResearchPage({params, searchParams}: {
       {local ? <NextIntlClientProvider messages={{TopicResearch: topicMsg, Product, ResultPresentation}}>
         {isResearchMethod(preset) ? <ResearchJourney preset={preset} discoursePrefill={discoursePrefill} /> :
           <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]} preparedCivil={preset === 'text' && collection === 'civil'} />}
-      </NextIntlClientProvider> : <header className="entry-title"><h1>{preset === 'cross' ? crossCopy[locale].title
+      </NextIntlClientProvider> : <header className="entry-title"><h1>{preset === 'unified-360' ? unified360Copy[locale].title
+        : preset === 'cross' ? crossCopy[locale].title
         : preset === 'discourse' ? liveDiscourseCopy[locale].title
         : preset === 'trends-live' || preset === 'wiki-trends' ? copy.sources.trends.title
         : copy.sources[preset === 'wiki-compare' ? 'pageviews' : preset].title}</h1><p>{copy.research.readOnly}</p></header>}

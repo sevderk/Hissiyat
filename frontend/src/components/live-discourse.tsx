@@ -9,6 +9,7 @@ import {
 } from '@/lib/live-discourse';
 import type {JourneyScope} from '@/lib/research-journey-scope';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type Draft, type Run} from '@/lib/research-workspace';
+import {useRegisterDiscourseBrief} from './export-toolbar';
 import {ResearchResultLayout, ResultMetrics} from './research-result-layout';
 
 const publicSources: DiscourseSourceId[] = ['bluesky', 'mastodon', 'lemmy', 'hackernews'];
@@ -218,6 +219,7 @@ export function LiveDiscourseResultView({
 }) {
   const uiLocale = useLocale() === 'tr' ? 'tr' : 'en';
   const copy = liveDiscourseCopy[uiLocale];
+  const registerDiscourseBrief = useRegisterDiscourseBrief();
   const number = new Intl.NumberFormat(uiLocale, {maximumFractionDigits: 1});
   const dateFmt = new Intl.DateTimeFormat(uiLocale, {dateStyle: 'medium', timeStyle: 'short'});
 
@@ -241,7 +243,10 @@ export function LiveDiscourseResultView({
         data: {language: uiLocale},
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(52000)]),
       });
-      if (!controller.signal.aborted) setBrief(response);
+      if (!controller.signal.aborted) {
+        setBrief(response);
+        registerDiscourseBrief?.(response);
+      }
     } catch (failure) {
       if (!controller.signal.aborted) {
         setBriefError(failure instanceof WorkspaceError ? failure.message : 'gemini_unavailable');

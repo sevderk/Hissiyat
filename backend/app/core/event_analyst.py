@@ -525,8 +525,30 @@ def _run_series_snapshot(run: dict) -> dict:
             cross = analyze_cross_study(series_entries[0]["points"], wiki_label,
                                         series_entries[1]["points"], "trends_api_index", trends_label)
             anomalies, divergences, peak_lag = cross["anomalies"], cross["divergences"], cross["peak_lag"]
+    elif kind == "unified_360":
+        wiki = data.get("wiki") if isinstance(data.get("wiki"), dict) else None
+        trends = data.get("trends") if isinstance(data.get("trends"), dict) else None
+        if wiki is not None:
+            wiki_label = f"Wikipedia: {wiki.get('title', 'Article')}"
+            series_entries.append({"label": wiki_label, "unit": "pageviews", "points": wiki.get("points") or []})
+        if trends is not None:
+            trends_label = f"Google Trends: {trends.get('term', scope.get('topic', 'Search'))}"
+            series_entries.append({"label": trends_label, "unit": "trends_api_index", "points": trends.get("points") or []})
+            cadence = trends.get("cadence") or "daily"
+        unit = "mixed" if (wiki and trends) else ("pageviews" if wiki else "trends_api_index")
+        if "anomalies" in data:
+            anomalies = data.get("anomalies") or []
+            divergences = data.get("divergences") or []
+            peak_lag = data.get("peak_lag")
+        elif wiki and trends:
+            cross = analyze_cross_study(series_entries[0]["points"], series_entries[0]["label"],
+                                        series_entries[1]["points"], "trends_api_index", series_entries[1]["label"])
+            anomalies, divergences, peak_lag = cross["anomalies"], cross["divergences"], cross["peak_lag"]
+        elif series_entries:
+            recomputed = analyze_series([series_entries[0]["points"]], unit, cadence, labels=[series_entries[0]["label"]])
+            anomalies, divergences, peak_lag = recomputed["anomalies"], recomputed["divergences"], recomputed["peak_lag"]
 
-    if kind not in ("wiki_explore", "wiki_trends") and series_entries:
+    if kind not in ("wiki_explore", "wiki_trends", "unified_360") and series_entries:
         if isinstance(analysis, dict) and "anomalies" in analysis:
             anomalies = analysis.get("anomalies") or []
             divergences = analysis.get("divergences") or []
@@ -549,9 +571,9 @@ def _run_series_snapshot(run: dict) -> dict:
         for a in data.get("articles") or []:
             if isinstance(a.get("edit_activity"), dict):
                 edit_activities.append({"label": a.get("title") or "Wikipedia", **a["edit_activity"]})
-    elif kind in ("wiki_explore", "wiki_trends"):
+    elif kind in ("wiki_explore", "wiki_trends", "unified_360"):
         w = data.get("wiki") or {}
-        if isinstance(w.get("edit_activity"), dict):
+        if isinstance(w, dict) and isinstance(w.get("edit_activity"), dict):
             edit_activities.append({"label": w.get("title") or "Wikipedia", **w["edit_activity"]})
 
     all_dates = [p["date"] for entry in series_entries for p in entry["points"] if isinstance(p.get("date"), str)]

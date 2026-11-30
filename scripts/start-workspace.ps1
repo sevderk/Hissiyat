@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v10'
+$protocol = 'research-workspace-v11'
 $buildVersion = $protocol.Split('-')[-1]
 if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
     throw 'Web, API and model ports must be different.'

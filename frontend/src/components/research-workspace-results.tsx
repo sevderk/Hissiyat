@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {ResearchResultLayout} from './research-result-layout';
@@ -13,7 +13,10 @@ import {DiscussionResearchResult} from './topic-research';
 import {ResearchInterpretationAI} from './research-interpretation';
 import {projectResearchResult} from '@/lib/topic-research';
 import {projectEvidencePackage, type EvidencePackage} from '@/lib/research-interpretation';
-import {workspaceMessage, workspaceRequest, type Draft, type ExploreDraft, type Run, type RunItem, type WorkspaceCopy} from '@/lib/research-workspace';
+import {
+  workspaceMessage, workspaceRequest,
+  type Draft, type ExploreDraft, type HistoryMeta, type Run, type RunItem, type WorkspaceCopy,
+} from '@/lib/research-workspace';
 import {TextStudyResult} from './text-study';
 import {textCopy} from '@/lib/text-study';
 import {wikiCopy} from '@/lib/wiki-pageviews';
@@ -24,12 +27,78 @@ import {LiveTrendsResultView, WikiTrendsResultView} from './trends-live';
 import {liveTrendsCopy} from '@/lib/trends-live';
 import {LiveDiscourseResultView} from './live-discourse';
 import {liveDiscourseCopy} from '@/lib/live-discourse';
+import {Unified360ResultView} from './unified-360';
+import {unified360Copy} from '@/lib/unified-360';
+import {ExportToolbar, ResearchExportProvider} from './export-toolbar';
+import {HistoryComparePanel} from './history-compare';
 
 const historyCopy = {
-  tr: {saved: 'Kalıcı olarak kaydedildi', temporary: 'Geçici sonuç', save: 'Yerel geçmişe kaydet',
-    consent: 'Soruyu, kaynak bilgilerini ve bu sonucu en fazla 30 gün bu bilgisayarda sakla.'},
-  en: {saved: 'Saved to local history', temporary: 'Temporary result', save: 'Save to local history',
-    consent: 'Keep the question, source details and this result on this computer for up to 30 days.'},
+  tr: {
+    saved: 'Kalıcı olarak kaydedildi',
+    temporary: 'Geçici sonuç',
+    save: 'Yerel geçmişe kaydet',
+    consent: 'Soruyu, kaynak bilgilerini ve bu sonucu en fazla 30 gün bu bilgisayarda sakla.',
+    searchPlaceholder: 'Konu, not veya etiket ara…',
+    allTypes: 'Tümü',
+    kind360: '360°',
+    kindTrends: 'Trends',
+    kindWiki: 'Wikipedia',
+    kindWikiTrends: 'Wiki+Trends',
+    kindDiscourse: 'Canlı Söylem',
+    kindExplore: 'Explore CSV',
+    allLanguages: 'Tüm diller',
+    pinnedOnly: 'Yalnızca sabitlenenler',
+    pin: 'Sabitle',
+    unpin: 'Sabitlemeyi kaldır',
+    editMeta: 'Not / Etiket',
+    delete: 'Sil',
+    compare: 'Karşılaştır',
+    compareAction: 'Seçili 2 Kaydı Karşılaştır',
+    clearCompare: 'Seçimi Temizle',
+    selectedCount: '{count}/2 seçildi',
+    customTitle: 'Özel başlık (isteğe bağlı)',
+    noteLabel: 'Araştırmacı notu',
+    tagsLabel: 'Etiketler (virgülle ayırın)',
+    saveMeta: 'Kaydet',
+    cancel: 'Vazgeç',
+    savedSection: 'Yerel Geçmiş (PostgreSQL)',
+    sessionSection: 'Oturum İçi Geçici Sonuçlar',
+    noMatches: 'Filtrelere uyan kayıt bulunamadı.',
+    pinnedBadge: 'Sabitlendi',
+  },
+  en: {
+    saved: 'Saved to local history',
+    temporary: 'Temporary result',
+    save: 'Save to local history',
+    consent: 'Keep the question, source details and this result on this computer for up to 30 days.',
+    searchPlaceholder: 'Search topic, note, or tag…',
+    allTypes: 'All',
+    kind360: '360°',
+    kindTrends: 'Trends',
+    kindWiki: 'Wikipedia',
+    kindWikiTrends: 'Wiki+Trends',
+    kindDiscourse: 'Live Discourse',
+    kindExplore: 'Explore CSV',
+    allLanguages: 'All languages',
+    pinnedOnly: 'Pinned only',
+    pin: 'Pin',
+    unpin: 'Unpin',
+    editMeta: 'Note / Tags',
+    delete: 'Delete',
+    compare: 'Compare',
+    compareAction: 'Compare 2 Selected Runs',
+    clearCompare: 'Clear Selection',
+    selectedCount: '{count}/2 selected',
+    customTitle: 'Custom title (optional)',
+    noteLabel: 'Researcher note',
+    tagsLabel: 'Tags (comma-separated)',
+    saveMeta: 'Save',
+    cancel: 'Cancel',
+    savedSection: 'Local History (PostgreSQL)',
+    sessionSection: 'Temporary Session Results',
+    noMatches: 'No saved runs match these filters.',
+    pinnedBadge: 'Pinned',
+  },
 };
 
 function formatDate(value: string, locale: string, dateStyle: 'short' | 'medium' = 'medium') {
@@ -40,45 +109,481 @@ function formatTimestamp(value: string, locale: string) {
   return new Intl.DateTimeFormat(locale, {dateStyle: 'short', timeStyle: 'short'}).format(new Date(value));
 }
 
+type KindFilter = 'all' | 'unified_360' | 'trends' | 'wiki_pageviews' | 'wiki_trends' | 'discourse' | 'explore';
+
 export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy; savedPilot?: boolean}) {
   const locale = useLocale();
   const language = locale === 'tr' ? 'tr' : 'en';
-  const pilot = researchCopy[locale === 'tr' ? 'tr' : 'en'].p1;
-  const [items, setItems] = useState<RunItem[] | null>(null);
+  const hCopy = historyCopy[language];
+  const pilot = researchCopy[language].p1;
+
+  const [savedItems, setSavedItems] = useState<RunItem[] | null>(null);
+  const [sessionItems, setSessionItems] = useState<RunItem[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
+
+  const [searchText, setSearchText] = useState('');
+  const [kindFilter, setKindFilter] = useState<KindFilter>('all');
+  const [langFilter, setLangFilter] = useState<'all' | 'tr' | 'en'>('all');
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const compareRef = useRef<HTMLDivElement | null>(null);
+
+  // Load durable history via GET /history with server-side filters
   useEffect(() => {
     const controller = new AbortController();
-    workspaceRequest<{runs: RunItem[]; history_error?: string}>('runs', {method: 'GET', signal: controller.signal}).then(data => {
-      if (!controller.signal.aborted) {setItems(data.runs); setHistoryError(data.history_error ?? null);}
-    }).catch(error => {if (!controller.signal.aborted) setProblem(error.message);});
+    const params = new URLSearchParams();
+    if (searchText.trim()) params.set('q', searchText.trim());
+    if (kindFilter !== 'all') params.set('kind', kindFilter);
+    if (langFilter !== 'all') params.set('language', langFilter);
+    if (pinnedOnly) params.set('pinned_only', '1');
+    const qs = params.toString();
+    const timer = setTimeout(() => {
+      workspaceRequest<{runs: RunItem[]; total?: number; durable_history_configured?: boolean}>(
+        qs ? `history?${qs}` : 'history',
+        {method: 'GET', signal: controller.signal},
+      ).then(data => {
+        if (!controller.signal.aborted) {
+          setSavedItems(data.runs);
+          setProblem(null);
+        }
+      }).catch(error => {
+        if (!controller.signal.aborted) {
+          setSavedItems([]);
+          setHistoryError(error.message);
+        }
+      });
+    }, searchText ? 150 : 0);
+    return () => {clearTimeout(timer); controller.abort();};
+  }, [searchText, kindFilter, langFilter, pinnedOnly]);
+
+  // Also load any unsaved in-memory session runs from GET /runs
+  useEffect(() => {
+    const controller = new AbortController();
+    workspaceRequest<{runs: RunItem[]; history_error?: string}>('runs', {method: 'GET', signal: controller.signal})
+      .then(data => {
+        if (!controller.signal.aborted) {
+          setSessionItems(data.runs.filter(item => !item.saved_at));
+          if (data.history_error) setHistoryError(data.history_error);
+        }
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setProblem(error.message);
+      });
     return () => controller.abort();
   }, []);
+
+  const sourceLabel = (item: RunItem) => (
+    item.source === 'unified_360' ? unified360Copy[language].badge
+      : item.source === 'wiki_pageviews' ? wikiCopy[language].source
+      : item.source === 'wiki_explore' ? crossCopy[language].title
+      : item.source === 'wiki_trends' ? liveTrendsCopy[language].wikiCross.badge
+      : item.source === 'discourse' ? liveDiscourseCopy[language].badge
+      : item.source === 'text' ? textCopy[language].title
+      : item.source === 'explore' ? 'Explore CSV'
+      : item.source === 'trends_simulation' || item.fictional ? trendsStudyCopy[language].fiction
+      : item.source === 'simulation' ? copy.simulation.title
+      : copy.apiLabel
+  );
+
+  const filteredSessionItems = useMemo(() => {
+    if (pinnedOnly) return [];
+    const q = searchText.trim().toLowerCase();
+    return sessionItems.filter(item => {
+      if (kindFilter !== 'all' && item.source !== kindFilter) return false;
+      if (q && !item.term.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [sessionItems, kindFilter, searchText, pinnedOnly]);
+
+  const savedById = useMemo(() => new Map((savedItems ?? []).map(item => [item.id, item])), [savedItems]);
+  const selectedPair: [RunItem, RunItem] | null = useMemo(() => {
+    if (selectedIds.length !== 2) return null;
+    const first = savedById.get(selectedIds[0]);
+    const second = savedById.get(selectedIds[1]);
+    return first && second ? [first, second] : null;
+  }, [selectedIds, savedById]);
+
+  function resortSaved(list: RunItem[]): RunItem[] {
+    return [...list].sort((a, b) => {
+      const pinDiff = Number(Boolean(b.meta?.pinned)) - Number(Boolean(a.meta?.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      return String(b.saved_at ?? b.created_at).localeCompare(String(a.saved_at ?? a.created_at));
+    });
+  }
+
+  async function togglePin(item: RunItem) {
+    if (busyId) return;
+    setBusyId(item.id);
+    try {
+      const nextPinned = !item.meta?.pinned;
+      const updated = await workspaceRequest<RunItem>(`history/${item.id}`, {
+        method: 'PATCH',
+        data: {pinned: nextPinned},
+      });
+      setSavedItems(prev => {
+        if (!prev) return prev;
+        const replaced = prev.map(entry => entry.id === item.id ? updated : entry);
+        return pinnedOnly && !nextPinned ? replaced.filter(entry => entry.id !== item.id) : resortSaved(replaced);
+      });
+    } catch (failure) {
+      setHistoryError(failure instanceof Error ? failure.message : 'history_unavailable');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function startEdit(item: RunItem) {
+    setEditingId(item.id);
+    setEditTitle(item.meta?.custom_title ?? '');
+    setEditNote(item.meta?.note ?? '');
+    setEditTags((item.meta?.tags ?? []).join(', '));
+  }
+
+  async function saveMeta(item: RunItem) {
+    if (busyId) return;
+    setBusyId(item.id);
+    try {
+      const tags = editTags.split(',').map(t => t.trim()).filter(Boolean).slice(0, 10);
+      const patch: Partial<HistoryMeta> = {
+        custom_title: editTitle.trim() || null,
+        note: editNote.trim() || null,
+        tags,
+      };
+      const updated = await workspaceRequest<RunItem>(`history/${item.id}`, {
+        method: 'PATCH',
+        data: patch,
+      });
+      setSavedItems(prev => prev ? resortSaved(prev.map(entry => entry.id === item.id ? updated : entry)) : prev);
+      setEditingId(null);
+    } catch (failure) {
+      setHistoryError(failure instanceof Error ? failure.message : 'history_unavailable');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function deleteSaved(item: RunItem) {
+    if (busyId || !window.confirm(copy.removeConfirm)) return;
+    setBusyId(item.id);
+    try {
+      await workspaceRequest(`history/${item.id}`, {method: 'DELETE'});
+      setSavedItems(prev => prev ? prev.filter(entry => entry.id !== item.id) : prev);
+      setSelectedIds(prev => prev.filter(id => id !== item.id));
+      if (editingId === item.id) setEditingId(null);
+    } catch (failure) {
+      setHistoryError(failure instanceof Error ? failure.message : 'history_unavailable');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function deleteTemporary(item: RunItem) {
+    if (busyId || !window.confirm(copy.removeConfirm)) return;
+    setBusyId(item.id);
+    try {
+      await workspaceRequest(`runs/${item.id}`, {method: 'DELETE'});
+      setSessionItems(prev => prev.filter(entry => entry.id !== item.id));
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : 'backend_unavailable');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function toggleCompare(runId: string) {
+    setSelectedIds(prev => {
+      if (prev.includes(runId)) {
+        const next = prev.filter(id => id !== runId);
+        if (next.length < 2) setCompareOpen(false);
+        return next;
+      }
+      if (prev.length >= 2) return prev;
+      return [...prev, runId];
+    });
+  }
+
+  const kindPills: {id: KindFilter; label: string}[] = [
+    {id: 'all', label: hCopy.allTypes},
+    {id: 'unified_360', label: hCopy.kind360},
+    {id: 'trends', label: hCopy.kindTrends},
+    {id: 'wiki_pageviews', label: hCopy.kindWiki},
+    {id: 'wiki_trends', label: hCopy.kindWikiTrends},
+    {id: 'discourse', label: hCopy.kindDiscourse},
+    {id: 'explore', label: hCopy.kindExplore},
+  ];
+
+  const hasFilters = Boolean(searchText.trim() || kindFilter !== 'all' || langFilter !== 'all' || pinnedOnly);
+
   return <>
     <header className="entry-title"><h1>{copy.listTitle}</h1><p>{copy.listBody}</p></header>
-    <Link className="entry-action" href="/research">{copy.start}</Link>
+    <div className="product-actions">
+      <Link className="entry-action" href="/research?preset=unified-360">{unified360Copy[language].badge}</Link>
+      <Link className="product-secondary" href="/research">{copy.start}</Link>
+    </div>
+
     {historyError && <p role="alert" className="study-error">{workspaceMessage(copy, historyError)}</p>}
     {savedPilot && <aside className="product-result-card entry-pilot-callout">
       <h2>{pilot.archiveTitle}</h2><p>{pilot.archiveBody}</p>
       <Link className="entry-link" href="/research/civil-pilot">{pilot.archiveAction}</Link>
     </aside>}
-    {problem ? <p className="study-error" role="alert">{workspaceMessage(copy, problem)}</p>
-      : !items ? <p role="status">{copy.opening}</p>
-      : !items.length ? <p className="entry-note">{copy.empty}</p>
-      : <ul className="entry-source-list study-history">{items.map(item => <li className="entry-source" key={item.id}>
-        <div className="entry-source-copy">
-          <p className="entry-meta">{item.source === 'wiki_pageviews' ? wikiCopy[locale === 'tr' ? 'tr' : 'en'].source
-            : item.source === 'wiki_explore' ? crossCopy[language].title
-            : item.source === 'wiki_trends' ? liveTrendsCopy[language].wikiCross.badge
-            : item.source === 'discourse' ? liveDiscourseCopy[language].badge
-            : item.source === 'text' ? textCopy[locale === 'tr' ? 'tr' : 'en'].title : item.source === 'explore' ? 'Explore CSV'
-            : item.source === 'trends_simulation' || item.fictional ? trendsStudyCopy[locale === 'tr' ? 'tr' : 'en'].fiction
-            : item.source === 'simulation' ? copy.simulation.title : copy.apiLabel} · {copy.states[item.status]}</p>
-          <h2><Link className="entry-link" href={'/results/' + item.id}>{item.source === 'text'
-            ? textCopy[locale === 'tr' ? 'tr' : 'en'].questions[item.term === 'topics' ? 'topics' : 'terms'] : item.term}</Link></h2>
-          <p>{formatTimestamp(item.created_at, locale)} · {item.saved_at ? historyCopy[language].saved : historyCopy[language].temporary}</p>
+
+    {/* Top Filter Toolbar */}
+    <section className="product-result-card history-toolbar" aria-label={hCopy.savedSection} data-testid="history-toolbar">
+      <div className="history-toolbar-row">
+        <input
+          type="search"
+          className="history-search-input"
+          aria-label={hCopy.searchPlaceholder}
+          placeholder={hCopy.searchPlaceholder}
+          value={searchText}
+          maxLength={120}
+          onChange={event => setSearchText(event.target.value)}
+        />
+        <select
+          className="history-lang-select"
+          aria-label={hCopy.allLanguages}
+          value={langFilter}
+          onChange={event => setLangFilter(event.target.value as 'all' | 'tr' | 'en')}
+        >
+          <option value="all">{hCopy.allLanguages}</option>
+          <option value="tr">TR</option>
+          <option value="en">EN</option>
+        </select>
+        <button
+          type="button"
+          className={pinnedOnly ? 'entry-action history-pin-filter' : 'product-secondary history-pin-filter'}
+          aria-pressed={pinnedOnly}
+          onClick={() => setPinnedOnly(value => !value)}
+        >
+          ★ {hCopy.pinnedOnly}
+        </button>
+      </div>
+      <div className="history-kind-pills" role="group" aria-label={hCopy.allTypes}>
+        {kindPills.map(pill => (
+          <button
+            key={pill.id}
+            type="button"
+            className={kindFilter === pill.id ? 'history-pill is-active' : 'history-pill'}
+            aria-pressed={kindFilter === pill.id}
+            onClick={() => setKindFilter(pill.id)}
+          >
+            {pill.label}
+          </button>
+        ))}
+      </div>
+    </section>
+
+    {/* Sticky Compare Bar when 2 saved runs are selected */}
+    {selectedPair && (
+      <div className="history-compare-bar" role="region" aria-label={hCopy.compareAction} data-testid="compare-action-bar">
+        <span>{hCopy.selectedCount.replace('{count}', String(selectedIds.length))}</span>
+        <div className="history-compare-bar-actions">
+          <button
+            type="button"
+            className="entry-action"
+            data-testid="compare-open-btn"
+            onClick={() => {
+              setCompareOpen(true);
+              setTimeout(() => compareRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'}), 50);
+            }}
+          >
+            {hCopy.compareAction}
+          </button>
+          <button
+            type="button"
+            className="product-secondary"
+            onClick={() => {setSelectedIds([]); setCompareOpen(false);}}
+          >
+            {hCopy.clearCompare}
+          </button>
         </div>
-      </li>)}</ul>}
+      </div>
+    )}
+
+    <div ref={compareRef}>
+      {compareOpen && selectedPair && (
+        <HistoryComparePanel
+          runs={selectedPair}
+          sourceLabel={sourceLabel}
+          onClose={() => setCompareOpen(false)}
+        />
+      )}
+    </div>
+
+    {problem ? <p className="study-error" role="alert">{workspaceMessage(copy, problem)}</p>
+      : savedItems === null ? <p role="status">{copy.opening}</p>
+      : (
+        <>
+          {savedItems.length > 0 && (
+            <section className="history-section">
+              <h2 className="history-section-title">{hCopy.savedSection} ({savedItems.length})</h2>
+              <ul className="entry-source-list study-history">
+                {savedItems.map(item => {
+                  const isPinned = Boolean(item.meta?.pinned);
+                  const isChecked = selectedIds.includes(item.id);
+                  const disableCheck = !isChecked && selectedIds.length >= 2;
+                  const isEditing = editingId === item.id;
+                  const displayTitle = item.meta?.custom_title || (item.source === 'text'
+                    ? textCopy[language].questions[item.term === 'topics' ? 'topics' : 'terms'] : item.term);
+                  return (
+                    <li className={`entry-source history-card ${isPinned ? 'is-pinned' : ''} ${isChecked ? 'is-selected' : ''}`} key={item.id}>
+                      <div className="entry-source-copy">
+                        <div className="history-card-top">
+                          <p className="entry-meta">
+                            {isPinned && <span className="history-pinned-pill">★ {hCopy.pinnedBadge}</span>}
+                            <span>{sourceLabel(item)}</span>
+                            {item.language && <span> · {item.language.toUpperCase()}</span>}
+                            <span> · {copy.states[item.status]}</span>
+                          </p>
+                          <label className="history-compare-check">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              disabled={disableCheck}
+                              onChange={() => toggleCompare(item.id)}
+                            />
+                            <span>{hCopy.compare}</span>
+                          </label>
+                        </div>
+                        <h3>
+                          <Link className="entry-link" href={'/results/' + item.id}>{displayTitle}</Link>
+                        </h3>
+                        <p className="history-card-meta-line">
+                          {formatTimestamp(item.created_at, locale)} · {hCopy.saved}
+                          {item.compare_summary?.date_start && (
+                            <> · {item.compare_summary.date_start}{item.compare_summary.date_end && item.compare_summary.date_end !== item.compare_summary.date_start ? ` – ${item.compare_summary.date_end}` : ''}</>
+                          )}
+                          {item.compare_summary?.discourse_sample ? <> · N={item.compare_summary.discourse_sample}</> : null}
+                        </p>
+                        {item.meta?.tags?.length ? (
+                          <ul className="theme-keyword-pills history-card-tags">
+                            {item.meta.tags.map(tag => <li key={tag}>#{tag}</li>)}
+                          </ul>
+                        ) : null}
+                        {item.meta?.note && <p className="history-card-note">{item.meta.note}</p>}
+
+                        <div className="history-card-actions">
+                          <button
+                            type="button"
+                            className="history-mini-btn"
+                            disabled={busyId === item.id}
+                            onClick={() => void togglePin(item)}
+                          >
+                            {isPinned ? `★ ${hCopy.unpin}` : `☆ ${hCopy.pin}`}
+                          </button>
+                          <button
+                            type="button"
+                            className="history-mini-btn"
+                            disabled={busyId === item.id}
+                            onClick={() => isEditing ? setEditingId(null) : startEdit(item)}
+                          >
+                            {hCopy.editMeta}
+                          </button>
+                          <button
+                            type="button"
+                            className="history-mini-btn is-danger"
+                            disabled={busyId === item.id}
+                            onClick={() => void deleteSaved(item)}
+                          >
+                            {hCopy.delete}
+                          </button>
+                        </div>
+
+                        {isEditing && (
+                          <form
+                            className="history-inline-editor"
+                            onSubmit={event => {event.preventDefault(); void saveMeta(item);}}
+                          >
+                            <label>
+                              {hCopy.customTitle}
+                              <input
+                                value={editTitle}
+                                maxLength={160}
+                                onChange={event => setEditTitle(event.target.value)}
+                              />
+                            </label>
+                            <label>
+                              {hCopy.noteLabel}
+                              <textarea
+                                rows={2}
+                                value={editNote}
+                                maxLength={1000}
+                                onChange={event => setEditNote(event.target.value)}
+                              />
+                            </label>
+                            <label>
+                              {hCopy.tagsLabel}
+                              <input
+                                value={editTags}
+                                maxLength={240}
+                                placeholder="f1, gundem, tez"
+                                onChange={event => setEditTags(event.target.value)}
+                              />
+                            </label>
+                            <div className="history-card-actions">
+                              <button type="submit" className="entry-action" disabled={busyId === item.id}>
+                                {hCopy.saveMeta}
+                              </button>
+                              <button type="button" className="product-secondary" onClick={() => setEditingId(null)}>
+                                {hCopy.cancel}
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {filteredSessionItems.length > 0 && (
+            <section className="history-section">
+              <h2 className="history-section-title">{hCopy.sessionSection} ({filteredSessionItems.length})</h2>
+              <ul className="entry-source-list study-history">
+                {filteredSessionItems.map(item => (
+                  <li className="entry-source history-card" key={item.id}>
+                    <div className="entry-source-copy">
+                      <p className="entry-meta">{sourceLabel(item)} · {copy.states[item.status]}</p>
+                      <h3>
+                        <Link className="entry-link" href={'/results/' + item.id}>
+                          {item.source === 'text'
+                            ? textCopy[language].questions[item.term === 'topics' ? 'topics' : 'terms'] : item.term}
+                        </Link>
+                      </h3>
+                      <p className="history-card-meta-line">{formatTimestamp(item.created_at, locale)} · {hCopy.temporary}</p>
+                      <div className="history-card-actions">
+                        <button
+                          type="button"
+                          className="history-mini-btn is-danger"
+                          disabled={busyId === item.id}
+                          onClick={() => void deleteTemporary(item)}
+                        >
+                          {hCopy.delete}
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {savedItems.length === 0 && filteredSessionItems.length === 0 && (
+            <p className="entry-note">{hasFilters ? hCopy.noMatches : copy.empty}</p>
+          )}
+        </>
+      )}
   </>;
 }
 
@@ -86,6 +591,7 @@ function ApiResult({run, copy, evidence}: {run: Run; copy: WorkspaceCopy; eviden
   const locale = useLocale();
   if (run.result?.kind !== 'trends') return null;
   const {data, profile} = run.result;
+  if ('series' in data) return null;
   const summary = data.summary;
   if (!summary) return <p role="alert" className="study-error">{copy.errors.invalid_response}</p>;
   const fictional = data.source === 'fictional_trends_research';
@@ -164,8 +670,6 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     function schedule() {
       const remaining = expiry - Date.now();
       if (remaining > 0) {
-        // Browsers use a signed 32-bit timeout. A 30-day record must not
-        // expire immediately when its delay exceeds that range.
         timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
       } else {
         setRun(null);
@@ -206,7 +710,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
   }
 
   const evidence = (run?.evidence ?? []).map(projectEvidencePackage).filter((item): item is EvidencePackage => Boolean(item));
-  const saveable = run?.status === 'completed' && !run.fictional && ['wiki_explore', 'explore', 'wiki_pageviews', 'trends', 'wiki_trends', 'discourse'].includes(run.source);
+  const saveable = run?.status === 'completed' && !run.fictional
+    && ['wiki_explore', 'explore', 'wiki_pageviews', 'trends', 'wiki_trends', 'discourse', 'unified_360'].includes(run.source);
   const simulation = run?.result?.kind === 'simulation' && run.scope.source === 'simulation' ? projectResearchResult(run.result.data) : null;
   const localSimulation = simulation?.scope.source === 'lemmy_fixture' && run?.scope.source === 'simulation'
     && simulation.scope.query === run.scope.term && simulation.scope.content === run.scope.content && simulation.scope.mode === run.scope.mode ? simulation : null;
@@ -215,10 +720,17 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     && item.scope.mode === localSimulation.scope.mode && item.scope.geography === 'UNKNOWN'
     && item.scope.start_date === localSimulation.scope.start_date && item.scope.end_date === localSimulation.scope.end_date
     && item.facts.find(fact => fact.metric === 'sample')?.values.selected === localSimulation.records.length);
-  return <>
-    <Link className="entry-link entry-back" href="/results">← {copy.backResults}</Link>
-    <header className="entry-title result-page-title">{run?.result?.kind !== 'wiki_explore' && run?.result?.kind !== 'wiki_trends' && run?.result?.kind !== 'discourse' && <h1>{copy.requestTitle}</h1>}
-      {run && <p>{copy.expires.replace('{date}', formatTimestamp(run.expires_at, locale))}</p>}
+
+  const hideDefaultHeading = run?.result?.kind === 'wiki_explore'
+    || run?.result?.kind === 'wiki_trends'
+    || run?.result?.kind === 'discourse'
+    || run?.result?.kind === 'unified_360';
+
+  return <ResearchExportProvider>
+    <Link className="entry-link entry-back no-print" href="/results">← {copy.backResults}</Link>
+    <header className="entry-title result-page-title">
+      {!hideDefaultHeading && <h1>{copy.requestTitle}</h1>}
+      {run && <p className="no-print">{copy.expires.replace('{date}', formatTimestamp(run.expires_at, locale))}</p>}
     </header>
     {error && <p className="study-error" role="alert">{workspaceMessage(copy, error)}</p>}
     {run?.history_error && <p className="study-error" role="alert">{workspaceMessage(copy, run.history_error)}</p>}
@@ -226,6 +738,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
     {run?.status === 'running' && <p role="status">{copy.progress}</p>}
     {run?.status === 'failed' && <p className="study-error" role="alert">{workspaceMessage(copy, run.code ?? 'invalid_response')}</p>}
     {run?.status === 'cancelled' && <p role="status">{copy.cancelled}</p>}
+    {run?.status === 'completed' && run.result && <ExportToolbar run={run} />}
     {run?.result && <div className="study-run-content">
       {run.result.kind === 'explore' && run.scope.source === 'explore' &&
         <TrendsCsvResults data={{...run.result.data, source: 'google_trends_website_csv', measurement: 'request_relative_0_to_100'}}
@@ -249,6 +762,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
         <WikiTrendsResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'discourse' && run.scope.source === 'discourse' &&
         <LiveDiscourseResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
+      {run.result.kind === 'unified_360' && run.scope.source === 'unified_360' &&
+        <Unified360ResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&
         <TrendsStudyResultView scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'simulation' && (localSimulation && simulationEvidence
@@ -256,14 +771,14 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
             <ResearchInterpretationAI evidence={simulationEvidence} runId={run.id} />} /></div>
         : <p className="study-error" role="alert">{workspaceMessage(copy, 'invalid_response')}</p>)}
     </div>}
-    {saveable && <section className="product-result-card study-panel" aria-label={history.save}>
+    {saveable && <section className="product-result-card study-panel no-print" aria-label={history.save}>
       <p role="status">{run?.saved_at ? history.saved : history.temporary}</p>
       {!run?.saved_at && <>
         <label className="study-consent"><input type="checkbox" checked={permission} onChange={event => setPermission(event.target.checked)} />{history.consent}</label>
         <button type="button" className="entry-action" disabled={!permission || pending} onClick={() => void action('save')}>{history.save}</button>
       </>}
     </section>}
-    <div className="product-actions">
+    <div className="product-actions no-print">
       {run?.status === 'running' ? <button type="button" className="product-secondary" disabled={pending} onClick={() => void action('cancel')}>{copy.cancel}</button>
         : run && <>
           <button type="button" className="entry-action" disabled={pending} onClick={() => void action('copy')}>{copy.copy}</button>
@@ -271,5 +786,5 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
         </>}
       {error && <button type="button" className="product-secondary" onClick={() => {setError(null); setReload(value => value + 1);}}>{copy.retry}</button>}
     </div>
-  </>;
+  </ResearchExportProvider>;
 }

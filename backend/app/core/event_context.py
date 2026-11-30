@@ -386,6 +386,17 @@ def extract_run_targets(run: dict) -> dict:
             term = (scope.get("explore") or {}).get("term")
         if isinstance(term, str) and term.strip() and term.casefold() not in {t.casefold() for t in search_terms}:
             search_terms.append(term.strip())
+    elif source == "unified_360":
+        language = scope.get("language") or result_data.get("language") or "tr"
+        geography = scope.get("geo") or result_data.get("geo")
+        wiki_data = result_data.get("wiki")
+        if isinstance(wiki_data, dict) and isinstance(wiki_data.get("title"), str) and wiki_data["title"]:
+            wiki_edition = wiki_data.get("edition") or language
+            wiki_articles.append((wiki_edition, wiki_data["title"]))
+            search_terms.append(wiki_data["title"])
+        topic = scope.get("topic") or result_data.get("topic")
+        if isinstance(topic, str) and topic.strip() and topic.casefold() not in {t.casefold() for t in search_terms}:
+            search_terms.append(topic.strip())
 
     return {
         "wiki_articles": wiki_articles,

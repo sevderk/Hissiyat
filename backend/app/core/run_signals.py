@@ -51,6 +51,25 @@ def ensure_series_signals(run: dict | None) -> dict | None:
     kind = result.get("kind")
     data = result.get("data")
     try:
+        if kind == "unified_360" and _needs_backfill(data):
+            wiki = data.get("wiki") if isinstance(data.get("wiki"), dict) else None
+            trends = data.get("trends") if isinstance(data.get("trends"), dict) else None
+            if wiki and trends:
+                signals = analyze_cross_study(
+                    wiki.get("points") or [], f"Wikipedia: {wiki.get('title') or 'Article'}",
+                    trends.get("points") or [], TRENDS_API, f"Google Trends: {trends.get('term') or ''}",
+                )
+            elif wiki:
+                computed = analyze_series([wiki.get("points") or []], "pageviews", "daily",
+                                          labels=[f"Wikipedia: {wiki.get('title') or 'Article'}"])
+                signals = {key: computed[key] for key in SIGNAL_KEYS}
+            elif trends:
+                computed = analyze_series([trends.get("points") or []], TRENDS_API, trends.get("cadence") or "daily",
+                                          labels=[f"Google Trends: {trends.get('term') or ''}"])
+                signals = {key: computed[key] for key in SIGNAL_KEYS}
+            else:
+                signals = {"anomalies": [], "divergences": [], "peak_lag": None}
+            return {**run, "result": {**result, "data": {**data, **signals}}}
         if kind in ("wiki_explore", "wiki_trends") and _needs_backfill(data):
             wiki = data.get("wiki") or {}
             if kind == "wiki_explore":

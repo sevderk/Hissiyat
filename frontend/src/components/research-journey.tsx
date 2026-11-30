@@ -6,6 +6,7 @@ import {CrossStudyForm} from './cross-study';
 import {ExploreStudyForm} from './explore-study-form';
 import {LiveDiscourseForm, type DiscoursePrefill} from './live-discourse';
 import {LiveTrendsForm, WikiTrendsForm} from './trends-live';
+import {Unified360Form} from './unified-360';
 import {WikiPageviewsForm} from './wiki-pageviews';
 import {isResearchMethod, readJourneyInput, researchMethods, type JourneyInput, type ResearchMethod} from '@/lib/research-journey-scope';
 
@@ -17,6 +18,7 @@ const copy = {
     questionHelp: 'Boş bırakırsanız sonuç, seçtiğiniz maddeleri veya arama terimini kullanır.',
     method: 'Araştırma yöntemi',
     methods: {
+      'unified-360': '★ 360° Konu Analizi',
       pageviews: 'Bir Wikipedia makalesi',
       'wiki-compare': 'İki Wikipedia makalesi',
       'trends-live': 'Google Trends API (Canlı)',
@@ -26,6 +28,7 @@ const copy = {
       cross: 'Wikipedia + Google Trends CSV',
     },
     notes: {
+      'unified-360': 'Tek konuda canlı Google Trends, Wikipedia görüntüleme + düzenleme, AI Olay Dedektifi ve 4 boyutlu Hissiyat söylemi bir arada.',
       pageviews: 'Bir makalenin günlük görüntülemeleri ve düzenleme hareketliliği.',
       'wiki-compare': 'Aynı günlerde iki makalenin görüntülemeleri ve düzenleme hareketliliği.',
       'trends-live': 'Resmî Google Trends Research API üzerinden bir veya iki arama teriminin canlı grafiği.',
@@ -42,6 +45,7 @@ const copy = {
     questionHelp: 'If left blank, the result uses the selected articles or search term.',
     method: 'Research method',
     methods: {
+      'unified-360': '★ 360° Topic Study',
       pageviews: 'One Wikipedia article',
       'wiki-compare': 'Two Wikipedia articles',
       'trends-live': 'Google Trends API (Live)',
@@ -51,6 +55,7 @@ const copy = {
       cross: 'Wikipedia + Explore CSV',
     },
     notes: {
+      'unified-360': 'One topic combining live Google Trends, Wikipedia views + edit bursts, AI Event Detective, and 4-dimension Hissiyat discourse.',
       pageviews: 'Daily views and editorial edit bursts for one article.',
       'wiki-compare': 'Views and edit activity for two articles on the same dates.',
       'trends-live': 'Live search-interest graph for one or two terms via Google Trends Research API.',
@@ -134,6 +139,9 @@ export function ResearchJourney({preset, discoursePrefill}: {preset?: ResearchMe
         <p id="research-question-help">{text.questionHelp}</p>
       </fieldset>
     </div>
+    {visited.includes('unified-360') && <div hidden={method !== 'unified-360'}>
+      <Unified360Form journey={journey} active={method === 'unified-360'} />
+    </div>}
     {hasWiki && <div hidden={!wikiActive}>
       <WikiPageviewsForm journey={journey} comparison={method === 'wiki-compare'} active={wikiActive} />
     </div>}

@@ -8,11 +8,40 @@ import type {SeriesAnalysis, SeriesDecision} from './series-analysis';
 import type {CrossResult, CrossScope} from './cross-study';
 import type {ExploreReferenceKind} from './trends-csv';
 import type {LiveTrendsResult, LiveTrendsScope, WikiTrendsResult, WikiTrendsScope} from './trends-live';
-import type {DiscourseScope, LiveDiscourseResult} from './live-discourse';
+import type {DiscourseScope, HissiyatProfile, LiveDiscourseResult} from './live-discourse';
+import type {Unified360Result, Unified360Scope} from './unified-360';
+import type {PeakLag} from './series-analysis';
 
 export const workspaceCopy = {en, tr};
 export type WorkspaceCopy = typeof tr;
 export type WorkspaceSource = DraftScope['source'];
+export type HistoryMeta = {
+  custom_title: string | null;
+  note: string | null;
+  tags: string[];
+  pinned: boolean;
+};
+export type ComparePeak = {
+  label: string;
+  value: number | null;
+  date: string | null;
+  unit: string;
+};
+export type CompareSummary = {
+  kind: string;
+  date_start: string | null;
+  date_end: string | null;
+  language: 'tr' | 'en' | null;
+  geo: string | null;
+  primary_peak: ComparePeak | null;
+  secondary_peak: ComparePeak | null;
+  edit_activity: {total_edits: number; peak_day: string | null; peak_edits: number; peak_ratio: number} | null;
+  anomaly_count: number;
+  peak_lag: PeakLag | null;
+  discourse_sample: number | null;
+  hissiyat_profile: HissiyatProfile | null;
+  top_themes: {label: string; size: number; share_percent: number; keywords: string[]}[];
+};
 export type ExploreDraft = {source: 'explore'; url: string | null; term: string; start: string; end: string; regions: string[]; sha256: string;
   question?: string | null; geography_source?: 'file' | 'owner_confirmed'; reference_kind?: ExploreReferenceKind};
 export type TrendsDraft = LiveTrendsScope;
@@ -21,10 +50,14 @@ export type RelatedDraft = {source: 'trends_related'; term: string};
 export type SimulationDraft = {source: 'simulation'; term: string; content: 'mixed' | 'posts' | 'comments'; mode: 'topic' | 'event'};
 export type DraftScope =
   | ExploreDraft | TrendsDraft | WikiTrendsDraft | SimulationDraft | TextScope
-  | TrendsStudyScope | RelatedDraft | WikiPageviewScope | CrossScope | DiscourseScope;
+  | TrendsStudyScope | RelatedDraft | WikiPageviewScope | CrossScope | DiscourseScope | Unified360Scope;
 export type Draft = {id: string; source: WorkspaceSource; version: number; scope: DraftScope | null; expires_at: string; access: string; fictional: boolean};
 export type RunState = keyof WorkspaceCopy['states'];
-export type RunItem = {id: string; source: WorkspaceSource; status: RunState; created_at: string; expires_at: string; term: string; fictional?: boolean; saved_at?: string};
+export type RunItem = {
+  id: string; source: WorkspaceSource; status: RunState; created_at: string; expires_at: string;
+  term: string; fictional?: boolean; saved_at?: string; meta?: HistoryMeta; language?: 'tr' | 'en' | null;
+  compare_summary?: CompareSummary;
+};
 export type RelatedSummary = {
   source: 'google_trends_research' | 'fictional_trends_research';
   method: 'getTopQueries'; measurement: 'provider_ranked_queries' | 'provider_ranked_catalog_matches'; scope: 'term_only'; profile: string;
@@ -51,6 +84,7 @@ type RunResult = {kind: 'explore'; data: Omit<TrendsExport, 'source' | 'measurem
   | {kind: 'wiki_explore'; data: CrossResult}
   | {kind: 'wiki_trends'; data: WikiTrendsResult}
   | {kind: 'discourse'; data: LiveDiscourseResult}
+  | {kind: 'unified_360'; data: Unified360Result}
   | {kind: 'trends'; profile: string; data: LiveTrendsResult | LegacyTrendsResultData};
 export type Run = Omit<RunItem, 'term'> & {draft_id: string; version: number; scope: DraftScope; code?: string; result?: RunResult;
   evidence?: unknown[]; analysis?: SeriesAnalysis; series_interpretation?: SeriesDecision; history_error?: string};

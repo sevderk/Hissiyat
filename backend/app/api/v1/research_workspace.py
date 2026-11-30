@@ -26,17 +26,22 @@ from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
     MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, AiBriefInput, CivilPilotClaim, CrossScope,
-    DiscourseBriefInput, DiscourseScope, ExplainDateInput, ExploreScope, OfficialScope, PreviewText, SimulationScope,
-    StartDraft, StartRun, UpdateDraft, WikiPreview, WikiTrendsScope, retire_run, timestamp,
+    DiscourseBriefInput, DiscourseScope, ExplainDateInput, ExploreScope, HistoryMetaPatch, OfficialScope, PreviewText,
+    SimulationScope, StartDraft, StartRun, Unified360Scope, UpdateDraft, WikiPreview, WikiTrendsScope, retire_run,
+    timestamp,
 )
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
 from app.core.trends_related import RelatedScope
+from app.core.unified_study import run_unified_360
 from app.core.wiki_pageviews import WikiPageviewScope, resolve_wiki_choices, run_wiki_pageviews, select_wiki_choices
 from app.core.series_analysis import analyze_series
 from app.core.run_signals import ensure_series_signals
 from app.core.series_interpretation import MODEL_REVIEWED, choose_interpretation
-from app.core.workspace_history import HISTORY_HEADER, HistoryError, history, owner_hash
+from app.core.workspace_history import (
+    HISTORY_HEADER, HistoryError, extract_run_language, filter_and_sort_history, history, normalize_meta, owner_hash,
+    summarize_run_for_compare, update_history_meta,
+)
 from app.trends_preview import run_live_trends_graph, run_workspace_top_queries, run_workspace_trends, valid_key
 
 router = APIRouter(prefix="/local/workspace", include_in_schema=False)
@@ -49,8 +54,8 @@ def problem(status, code):
     return reply(status, {"code": code})
 
 
-def access(request, *, create=False):
-    if not is_local_research_request(request) or request.url.query:
+def access(request, *, create=False, allow_query=False):
+    if not is_local_research_request(request) or (not allow_query and request.url.query):
         raise HTTPException(404)
     workspace = request.app.state.research_workspace
     token = request.headers.get(SESSION_HEADER, "")
@@ -104,7 +109,9 @@ async def stored(request, operation, run_id=None, run=None):
 
 def history_problem(error):
     code = str(error)
-    return problem(422 if code in {"history_ineligible", "history_size"} else 409 if code == "history_limit" else 503, code)
+    status = (400 if code == "invalid_meta" else 422 if code in {"history_ineligible", "history_size"}
+              else 409 if code == "history_limit" else 503)
+    return problem(status, code)
 
 
 def configured_trends_key(request):
@@ -417,6 +424,15 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             )
             result = {"kind": "discourse", "data": discourse_data}
             evidence = []
+        elif isinstance(scope, Unified360Scope):
+            unified_data = await asyncio.to_thread(
+                run_unified_360,
+                scope,
+                trends_key=key,
+                fixture_transport=workspace.fixture_transport,
+            )
+            result = {"kind": "unified_360", "data": unified_data}
+            evidence = []
         elif isinstance(scope, TextScope):
             response = await bounded_text(request.app.state, lambda: analyze_text_study(scope, text))
             if pilot is not None:
@@ -455,7 +471,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             result = {"kind": "trends", "data": data,
                       "profile": "fictional-v1beta-graph" if workspace.fixture_transport is not None else "live-v1beta-graph"}
             evidence = []
-        sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope, CrossScope, WikiTrendsScope, DiscourseScope))
+        sufficient = (True if isinstance(scope, (TrendsSimulationScope, WikiPageviewScope, CrossScope, WikiTrendsScope, DiscourseScope, Unified360Scope))
                       else any(summary.observed >= 2 for summary in csv.summaries) if isinstance(scope, ExploreScope)
                       else response["status"] == "completed" if isinstance(scope, TextScope)
                       else bool(response["matches"]) if isinstance(scope, RelatedScope)
@@ -574,14 +590,16 @@ async def start_run(request: Request):
         from pydantic import SecretStr
         key = configured_trends_key(request) or SecretStr("fixture-key")
         related = workspace.related_approval
+    elif isinstance(scope, Unified360Scope):
+        key = configured_trends_key(request)
     run_id = uuid4().hex
     run = {"id": run_id, "draft_id": draft["id"], "version": value.version,
            "source": draft["source"], "scope": scope.model_dump(),
            "permission": "fictional_local" if isinstance(scope, TrendsSimulationScope) else "owner_confirmed", "status": "running",
            "created_at": timestamp(time()), "expires_at": timestamp(expires_at)}
-    if isinstance(scope, (OfficialScope, RelatedScope, TrendsSimulationScope, WikiTrendsScope)):
+    if isinstance(scope, (OfficialScope, RelatedScope, TrendsSimulationScope, WikiTrendsScope, Unified360Scope)):
         run["fictional"] = (isinstance(scope, TrendsSimulationScope) or
-                            isinstance(scope, (OfficialScope, WikiTrendsScope)) and workspace.fixture_transport is not None or
+                            isinstance(scope, (OfficialScope, WikiTrendsScope, Unified360Scope)) and workspace.fixture_transport is not None or
                             related is not None and related.fixture_transport is not None)
     session.runs[run_id] = run
     if expires_at < session.expires_at:
@@ -592,8 +610,56 @@ async def start_run(request: Request):
     return reply(202, run)
 
 
+@router.post("/runs/unified-360")
+async def start_unified_360_run(request: Request):
+    """Single-call flagship Unified 360° Topic Study endpoint with parallel graceful degradation."""
+    access(request)
+    try:
+        scope = await read_input(request, Unified360Scope, 4096)
+    except ValueError as error:
+        return invalid(error)
+    token, session = access(request, create=True)
+    if session is None or len(session.runs) >= MAX_RUNS:
+        return problem(429, "result_limit")
+    workspace = request.app.state.research_workspace
+    key = configured_trends_key(request)
+    data = await asyncio.to_thread(
+        run_unified_360,
+        scope,
+        trends_key=key,
+        fixture_transport=workspace.fixture_transport,
+    )
+    if workspace.lookup(token) is not session:
+        return problem(409, "session_expired")
+    run_id = uuid4().hex
+    run = {
+        "id": run_id,
+        "draft_id": uuid4().hex,
+        "version": 1,
+        "source": "unified_360",
+        "scope": scope.model_dump(),
+        "permission": "owner_confirmed",
+        "status": "completed",
+        "created_at": timestamp(time()),
+        "expires_at": timestamp(session.expires_at),
+        "result": {"kind": "unified_360", "data": data},
+        "evidence": [],
+    }
+    if workspace.fixture_transport is not None:
+        run["fictional"] = True
+    session.runs[run_id] = run
+    if session.completed_bytes() > MAX_RESULT_BYTES:
+        session.runs.pop(run_id, None)
+        return problem(429, "result_limit")
+    response = reply(201, ensure_series_signals(run))
+    response.headers[SESSION_HEADER] = token
+    return response
+
+
 def run_title(run):
     scope = run["scope"]
+    if run["source"] == "unified_360":
+        return scope.get("question") or scope["topic"]
     if run["source"] == "trends_simulation":
         return scope["terms"][0] if scope["terms"] else scope["day"]
     if scope.get("question"):
@@ -617,6 +683,109 @@ def run_title(run):
     return scope.get("term", scope.get("title"))
 
 
+def _history_item(run: dict) -> dict:
+    item = {key: run[key] for key in ("id", "source", "status", "created_at", "expires_at")}
+    if "saved_at" in run:
+        item["saved_at"] = run["saved_at"]
+    if "fictional" in run:
+        item["fictional"] = run["fictional"]
+    item["term"] = run_title(run)
+    item["meta"] = normalize_meta(run.get("meta"))
+    item["language"] = extract_run_language(run)
+    if run.get("status") == "completed" and run.get("result"):
+        item["compare_summary"] = summarize_run_for_compare(run)
+    return item
+
+
+@router.get("/history")
+async def list_history_runs(request: Request):
+    access(request, allow_query=True)
+    allowed_params = {"q", "kind", "language", "pinned_only"}
+    params = request.query_params
+    if any(key not in allowed_params for key in params.keys()):
+        return problem(400, "invalid_input")
+    q = params.get("q")
+    kind = params.get("kind")
+    language = params.get("language")
+    pinned_raw = (params.get("pinned_only") or "").strip().lower()
+    if q is not None and len(q) > 120:
+        return problem(400, "invalid_input")
+    if kind is not None and len(kind) > 32:
+        return problem(400, "invalid_input")
+    if language not in (None, "", "all", "tr", "en"):
+        return problem(400, "invalid_input")
+    if pinned_raw not in ("", "0", "1", "true", "false"):
+        return problem(400, "invalid_input")
+    pinned_only = pinned_raw in ("1", "true")
+    persistence_enabled = bool(request.app.state.settings.workspace_persistence)
+    if not persistence_enabled or history_owner(request) is None:
+        return reply(200, {"runs": [], "total": 0, "durable_history_configured": persistence_enabled})
+    try:
+        durable = await stored(request, "list")
+    except HistoryError as error:
+        return history_problem(error)
+    filtered = filter_and_sort_history(
+        durable,
+        q=q,
+        kind=None if kind in (None, "", "all") else kind,
+        language=None if language in (None, "", "all") else language,
+        pinned_only=pinned_only,
+    )
+    return reply(200, {
+        "runs": [_history_item(run) for run in filtered],
+        "total": len(durable),
+        "durable_history_configured": True,
+    })
+
+
+@router.patch("/history/{run_id}")
+async def patch_history_run(request: Request, run_id: str):
+    access(request)
+    if not IDENTIFIER.fullmatch(run_id):
+        return problem(404, "not_found")
+    try:
+        payload = await read_input(request, HistoryMetaPatch, 4096)
+    except ValueError as error:
+        return invalid(error)
+    patch = {key: getattr(payload, key) for key in payload.model_fields_set}
+    if not patch:
+        return problem(400, "invalid_input")
+    state = request.app.state
+    owner = history_owner(request)
+    if not state.settings.workspace_persistence:
+        return history_problem(HistoryError("history_disabled"))
+    if owner is None:
+        return history_problem(HistoryError("history_owner_required"))
+    try:
+        updated = await asyncio.to_thread(update_history_meta, getattr(state, "database", None), owner, run_id, patch)
+    except HistoryError as error:
+        return history_problem(error)
+    except (SQLAlchemyError, OSError):
+        return history_problem(HistoryError("history_unavailable"))
+    if updated is None:
+        return problem(404, "not_found")
+    return reply(200, _history_item(updated))
+
+
+@router.delete("/history/{run_id}")
+async def delete_history_run(request: Request, run_id: str):
+    _, session = access(request)
+    if not IDENTIFIER.fullmatch(run_id):
+        return problem(404, "not_found")
+    run = session.runs.get(run_id) if session else None
+    if run and run["status"] == "running":
+        return problem(409, "busy")
+    try:
+        removed = await stored(request, "delete", run_id)
+    except HistoryError as error:
+        return history_problem(error)
+    if not removed:
+        return problem(404, "not_found")
+    if run and run_id in session.runs:
+        retire_run(session, run_id)
+    return reply(200, {"deleted": True, "id": run_id})
+
+
 @router.get("/runs")
 async def list_runs(request: Request):
     _, session = access(request)
@@ -634,6 +803,7 @@ async def list_runs(request: Request):
         "id", "source", "status", "created_at", "expires_at") } |
         ({"saved_at": run["saved_at"]} if "saved_at" in run else {}) |
         ({"fictional": run["fictional"]} if "fictional" in run else {}) |
+        ({"meta": normalize_meta(run["meta"])} if "meta" in run else {}) |
         {"term": run_title(run)} for run in records]})
 
 
@@ -895,7 +1065,7 @@ async def interpret_robustness(request: Request, run_id: str, package_id: str):
         request.app.state.text_analysis_busy = False
 
 
-TIME_SERIES_SOURCES = frozenset({"wiki_pageviews", "trends", "explore", "wiki_explore", "wiki_trends"})
+TIME_SERIES_SOURCES = frozenset({"wiki_pageviews", "trends", "explore", "wiki_explore", "wiki_trends", "unified_360"})
 
 
 async def load_run_for_analyst(request: Request, session, run_id: str):
@@ -989,7 +1159,7 @@ async def discourse_brief(request: Request, run_id: str):
             return history_problem(error)
     if run is None:
         return problem(404, "not_found")
-    if run.get("status") != "completed" or run.get("source") != "discourse" or not run.get("result"):
+    if run.get("status") != "completed" or run.get("source") not in {"discourse", "unified_360"} or not run.get("result"):
         return problem(422, "interpretation_not_supported")
     provider, provider_error = event_analyst_provider(request)
     cache_key = ("discourse_brief", payload.language, provider.model if provider else "no_key")

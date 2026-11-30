@@ -9,15 +9,16 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v10';
+const workspaceProtocol = 'research-workspace-v11';
 const ownerCookie = 'hissiyat_research_history';
 const ownerPattern = /^[a-f0-9]{64}$/;
 const id = '[a-f0-9]{32}';
+const historyQueryKeys = new Set(['q', 'kind', 'language', 'pinned_only']);
 const routes: Record<string, RegExp> = {
-  GET: new RegExp(`^(runs|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
-  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/${id}/(save|cancel|explain-date|ai-brief|discourse-brief|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
-  PATCH: new RegExp(`^drafts/${id}$`),
-  DELETE: new RegExp(`^runs/${id}$`),
+  GET: new RegExp(`^(runs|history|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
+  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/unified-360|runs/${id}/(save|cancel|explain-date|ai-brief|discourse-brief|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
+  PATCH: new RegExp(`^(drafts/${id}|history/${id})$`),
+  DELETE: new RegExp(`^(runs/${id}|history/${id})$`),
 };
 const fail = (status: number, code: string) => NextResponse.json({code}, {status, headers: noStore});
 const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
@@ -81,7 +82,19 @@ async function readBody(request: NextRequest, limit: number) {
 async function workspace(request: NextRequest, {params}: {params: Promise<{workspace: string[]}>}) {
   const path = (await params).workspace.join('/');
   const method = request.method;
-  if (!isLocalCatalogRequest(request.headers) || request.nextUrl.search || !routes[method]?.test(path)) return fail(404, 'not_found');
+  const allowHistoryQuery = method === 'GET' && path === 'history';
+  let forwardSearch = '';
+  if (request.nextUrl.search) {
+    if (!allowHistoryQuery) return fail(404, 'not_found');
+    const clean = new URLSearchParams();
+    for (const [k, v] of request.nextUrl.searchParams.entries()) {
+      if (!historyQueryKeys.has(k) || v.length > 120) return fail(400, 'invalid_input');
+      clean.set(k, v);
+    }
+    const qs = clean.toString();
+    if (qs) forwardSearch = `?${qs}`;
+  }
+  if (!isLocalCatalogRequest(request.headers) || !routes[method]?.test(path)) return fail(404, 'not_found');
   if (method !== 'GET' && request.headers.get('origin') !== `http://${request.headers.get('host')}`) return fail(403, 'forbidden');
   const port = process.env.HISSIYAT_LOCAL_RESEARCH_PORT ?? process.env.HISSIYAT_LOCAL_ANALYSIS_PORT ?? '8000';
   if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return fail(503, 'backend_unavailable');
@@ -161,9 +174,10 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       });
       if (!capability.ok || capability.headers.get('X-Hissiyat-Interpretation-Version') !== interpretationVersion) return fail(503, 'setup_required');
     }
-    const upstream = await fetch(`${localApi}/workspace/${path}`, {
+    const upstream = await fetch(`${localApi}/workspace/${path}${forwardSearch}`, {
       method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(path.endsWith('/interpretation') || path.endsWith('/series-interpretation') ? 160000
+        : path === 'runs/unified-360' ? 65000
         : path.endsWith('/explain-date') || path.endsWith('/ai-brief') || path.endsWith('/discourse-brief') ? 50000
         : path.endsWith('/wiki-preview') ? 52000 : path.endsWith('/text-preview') ? 20000 : 10000),
     });
@@ -195,7 +209,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       response.cookies.set(ownerCookie, historyToken, {httpOnly: true, sameSite: 'strict', path: '/', maxAge: 31 * 86400});
     }
     const token = upstream.headers.get(sessionHeader);
-    if (upstream.status === 201 && path === 'drafts' && token && token !== incoming && new RegExp(`^${id}$`).test(token)) {
+    if (upstream.status === 201 && (path === 'drafts' || path === 'runs/unified-360') && token && token !== incoming && new RegExp(`^${id}$`).test(token)) {
       response.cookies.set(sessionCookie, token, {httpOnly: true, sameSite: 'strict', path: '/', maxAge: 86400});
     }
     return response;

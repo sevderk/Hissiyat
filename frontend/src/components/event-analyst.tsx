@@ -5,6 +5,7 @@ import {useLocale} from 'next-intl';
 import {eventAnalystCopy, formatPeakLagText, type EvidenceCard, type EventAnalystResponse} from '@/lib/event-analyst';
 import type {PeakLag, SeriesAnomaly, SeriesDivergence} from '@/lib/series-analysis';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError} from '@/lib/research-workspace';
+import {useRegisterEventAnalysis} from './export-toolbar';
 
 function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{([a-zA-Z]+)\}/g, (match, key: string) => values[key] ?? match);
@@ -29,6 +30,7 @@ export function EventAnalystPanel({
 }: Props) {
   const locale = useLocale() === 'tr' ? 'tr' : 'en';
   const copy = eventAnalystCopy[locale];
+  const registerEventAnalysis = useRegisterEventAnalysis();
   const [result, setResult] = useState<EventAnalystResponse | null>(null);
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const [seenTriggerNonce, setSeenTriggerNonce] = useState(0);
@@ -97,6 +99,7 @@ export function EventAnalystPanel({
       .then(data => {
         if (!controller.signal.aborted) {
           setResult(data);
+          registerEventAnalysis?.(data);
           setPending(null);
         }
       })
@@ -108,7 +111,7 @@ export function EventAnalystPanel({
       });
 
     return () => controller.abort();
-  }, [pending, runId, locale]);
+  }, [pending, runId, locale, registerEventAnalysis]);
 
   function startDateInvestigation(targetDate: string, seriesLabel?: string) {
     requestSeq.current += 1;

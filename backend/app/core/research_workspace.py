@@ -19,6 +19,7 @@ from app.core.trends_capabilities import MAX_MONTH_SPAN, PROPERTY, valid_term
 from app.core.trends_research import SummaryContract
 from app.core.trends_related import RelatedScope
 from app.core.trends_study import TrendsSimulationScope
+from app.core.unified_study import Unified360Scope
 from app.core.wiki_pageviews import WikiPageviewScope
 
 TTL = 24 * 60 * 60
@@ -27,7 +28,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v10"
+WORKSPACE_PROTOCOL = "research-workspace-v11"
 
 
 def valid_question(value):
@@ -43,7 +44,7 @@ class Input(BaseModel):
 class StartDraft(Input):
     source: Literal[
         "explore", "trends", "simulation", "text", "trends_simulation",
-        "trends_related", "wiki_pageviews", "wiki_explore", "wiki_trends", "discourse",
+        "trends_related", "wiki_pageviews", "wiki_explore", "wiki_trends", "discourse", "unified_360",
     ]
 
 
@@ -226,7 +227,15 @@ class UpdateDraft(Input):
     scope: (
         ExploreScope | OfficialScope | SimulationScope | TextScope | TrendsSimulationScope
         | RelatedScope | WikiPageviewScope | CrossScope | WikiTrendsScope | DiscourseScope
+        | Unified360Scope
     ) = Field(discriminator="source")
+
+
+class HistoryMetaPatch(Input):
+    custom_title: str | None = Field(default=None, max_length=160)
+    note: str | None = Field(default=None, max_length=1000)
+    tags: list[str] | None = Field(default=None, max_length=10)
+    pinned: bool | None = None
 
 
 class Point(Input):

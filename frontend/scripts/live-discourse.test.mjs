@@ -46,10 +46,10 @@ test('validDiscourseQuery accepts TR/EN queries and rejects empty or control inp
   assert.ok(!validDiscourseQuery('bad\nquery'));
 });
 
-test('workspace launcher and proxy both enforce research-workspace-v10', () => {
+test('workspace launcher and proxy both enforce research-workspace-v11', () => {
   const ps1 = readFileSync(new URL('../../scripts/start-workspace.ps1', import.meta.url), 'utf8');
   const route = readFileSync(new URL('../src/app/api/research/[...workspace]/route.ts', import.meta.url), 'utf8');
-  assert.ok(ps1.includes("protocol = 'research-workspace-v10'"));
-  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v10'"));
+  assert.ok(ps1.includes("protocol = 'research-workspace-v11'"));
+  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v11'"));
   assert.ok(route.includes('discourse-brief'));
 });

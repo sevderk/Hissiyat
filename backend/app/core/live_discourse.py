@@ -962,7 +962,9 @@ def generate_discourse_brief(
     """Optional Gemini synthesis over anonymized live-discourse aggregates (reuses hardened Gemini cascade)."""
     started = time.perf_counter()
     lang: Literal["tr", "en"] = "tr" if language == "tr" else "en"
-    data = (run.get("result") or {}).get("data") or {}
+    raw_result = run.get("result") or {}
+    raw_data = raw_result.get("data") or {}
+    data = (raw_data.get("discourse") or {}) if raw_result.get("kind") == "unified_360" else raw_data
     sample_size = int(data.get("sample_size") or 0)
     base = {
         "mode": "discourse_brief",

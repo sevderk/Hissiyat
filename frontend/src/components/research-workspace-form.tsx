@@ -10,6 +10,7 @@ import {CrossStudyForm} from './cross-study';
 import {ExploreStudyForm} from './explore-study-form';
 import {LiveDiscourseForm} from './live-discourse';
 import {LiveTrendsForm, WikiTrendsForm} from './trends-live';
+import {Unified360Form} from './unified-360';
 import {
   WorkspaceError, workspaceMessage, workspaceRequest,
   type Draft, type Run, type SimulationDraft, type WorkspaceCopy, type WorkspaceSource,
@@ -46,6 +47,7 @@ export function ResearchWorkspaceForm({source, draftId, copy, preparedCivil = fa
   if (selected === 'wiki_trends') return <WikiTrendsForm key={draft?.id} initial={draft ?? undefined} />;
   if (selected === 'trends') return <LiveTrendsForm key={draft?.id} initial={draft ?? undefined} />;
   if (selected === 'discourse') return <LiveDiscourseForm key={draft?.id} initial={draft ?? undefined} />;
+  if (selected === 'unified_360') return <Unified360Form key={draft?.id} initial={draft ?? undefined} />;
   if (selected === 'explore') return <ExploreStudyForm key={draft?.id} initial={draft ?? undefined} />;
   if (selected === 'trends_simulation' || selected === 'trends_related') {
     return <TrendsWorkbench key={draft?.id} local initial={draft ?? undefined} expanded />;
