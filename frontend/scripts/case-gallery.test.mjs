@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import test from 'node:test';
+
+import {
+  CASE_CATEGORIES,
+  CASE_GALLERY,
+  caseGalleryCopy,
+  caseLive360Href,
+  filterCaseGallery,
+  normalizeTurkishSearch,
+} from '../src/lib/case-gallery.ts';
+import {
+  primaryResearchMethods,
+  researchMethods,
+  secondaryResearchMethods,
+} from '../src/lib/research-journey-scope.ts';
+
+test('Case Study Gallery ships 8 complete, zero-missing-field bilingual cases across all 5 categories', () => {
+  assert.equal(CASE_GALLERY.length, 8);
+  assert.equal(CASE_CATEGORIES.length, 5);
+
+  const ids = new Set();
+  const usedCategories = new Set();
+  for (const item of CASE_GALLERY) {
+    assert.ok(!ids.has(item.id), `duplicate id ${item.id}`);
+    ids.add(item.id);
+    usedCategories.add(item.category);
+
+    for (const loc of ['tr', 'en']) {
+      assert.ok(item.title[loc].trim().length >= 5, `missing title.${loc} on ${item.id}`);
+      assert.ok(item.hook[loc].trim().length >= 20, `missing hook.${loc} on ${item.id}`);
+      assert.ok(item.angleBadge[loc].trim().length >= 3, `missing angleBadge.${loc} on ${item.id}`);
+      assert.ok(item.whyItMatters[loc].trim().length >= 20, `missing whyItMatters.${loc} on ${item.id}`);
+      assert.ok(item.patternToWatch[loc].trim().length >= 20, `missing patternToWatch.${loc} on ${item.id}`);
+      assert.ok(item.suggestedComparison[loc].trim().length >= 15, `missing suggestedComparison.${loc} on ${item.id}`);
+      assert.ok(item.tags[loc].length >= 3, `too few tags.${loc} on ${item.id}`);
+    }
+    assert.ok(item.sparkline.length >= 10);
+    assert.ok(item.highlightIndex >= 0 && item.highlightIndex < item.sparkline.length);
+    assert.ok(item.prefill.topic.length >= 2);
+    assert.ok(item.prefill.wiki_article.length >= 2);
+    assert.ok(item.prefill.language === 'tr' || item.prefill.language === 'en');
+    assert.ok(['30d', '60d', '90d'].includes(item.prefill.window));
+  }
+  assert.equal(usedCategories.size, 5, 'all 5 categories must have at least one curated case');
+
+  // Verify TR/EN gallery copy parity
+  assert.deepEqual(Object.keys(caseGalleryCopy.tr).sort(), Object.keys(caseGalleryCopy.en).sort());
+});
+
+test('Turkish-safe gallery search matches İ/ı/Ş/ğ/ö/ü and category filtering works accurately', () => {
+  assert.equal(normalizeTurkishSearch('İSTANBUL Şiddetli Yağış'), 'istanbul siddetli yagis');
+  assert.equal(normalizeTurkishSearch('Ilık İklim'), 'ilik iklim');
+
+  const istMatches = filterCaseGallery(CASE_GALLERY, {query: 'istanbul'});
+  assert.ok(istMatches.some(c => c.id === 'istanbul-flood-vs-plateau'));
+
+  const istUpper = filterCaseGallery(CASE_GALLERY, {query: 'İSTANBUL'});
+  assert.deepEqual(istUpper.map(c => c.id), istMatches.map(c => c.id));
+
+  const sports = filterCaseGallery(CASE_GALLERY, {category: 'sport'});
+  assert.equal(sports.length, 2);
+  assert.deepEqual(sports.map(c => c.id).sort(), ['hamilton-vs-antonelli', 'kimi-antonelli-f1']);
+
+  const togg = filterCaseGallery(CASE_GALLERY, {query: 'şarj', category: 'tech_ai'});
+  assert.deepEqual(togg.map(c => c.id), ['ev-togg-discourse']);
+
+  const none = filterCaseGallery(CASE_GALLERY, {query: 'xyznonexistentcase999'});
+  assert.equal(none.length, 0);
+});
+
+test('caseLive360Href builds a prefilled unified-360 research link for every curated case', () => {
+  for (const item of CASE_GALLERY) {
+    const href = caseLive360Href(item);
+    assert.ok(href.startsWith('/research?'));
+    const qs = new URLSearchParams(href.split('?')[1]);
+    assert.equal(qs.get('preset'), 'unified-360');
+    assert.equal(qs.get('topic'), item.prefill.topic);
+    assert.equal(qs.get('wiki'), item.prefill.wiki_article);
+    assert.equal(qs.get('lang'), item.prefill.language);
+    assert.equal(qs.get('geo'), item.prefill.geo);
+    assert.equal(qs.get('window'), item.prefill.window);
+  }
+});
+
+test('primary method bar showcases live engines, Explore CSV is demoted to secondary, and Fictional Research is removed from UI', () => {
+  assert.deepEqual([...primaryResearchMethods], ['unified-360', 'trends-live', 'pageviews', 'wiki-trends', 'discourse']);
+  assert.ok(secondaryResearchMethods.includes('explore'));
+  assert.ok(secondaryResearchMethods.includes('cross'));
+  assert.ok(researchMethods.includes('explore'));
+
+  const layoutSrc = readFileSync(resolve(import.meta.dirname, '../src/app/[locale]/layout.tsx'), 'utf8');
+  const homeSrc = readFileSync(resolve(import.meta.dirname, '../src/app/[locale]/page.tsx'), 'utf8');
+  const labSrc = readFileSync(resolve(import.meta.dirname, '../src/app/[locale]/lab/page.tsx'), 'utf8');
+  const cssSrc = readFileSync(resolve(import.meta.dirname, '../src/app/globals.css'), 'utf8');
+  const u360Src = readFileSync(resolve(import.meta.dirname, '../src/components/unified-360.tsx'), 'utf8');
+
+  assert.ok(layoutSrc.includes('href="/cases"'));
+  assert.ok(!homeSrc.includes('/lab?preset=community'));
+  assert.ok(!homeSrc.includes('TrendsWorkbench'));
+  assert.ok(!labSrc.includes('source="simulation"'));
+  // Tabbed 360° UI + critical @media print all-tabs invariant
+  assert.ok(u360Src.includes('role="tablist"'));
+  assert.ok(u360Src.includes('role="tabpanel"'));
+  assert.ok(cssSrc.includes('.u360-tab-panel[hidden]'));
+  assert.ok(cssSrc.includes('font-variant-numeric: tabular-nums'));
+});

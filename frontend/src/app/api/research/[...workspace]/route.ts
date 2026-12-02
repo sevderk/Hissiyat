@@ -9,19 +9,39 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v11';
+const workspaceProtocol = 'research-workspace-v12';
 const ownerCookie = 'hissiyat_research_history';
 const ownerPattern = /^[a-f0-9]{64}$/;
 const id = '[a-f0-9]{32}';
 const historyQueryKeys = new Set(['q', 'kind', 'language', 'pinned_only']);
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^(runs|history|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
-  POST: new RegExp(`^(trends-review|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/unified-360|runs/${id}/(save|cancel|explain-date|ai-brief|discourse-brief|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
+  POST: new RegExp(`^(trends-review|geo-map|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/unified-360|runs/${id}/(save|cancel|explain-date|ai-brief|discourse-brief|geo-map|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
   PATCH: new RegExp(`^(drafts/${id}|history/${id})$`),
   DELETE: new RegExp(`^(runs/${id}|history/${id})$`),
 };
 const fail = (status: number, code: string) => NextResponse.json({code}, {status, headers: noStore});
 const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+export function classifyProxyFetchError(error: unknown) {
+  const errObj = error as {name?: string; code?: string; cause?: {code?: string; name?: string}} | null;
+  const name = errObj?.name ?? '';
+  const causeCode = errObj?.cause?.code ?? errObj?.code ?? '';
+  if (causeCode === 'ECONNREFUSED' || causeCode === 'ENOTFOUND' || causeCode === 'EHOSTUNREACH') {
+    return fail(503, 'backend_unavailable');
+  }
+  if (
+    name === 'TimeoutError' ||
+    name === 'AbortError' ||
+    causeCode === 'ETIMEDOUT' ||
+    causeCode === 'UND_ERR_HEADERS_TIMEOUT' ||
+    causeCode === 'UND_ERR_BODY_TIMEOUT' ||
+    causeCode === 'UND_ERR_CONNECT_TIMEOUT'
+  ) {
+    return fail(504, 'upstream_timeout');
+  }
+  return fail(502, 'upstream_error');
+}
 
 const csvScopeKeys = ['term', 'start', 'end', 'regions', 'url', 'geography_source', 'reference_kind'];
 function isCsvScope(value: unknown): value is ExploreImportScope {
@@ -115,8 +135,11 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
   if (historyToken) headers['X-Hissiyat-History-Owner'] = historyToken;
   let body;
   try {
-    if (method === 'PATCH' || (method === 'POST' && !path.endsWith('/cancel') && !path.endsWith('/series-interpretation'))) {
+    if (method === 'PATCH' || (method === 'POST' && !path.endsWith('/cancel') && !path.endsWith('/series-interpretation') && !path.endsWith('/geo-map'))) {
       body = await readBody(request, path === 'runs' || path.endsWith('/text-preview') ? 964 * 1024 : 4096);
+      headers['Content-Type'] = 'application/json';
+    } else if (method === 'POST' && path === 'geo-map') {
+      body = await readBody(request, 2048);
       headers['Content-Type'] = 'application/json';
     }
     if (method === 'PATCH' && body?.scope && typeof body.scope === 'object' && 'source' in body.scope) {
@@ -149,28 +172,37 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       : error instanceof Error && error.message === 'file' ? 'csv_file' : 'invalid_input';
     return fail(code === 'too_large' ? 413 : 400, code);
   }
+  let capabilities: Response;
   try {
-    const capabilities = await fetch(`${localApi}/workspace/capabilities`, {
-      headers: {'X-Hissiyat-Local-Research': '1'}, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(2500),
+    capabilities = await fetch(`${localApi}/workspace/capabilities`, {
+      headers: {'X-Hissiyat-Local-Research': '1'}, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
     });
-    if (!capabilities.ok) return fail(503, capabilities.status >= 500 ? 'backend_unavailable' : 'workspace_version_mismatch');
-    const workspace = await capabilities.json().catch(() => null);
-    if (workspace?.workspace_protocol !== workspaceProtocol || !new RegExp(`^${id}$`).test(workspace.workspace_instance)) {
-      return fail(503, 'workspace_version_mismatch');
-    }
-    if (path === 'capabilities') return NextResponse.json({
-      minilm_configured: workspace.minilm_configured === true,
-      durable_history_configured: workspace.durable_history_configured === true,
-      trends_api_configured: workspace.trends_api_configured === true,
-      gemini_api_configured: workspace.gemini_api_configured === true,
-      gemini_model: typeof workspace.gemini_model === 'string' ? workspace.gemini_model : 'gemini-2.5-flash',
-      workspace_protocol: workspaceProtocol, workspace_proxy_protocol: workspaceProtocol,
-      workspace_instance: workspace.workspace_instance,
-    }, {headers: noStore});
+  } catch (error) {
+    return classifyProxyFetchError(error);
+  }
+  if (!capabilities.ok) {
+    if (capabilities.status === 504) return fail(504, 'upstream_timeout');
+    if (capabilities.status >= 500) return fail(502, 'upstream_error');
+    return fail(503, 'workspace_version_mismatch');
+  }
+  const workspace = await capabilities.json().catch(() => null);
+  if (workspace?.workspace_protocol !== workspaceProtocol || !new RegExp(`^${id}$`).test(workspace.workspace_instance)) {
+    return fail(503, 'workspace_version_mismatch');
+  }
+  if (path === 'capabilities') return NextResponse.json({
+    minilm_configured: workspace.minilm_configured === true,
+    durable_history_configured: workspace.durable_history_configured === true,
+    trends_api_configured: workspace.trends_api_configured === true,
+    gemini_api_configured: workspace.gemini_api_configured === true,
+    gemini_model: typeof workspace.gemini_model === 'string' ? workspace.gemini_model : 'gemini-2.5-flash',
+    workspace_protocol: workspaceProtocol, workspace_proxy_protocol: workspaceProtocol,
+    workspace_instance: workspace.workspace_instance,
+  }, {headers: noStore});
+  try {
     if (path.endsWith('/interpretation')) {
       if (!body || !/^[a-f0-9]{32}$/.test(String(body.package_id)) || (body.language !== 'en' && body.language !== 'tr')) return fail(400, 'invalid_input');
       const capability = await fetch(`${localApi}/interpretation/status`, {
-        method: 'HEAD', headers: {'X-Hissiyat-Local-Research': '1'}, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(2500),
+        method: 'HEAD', headers: {'X-Hissiyat-Local-Research': '1'}, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3500),
       });
       if (!capability.ok || capability.headers.get('X-Hissiyat-Interpretation-Version') !== interpretationVersion) return fail(503, 'setup_required');
     }
@@ -178,11 +210,14 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(path.endsWith('/interpretation') || path.endsWith('/series-interpretation') ? 160000
         : path === 'runs/unified-360' ? 65000
+        : path === 'geo-map' || path.endsWith('/geo-map') ? 32000
         : path.endsWith('/explain-date') || path.endsWith('/ai-brief') || path.endsWith('/discourse-brief') ? 50000
-        : path.endsWith('/wiki-preview') ? 52000 : path.endsWith('/text-preview') ? 20000 : 10000),
+        : path.endsWith('/wiki-preview') ? 52000 : path.endsWith('/text-preview') ? 20000 : 12000),
     });
     const value = await upstream.json().catch(() => undefined);
-    if (value === undefined) return fail(502, 'invalid_response');
+    if (value === undefined) {
+      return fail(upstream.status === 504 ? 504 : 502, upstream.status === 504 ? 'upstream_timeout' : 'upstream_error');
+    }
     let output = value;
     if (upstream.ok && path.endsWith('/interpretation')) {
       const robustness = path.match(new RegExp(`^runs/(${id})/insights/(${id})/robustness/interpretation$`));
@@ -213,8 +248,8 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       response.cookies.set(sessionCookie, token, {httpOnly: true, sameSite: 'strict', path: '/', maxAge: 86400});
     }
     return response;
-  } catch {
-    return fail(503, 'backend_unavailable');
+  } catch (error) {
+    return classifyProxyFetchError(error);
   }
 }
 

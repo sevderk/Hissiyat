@@ -22,6 +22,17 @@ import {useRegisterDiscourseBrief} from './export-toolbar';
 import {ResearchResultLayout} from './research-result-layout';
 import {TrendPlot} from './trend-plot';
 import {WikiEditBurstStrip} from './wiki-edit-burst';
+import {RunGlobalAttentionPanel} from './world-map';
+
+export type Unified360Prefill = {
+  topic?: string;
+  wiki_article?: string;
+  language?: 'tr' | 'en';
+  geo?: string;
+  window?: '30d' | '60d' | '90d';
+};
+
+type Unified360Tab = 'overview' | 'events' | 'discourse' | 'geo';
 
 const publicSources: DiscourseSourceId[] = ['bluesky', 'mastodon', 'lemmy', 'hackernews'];
 const dimensionOrder: HissiyatDimensionId[] = ['need_question', 'positive_support', 'concern_critique', 'experience'];
@@ -42,10 +53,12 @@ export function Unified360Form({
   initial,
   journey,
   active = true,
+  prefill,
 }: {
   initial?: Draft;
   journey?: JourneyScope;
   active?: boolean;
+  prefill?: Unified360Prefill;
 }) {
   const uiLocale = useLocale() === 'tr' ? 'tr' : 'en';
   const copy = unified360Copy[uiLocale];
@@ -54,13 +67,13 @@ export function Unified360Form({
   const saved = initial?.scope?.source === 'unified_360' ? initial.scope : null;
   const fallbackDates = defaultCustomDates();
 
-  const [topic, setTopic] = useState(saved?.topic ?? journey?.term ?? journey?.article ?? '');
-  const [language, setLanguage] = useState<'tr' | 'en'>(saved?.language ?? journey?.edition ?? uiLocale);
-  const [geo, setGeo] = useState(saved?.geo ?? journey?.geography ?? (uiLocale === 'tr' ? 'TR' : 'worldwide'));
-  const [windowMode, setWindowMode] = useState<Unified360Window>(saved?.window ?? '30d');
+  const [topic, setTopic] = useState(prefill?.topic ?? saved?.topic ?? journey?.term ?? journey?.article ?? '');
+  const [language, setLanguage] = useState<'tr' | 'en'>(prefill?.language ?? saved?.language ?? journey?.edition ?? uiLocale);
+  const [geo, setGeo] = useState(prefill?.geo ?? saved?.geo ?? journey?.geography ?? (uiLocale === 'tr' ? 'TR' : 'worldwide'));
+  const [windowMode, setWindowMode] = useState<Unified360Window>(prefill?.window ?? saved?.window ?? '30d');
   const [start, setStart] = useState(saved?.start ?? journey?.start ?? fallbackDates.start);
   const [end, setEnd] = useState(saved?.end ?? journey?.end ?? fallbackDates.end);
-  const [wikiArticle, setWikiArticle] = useState(saved?.wiki_article ?? '');
+  const [wikiArticle, setWikiArticle] = useState(prefill?.wiki_article ?? saved?.wiki_article ?? '');
   const [sources, setSources] = useState<DiscourseSourceId[]>(
     saved?.discourse_sources?.length ? saved.discourse_sources : [...publicSources],
   );
@@ -125,12 +138,16 @@ export function Unified360Form({
 
   return (
     <section id="unified-360-study" aria-labelledby="unified-360-heading">
-      <header className="entry-title">
-        <p className="entry-meta">{copy.badge}</p>
-        <h2 id="unified-360-heading">{copy.title}</h2>
-        <p>{copy.intro}</p>
-      </header>
-      <form className="study-form" onSubmit={onSubmit} noValidate>
+      {prefill?.topic && (
+        <p className="studio-prefill-banner" role="status">
+          <strong>★ {prefill.topic}</strong> · {copy.prefillNote}
+        </p>
+      )}
+      <form className="study-form studio-card-form" onSubmit={onSubmit} noValidate>
+        <div className="studio-form-head">
+          <h2 id="unified-360-heading">{copy.title}</h2>
+          <p>{copy.intro}</p>
+        </div>
         <fieldset disabled={busy}>
           <label htmlFor="u360-topic">{copy.topicLabel}</label>
           <input
@@ -219,7 +236,7 @@ export function Unified360Form({
             )}
           </fieldset>
 
-          <details className="product-disclosure u360-advanced">
+          <details className="product-disclosure u360-advanced" open={Boolean(prefill?.wiki_article)}>
             <summary>{copy.advancedToggle}</summary>
             <label htmlFor="u360-wiki-article">{copy.wikiOverrideLabel}</label>
             <input
@@ -258,10 +275,12 @@ export function Unified360Form({
             </fieldset>
           </details>
 
-          <p className="entry-boundary">{dCopy.privacyNotice}</p>
-          <button id="u360-submit" className="entry-action" type="submit">{copy.run}</button>
+          <div className="studio-form-footer">
+            <button id="u360-submit" className="entry-action" type="submit">{copy.run}</button>
+            <span className="studio-privacy-hint">ⓘ {dCopy.privacyNotice}</span>
+          </div>
         </fieldset>
-        {busy && <p role="status">{copy.running}</p>}
+        {busy && <p className="studio-running-status" role="status">{copy.running}</p>}
         {error && (
           <p className="study-error" role="alert">
             {Object.hasOwn(copy.errors, error)
@@ -310,6 +329,7 @@ export function Unified360ResultView({
     return Math.max(0, primaryPoints.length - 1);
   })();
 
+  const [activeTab, setActiveTab] = useState<Unified360Tab>('overview');
   const [cursor, setActive] = useState<number>();
   const [trigger, setTrigger] = useState<{date: string; seriesLabel?: string; nonce: number} | null>(null);
   const [brief, setBrief] = useState<DiscourseBriefResponse | null>(null);
@@ -356,7 +376,6 @@ export function Unified360ResultView({
   const question = scope.question || fill(copy.defaultQuestion, {topic: data.topic});
   const answer = allOk ? copy.headlineBoth : copy.headlinePartial;
 
-  // Build attention charts (2 paired charts if both Wiki & Trends, or 1 chart if degraded)
   const alignedDaily = Boolean(data.wiki && data.trends && data.trends.cadence === 'daily'
     && data.trends.points.length === data.wiki.points.length);
 
@@ -400,7 +419,6 @@ export function Unified360ResultView({
     });
   }
 
-  // Executive KPI values
   const {kpis} = data;
   const peakAttentionValue = kpis.peak_attention.wiki
     ? `${number.format(kpis.peak_attention.wiki.value)} ${cCopy.viewUnit}`
@@ -451,6 +469,7 @@ export function Unified360ResultView({
         : 0))
     : 0;
   const editorialExcerpts = discourse?.editorial_excerpts ?? [];
+  const anomalyCount = data.anomalies?.length ?? 0;
 
   return (
     <ResearchResultLayout
@@ -498,7 +517,7 @@ export function Unified360ResultView({
         </>
       }
     >
-      {/* Sub-source live status strip */}
+      {/* Compact Source Status Pills */}
       <ul className="u360-source-pills" aria-label={uiLocale === 'tr' ? 'Kaynak durumları' : 'Source statuses'}>
         {(['wiki', 'trends', 'discourse'] as const).map(src => {
           const st = data.sub_status[src].status;
@@ -544,11 +563,72 @@ export function Unified360ResultView({
         </div>
       </dl>
 
-      {/* SECTION A — ATTENTION, EDITS & EVENTS */}
-      <section className="u360-section" aria-labelledby="u360-section-a">
-        <header className="u360-section-head">
-          <h2 id="u360-section-a">{copy.sectionA.title}</h2>
-          <p className="result-chart-note">{copy.sectionA.subtitle}</p>
+      {/* Anti-Overwhelm Interactive Studio Tabs */}
+      <div className="u360-tablist no-print" role="tablist" aria-label={copy.badge} data-testid="u360-tablist">
+        <button
+          id="u360-tab-overview"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          aria-controls="u360-panel-overview"
+          className={`u360-tab-btn ${activeTab === 'overview' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('overview')}
+        >
+          <span>{copy.tabs.overview}</span>
+          <span className="u360-tab-badge">{charts.length}</span>
+        </button>
+        <button
+          id="u360-tab-events"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'events'}
+          aria-controls="u360-panel-events"
+          className={`u360-tab-btn ${activeTab === 'events' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('events')}
+        >
+          <span>{copy.tabs.events}</span>
+          <span className={`u360-tab-badge ${anomalyCount > 0 ? 'is-signal' : ''}`}>
+            {anomalyCount > 0
+              ? fill(copy.tabs.spikesBadge, {count: String(anomalyCount)})
+              : copy.tabs.readyBadge}
+          </span>
+        </button>
+        <button
+          id="u360-tab-discourse"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'discourse'}
+          aria-controls="u360-panel-discourse"
+          className={`u360-tab-btn ${activeTab === 'discourse' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('discourse')}
+        >
+          <span>{copy.tabs.discourse}</span>
+          <span className="u360-tab-badge is-teal">N={kpis.discourse_sample}</span>
+        </button>
+        <button
+          id="u360-tab-geo"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'geo'}
+          aria-controls="u360-panel-geo"
+          className={`u360-tab-btn ${activeTab === 'geo' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('geo')}
+        >
+          <span>{copy.tabs.geo}</span>
+          <span className="u360-tab-badge">{copy.tabs.geoBadge}</span>
+        </button>
+      </div>
+
+      {/* TAB 1 — OVERVIEW & CHARTS */}
+      <section
+        id="u360-panel-overview"
+        role="tabpanel"
+        aria-labelledby="u360-tab-overview"
+        className="u360-section u360-tab-panel"
+        hidden={activeTab !== 'overview'}
+      >
+        <header className="u360-section-head print-only-head">
+          <h2>{copy.sectionA.title}</h2>
         </header>
 
         {data.sub_status.trends.status === 'not_configured' && (
@@ -570,9 +650,12 @@ export function Unified360ResultView({
           </div>
         ) : (
           <>
+            {anomalyCount > 0 && (
+              <p className="u360-tab-hint no-print">ⓘ {copy.tabs.investigateHint}</p>
+            )}
             {primaryPoints.length > 1 && (
-              <label className="no-print" htmlFor="u360-day-slider">
-                {wCopy.selectDay} · {fmtFull(activeDateIso)}
+              <label className="no-print studio-slider-label" htmlFor="u360-day-slider">
+                <span>{wCopy.selectDay} · <strong>{fmtFull(activeDateIso)}</strong></span>
                 <input
                   id="u360-day-slider"
                   type="range"
@@ -602,6 +685,7 @@ export function Unified360ResultView({
                     onAnomalyClick={anomaly => {
                       const idx = primaryPoints.findIndex(p => p.date.slice(0, 10) === anomaly.date.slice(0, 10));
                       if (idx >= 0) setActive(idx);
+                      setActiveTab('events');
                       setTrigger(prev => ({date: anomaly.date, seriesLabel: anomaly.series_label, nonce: (prev?.nonce ?? 0) + 1}));
                     }}
                     ticks={chart.ticks}
@@ -633,28 +717,51 @@ export function Unified360ResultView({
                 }}
               />
             )}
-
-            <EventAnalystPanel
-              runId={runId}
-              activeDate={activeDateIso}
-              onSelectDate={iso => {
-                const idx = primaryPoints.findIndex(p => p.date.slice(0, 10) === iso);
-                if (idx >= 0) setActive(idx);
-              }}
-              anomalies={data.anomalies}
-              divergences={data.divergences}
-              peakLag={data.peak_lag}
-              triggerDate={trigger}
-            />
           </>
         )}
       </section>
 
-      {/* SECTION B — LIVE PUBLIC HISSIYAT & DISCOURSE */}
-      <section className="u360-section" aria-labelledby="u360-section-b">
-        <header className="u360-section-head">
-          <h2 id="u360-section-b">{copy.sectionB.title}</h2>
-          <p className="result-chart-note">{copy.sectionB.subtitle}</p>
+      {/* TAB 2 — AI EVENT DETECTIVE */}
+      <section
+        id="u360-panel-events"
+        role="tabpanel"
+        aria-labelledby="u360-tab-events"
+        className="u360-section u360-tab-panel"
+        hidden={activeTab !== 'events'}
+      >
+        <header className="u360-section-head print-only-head">
+          <h2>{copy.tabs.events}</h2>
+        </header>
+        {charts.length === 0 ? (
+          <div className="product-result-card study-panel">
+            <p>{copy.sectionA.unavailable}</p>
+          </div>
+        ) : (
+          <EventAnalystPanel
+            runId={runId}
+            activeDate={activeDateIso}
+            onSelectDate={iso => {
+              const idx = primaryPoints.findIndex(p => p.date.slice(0, 10) === iso);
+              if (idx >= 0) setActive(idx);
+            }}
+            anomalies={data.anomalies}
+            divergences={data.divergences}
+            peakLag={data.peak_lag}
+            triggerDate={trigger}
+          />
+        )}
+      </section>
+
+      {/* TAB 3 — LIVE PUBLIC HISSIYAT & DISCOURSE */}
+      <section
+        id="u360-panel-discourse"
+        role="tabpanel"
+        aria-labelledby="u360-tab-discourse"
+        className="u360-section u360-tab-panel"
+        hidden={activeTab !== 'discourse'}
+      >
+        <header className="u360-section-head print-only-head">
+          <h2>{copy.sectionB.title}</h2>
         </header>
 
         {!discourse || discourse.sample_size === 0 ? (
@@ -823,6 +930,30 @@ export function Unified360ResultView({
             )}
           </>
         )}
+      </section>
+
+      {/* TAB 4 — GLOBAL ATTENTION MAP (Lazy-loaded on demand, preserved for print) */}
+      <section
+        id="u360-panel-geo"
+        role="tabpanel"
+        aria-labelledby="u360-tab-geo"
+        className="u360-section u360-tab-panel"
+        hidden={activeTab !== 'geo'}
+      >
+        <header className="u360-section-head print-only-head">
+          <h2>{copy.tabs.geo}</h2>
+        </header>
+        <RunGlobalAttentionPanel
+          runId={runId}
+          active={activeTab === 'geo'}
+          fallback={{
+            topic: data.topic || scope.topic,
+            wiki_article: data.wiki?.title ?? scope.wiki_article ?? null,
+            language: scope.language,
+            start: data.start,
+            end: data.end,
+          }}
+        />
       </section>
     </ResearchResultLayout>
   );

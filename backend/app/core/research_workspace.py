@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from hmac import compare_digest
 import json
 import re
+import threading
 from time import time
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -28,7 +29,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v11"
+WORKSPACE_PROTOCOL = "research-workspace-v12"
 
 
 def valid_question(value):
@@ -339,6 +340,35 @@ class DiscourseBriefInput(Input):
     language: Literal["tr", "en"] = "tr"
 
 
+class GeoMapInput(Input):
+    topic: str = Field(min_length=2, max_length=120)
+    wiki_article: str | None = Field(default=None, max_length=200)
+    language: Literal["tr", "en"] = "tr"
+    window: Literal["30d", "60d", "90d", "custom"] = "30d"
+    start: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+    @field_validator("topic")
+    @classmethod
+    def check_topic(cls, value: str) -> str:
+        import unicodedata
+
+        cleaned = " ".join(unicodedata.normalize("NFC", value).split())
+        if (not 2 <= len(cleaned) <= 120 or not any(ch.isalnum() for ch in cleaned)
+                or any(unicodedata.category(ch).startswith("C") for ch in cleaned)):
+            raise ValueError("invalid_topic")
+        return cleaned
+
+    @field_validator("wiki_article")
+    @classmethod
+    def check_wiki_article(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        from app.core.wiki_pageviews import article_title
+
+        return article_title(value)
+
+
 @dataclass(frozen=True)
 class TrendsProfile:
     """Optional custom summary contract used only by legacy fixture tests."""
@@ -380,6 +410,7 @@ class Workspace:
         self.related_approval = related_approval
         self.related_spent = False
         self._polis_case = None
+        self._polis_lock = threading.Lock()
         self._civil_pilot, self._civil_code = civil_pilot or (None, None)
         self._civil_session = None
 
@@ -394,9 +425,10 @@ class Workspace:
         return self._civil_pilot if self._civil_session is not None and token == self._civil_session else None
 
     def polis_case(self):
-        if self._polis_case is None:
-            self._polis_case = polis_case_evidence()
-        return self._polis_case
+        with self._polis_lock:
+            if self._polis_case is None:
+                self._polis_case = polis_case_evidence()
+            return self._polis_case
 
     def lookup(self, token):
         now = time()

@@ -9,7 +9,7 @@ All network calls use strict HTTPS host allowlists, bounded timeouts, bounded re
 sizes, and graceful degradation so partial or rate-limited responses never block UX.
 """
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 import html
@@ -479,14 +479,20 @@ def collect_dated_evidence(
     sources_attempted = [name for name, _ in tasks]
 
     if tasks:
-        with ThreadPoolExecutor(max_workers=min(4, len(tasks))) as pool:
+        pool = ThreadPoolExecutor(max_workers=min(4, len(tasks)), thread_name_prefix="evidence")
+        try:
             futures = {pool.submit(fn): name for name, fn in tasks}
-            for future in as_completed(futures):
-                source_name = futures[future]
+            wait_futures(futures.keys(), timeout=8.0)
+            for future, source_name in futures.items():
+                if not future.done():
+                    warnings.append(source_name)
+                    continue
                 try:
-                    collected.extend(future.result() or [])
+                    collected.extend(future.result(timeout=0) or [])
                 except (HTTPError, URLError, TimeoutError, ValueError, OSError, Exception):
                     warnings.append(source_name)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
     evidence = _dedupe_and_rank(collected, target_date, limit=MAX_EVIDENCE_ITEMS)
     center = date.fromisoformat(target_date[:10])

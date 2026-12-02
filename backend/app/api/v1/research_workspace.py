@@ -10,6 +10,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field, RootModel, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
+run_in_threadpool = asyncio.to_thread
 from starlette.requests import ClientDisconnect
 
 from app.api.v1.local_interpretation import InterpretationInput
@@ -18,6 +19,7 @@ from app.core.cross_study import compare_sources, compare_wiki_trends, cross_csv
 from app.core.event_analyst import (
     AnalystError, GeminiEventAnalystProvider, explain_run_date, generate_run_brief, get_cached_gemini_model,
 )
+from app.core.global_attention import build_global_attention_map, extract_geo_map_params_from_run
 from app.core.live_discourse import collect_live_discourse, generate_discourse_brief
 from app.core.local_interpretation import InterpretationError, MODEL_ALIAS, PROMPT_VERSION, generate_interpretation, require_v2_plan
 from app.core.research import ResearchError, run_research
@@ -26,9 +28,9 @@ from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
     MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, AiBriefInput, CivilPilotClaim, CrossScope,
-    DiscourseBriefInput, DiscourseScope, ExplainDateInput, ExploreScope, HistoryMetaPatch, OfficialScope, PreviewText,
-    SimulationScope, StartDraft, StartRun, Unified360Scope, UpdateDraft, WikiPreview, WikiTrendsScope, retire_run,
-    timestamp,
+    DiscourseBriefInput, DiscourseScope, ExplainDateInput, ExploreScope, GeoMapInput, HistoryMetaPatch, OfficialScope,
+    PreviewText, SimulationScope, StartDraft, StartRun, Unified360Scope, UpdateDraft, WikiPreview, WikiTrendsScope,
+    retire_run, timestamp,
 )
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
@@ -102,7 +104,7 @@ async def stored(request, operation, run_id=None, run=None):
     if owner is None:
         raise HistoryError("history_owner_required")
     try:
-        return await asyncio.to_thread(history, getattr(state, "database", None), owner, operation, run_id, run)
+        return await run_in_threadpool(history, getattr(state, "database", None), owner, operation, run_id, run)
     except (SQLAlchemyError, OSError):
         raise HistoryError("history_unavailable") from None
 
@@ -393,43 +395,54 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
     analysis = None
     try:
         if isinstance(scope, ExploreScope):
-            result, evidence = await asyncio.to_thread(csv.result_for, scope)
-            data = result["data"]
-            labels = [f"{scope.term} ({item['region']})" if len(data["series"]) > 1 else scope.term for item in data["series"]]
-            analysis = analyze_series([item["points"] for item in data["series"]], "explore_index_points", data["interval"], labels=labels)
+            def _explore_work():
+                res, ev = csv.result_for(scope)
+                d = res["data"]
+                lbls = [f"{scope.term} ({item['region']})" if len(d["series"]) > 1 else scope.term for item in d["series"]]
+                return res, ev, analyze_series([item["points"] for item in d["series"]], "explore_index_points", d["interval"], labels=lbls)
+
+            result, evidence, analysis = await run_in_threadpool(_explore_work)
         elif isinstance(scope, CrossScope):
-            csv_points, evidence = cross_csv(scope, csv)
-            wiki = await asyncio.to_thread(run_wiki_pageviews, scope.wiki, wiki_preview, include_edits=True)
-            combined = compare_sources(wiki, csv_points)
+            def _cross_work():
+                pts, ev = cross_csv(scope, csv)
+                wk = run_wiki_pageviews(scope.wiki, wiki_preview, include_edits=True)
+                return ev, compare_sources(wk, pts)
+
+            evidence, combined = await run_in_threadpool(_cross_work)
             result = {"kind": "wiki_explore", "data": {**combined, "resolved_at": wiki_preview["resolved_at"],
                       "collected_at": timestamp(time())}}
         elif isinstance(scope, WikiTrendsScope):
-            wiki = await asyncio.to_thread(run_wiki_pageviews, scope.wiki, wiki_preview, include_edits=True)
-            trends = await asyncio.to_thread(
-                run_live_trends_graph, [scope.term], scope.geography,
-                scope.wiki.start[:7], scope.wiki.end[:7], key,
-                graph=workspace.fixture_transport, fictional=workspace.fixture_transport is not None,
-            )
-            combined = compare_wiki_trends(wiki, trends)
+            def _wiki_trends_work():
+                wk = run_wiki_pageviews(scope.wiki, wiki_preview, include_edits=True)
+                tr = run_live_trends_graph(
+                    [scope.term], scope.geography,
+                    scope.wiki.start[:7], scope.wiki.end[:7], key,
+                    graph=workspace.fixture_transport, fictional=workspace.fixture_transport is not None,
+                )
+                return compare_wiki_trends(wk, tr)
+
+            combined = await run_in_threadpool(_wiki_trends_work)
             result = {"kind": "wiki_trends", "data": {**combined, "resolved_at": wiki_preview["resolved_at"],
                       "collected_at": timestamp(time())}}
             evidence = []
         elif isinstance(scope, DiscourseScope):
-            discourse_data = await asyncio.to_thread(
-                collect_live_discourse,
-                scope.query,
-                scope.language,
-                list(scope.sources),
-                wiki_title=scope.wiki_title,
+            discourse_data = await run_in_threadpool(
+                lambda: collect_live_discourse(
+                    scope.query,
+                    scope.language,
+                    list(scope.sources),
+                    wiki_title=scope.wiki_title,
+                )
             )
             result = {"kind": "discourse", "data": discourse_data}
             evidence = []
         elif isinstance(scope, Unified360Scope):
-            unified_data = await asyncio.to_thread(
-                run_unified_360,
-                scope,
-                trends_key=key,
-                fixture_transport=workspace.fixture_transport,
+            unified_data = await run_in_threadpool(
+                lambda: run_unified_360(
+                    scope,
+                    trends_key=key,
+                    fixture_transport=workspace.fixture_transport,
+                )
             )
             result = {"kind": "unified_360", "data": unified_data}
             evidence = []
@@ -442,32 +455,41 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
             evidence = []
         elif isinstance(scope, SimulationScope):
             provider_scope = scope.provider_scope()
-            response = await asyncio.to_thread(run_research, provider_scope,
-                                               model_directory=request.app.state.settings.local_analysis_model_dir)
-            evidence = [build_evidence(provider_scope, response).model_dump()]
+            def _sim_work():
+                resp = run_research(provider_scope, model_directory=request.app.state.settings.local_analysis_model_dir)
+                return resp, [build_evidence(provider_scope, resp).model_dump()]
+
+            response, evidence = await run_in_threadpool(_sim_work)
             result = {"kind": "simulation", "data": response}
         elif isinstance(scope, TrendsSimulationScope):
-            result = {"kind": "trends_simulation", "data": simulate_trends_study(scope)}
+            sim_data = await run_in_threadpool(simulate_trends_study, scope)
+            result = {"kind": "trends_simulation", "data": sim_data}
             evidence = []
         elif isinstance(scope, WikiPageviewScope):
-            response = await asyncio.to_thread(run_wiki_pageviews, scope, wiki_preview, include_edits=True)
+            def _wiki_pv_work():
+                resp = run_wiki_pageviews(scope, wiki_preview, include_edits=True)
+                lns = resp["articles"] if scope.second_title else [resp]
+                lbls = [item.get("title", "") for item in lns]
+                return resp, analyze_series([item["points"] for item in lns], "pageviews", "daily", labels=lbls)
+
+            response, analysis = await run_in_threadpool(_wiki_pv_work)
             result = {"kind": "wiki_comparison" if scope.second_title else "wiki_pageviews", "data": response}
-            lines = response["articles"] if scope.second_title else [response]
-            labels = [item.get("title", "") for item in lines]
-            analysis = analyze_series([item["points"] for item in lines], "pageviews", "daily", labels=labels)
             evidence = []
         elif isinstance(scope, RelatedScope):
-            response = await asyncio.to_thread(run_workspace_top_queries, scope, key, related)
+            response = await run_in_threadpool(run_workspace_top_queries, scope, key, related)
             result = {"kind": "trends_related", "data": response}
             evidence = []
         else:
-            data = await asyncio.to_thread(
-                run_live_trends_graph, scope.terms_list(), scope.geography, scope.start, scope.end, key,
-                property=scope.property, category=scope.category,
-                graph=workspace.fixture_transport, fictional=workspace.fixture_transport is not None,
-            )
-            labels = [item["term"] for item in data["series"]]
-            analysis = analyze_series([item["points"] for item in data["series"]], "trends_api_index", data["cadence"], labels=labels)
+            def _trends_work():
+                d = run_live_trends_graph(
+                    scope.terms_list(), scope.geography, scope.start, scope.end, key,
+                    property=scope.property, category=scope.category,
+                    graph=workspace.fixture_transport, fictional=workspace.fixture_transport is not None,
+                )
+                lbls = [item["term"] for item in d["series"]]
+                return d, analyze_series([item["points"] for item in d["series"]], "trends_api_index", d["cadence"], labels=lbls)
+
+            data, analysis = await run_in_threadpool(_trends_work)
             result = {"kind": "trends", "data": data,
                       "profile": "fictional-v1beta-graph" if workspace.fixture_transport is not None else "live-v1beta-graph"}
             evidence = []
@@ -612,7 +634,7 @@ async def start_run(request: Request):
 
 @router.post("/runs/unified-360")
 async def start_unified_360_run(request: Request):
-    """Single-call flagship Unified 360° Topic Study endpoint with parallel graceful degradation."""
+    """Single-call flagship Unified 360° Topic Study endpoint with strict wall-clock deadline."""
     access(request)
     try:
         scope = await read_input(request, Unified360Scope, 4096)
@@ -623,12 +645,19 @@ async def start_unified_360_run(request: Request):
         return problem(429, "result_limit")
     workspace = request.app.state.research_workspace
     key = configured_trends_key(request)
-    data = await asyncio.to_thread(
-        run_unified_360,
-        scope,
-        trends_key=key,
-        fixture_transport=workspace.fixture_transport,
-    )
+    try:
+        data = await asyncio.wait_for(
+            run_in_threadpool(
+                lambda: run_unified_360(
+                    scope,
+                    trends_key=key,
+                    fixture_transport=workspace.fixture_transport,
+                )
+            ),
+            timeout=26.0,
+        )
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
     if workspace.lookup(token) is not session:
         return problem(409, "session_expired")
     run_id = uuid4().hex
@@ -647,11 +676,13 @@ async def start_unified_360_run(request: Request):
     }
     if workspace.fixture_transport is not None:
         run["fictional"] = True
-    session.runs[run_id] = run
-    if session.completed_bytes() > MAX_RESULT_BYTES:
+    enriched = await run_in_threadpool(ensure_series_signals, run)
+    session.runs[run_id] = enriched
+    total_bytes = await run_in_threadpool(session.completed_bytes)
+    if total_bytes > MAX_RESULT_BYTES:
         session.runs.pop(run_id, None)
         return problem(429, "result_limit")
-    response = reply(201, ensure_series_signals(run))
+    response = reply(201, enriched)
     response.headers[SESSION_HEADER] = token
     return response
 
@@ -757,7 +788,7 @@ async def patch_history_run(request: Request, run_id: str):
     if owner is None:
         return history_problem(HistoryError("history_owner_required"))
     try:
-        updated = await asyncio.to_thread(update_history_meta, getattr(state, "database", None), owner, run_id, patch)
+        updated = await run_in_threadpool(update_history_meta, getattr(state, "database", None), owner, run_id, patch)
     except HistoryError as error:
         return history_problem(error)
     except (SQLAlchemyError, OSError):
@@ -817,10 +848,13 @@ async def read_run(request: Request, run_id: str):
         try:
             saved = await stored(request, "read", run_id)
             if saved:
-                return reply(200, ensure_series_signals(saved))
+                return reply(200, await run_in_threadpool(ensure_series_signals, saved))
         except HistoryError as error:
-            return reply(200, {**ensure_series_signals(run), "history_error": str(error)}) if run else history_problem(error)
-    return reply(200, ensure_series_signals(run)) if run else problem(404, "not_found")
+            if run:
+                enriched = await run_in_threadpool(ensure_series_signals, run)
+                return reply(200, {**enriched, "history_error": str(error)})
+            return history_problem(error)
+    return reply(200, await run_in_threadpool(ensure_series_signals, run)) if run else problem(404, "not_found")
 
 
 @router.post("/runs/{run_id}/save")
@@ -838,7 +872,7 @@ async def save_run(request: Request, run_id: str):
         saved = await stored(request, "save" if run else "read", run_id, run)
     except HistoryError as error:
         return history_problem(error)
-    return reply(200, ensure_series_signals(saved)) if saved else problem(404, "not_found")
+    return reply(200, await run_in_threadpool(ensure_series_signals, saved)) if saved else problem(404, "not_found")
 
 
 @router.post("/runs/{run_id}/cancel")
@@ -959,7 +993,7 @@ async def read_series_diagnostics(request, run_id, package_id, analyze, cache_na
             run = await stored(request, "read", run_id)
         except HistoryError as error:
             return history_problem(error)
-    _, report = insight_evidence(run, package_id, analyze)
+    _, report = await run_in_threadpool(insight_evidence, run, package_id, analyze)
     if not isinstance(report, dict):
         return report
     cached = getattr(session, cache_name).get(run_id, {}).get(package_id) if session else None
@@ -1081,7 +1115,7 @@ async def load_run_for_analyst(request: Request, session, run_id: str):
         return None, problem(404, "not_found")
     if run.get("status") != "completed" or run.get("source") not in TIME_SERIES_SOURCES or not run.get("result"):
         return None, problem(422, "interpretation_not_supported")
-    return ensure_series_signals(run), None
+    return await run_in_threadpool(ensure_series_signals, run), None
 
 
 @router.post("/runs/{run_id}/explain-date")
@@ -1104,7 +1138,12 @@ async def explain_date(request: Request, run_id: str):
         kwargs = {"series_label": payload.series_label, "provider": provider}
         if provider_error is not None:
             kwargs["provider_error"] = provider_error
-        result = await asyncio.to_thread(explain_run_date, run, payload.date, payload.language, **kwargs)
+        result = await asyncio.wait_for(
+            run_in_threadpool(lambda: explain_run_date(run, payload.date, payload.language, **kwargs)),
+            timeout=44.0,
+        )
+    except TimeoutError:
+        return problem(504, "gemini_timeout")
     except ValueError:
         return problem(400, "invalid_input")
     except AnalystError as error:
@@ -1134,7 +1173,12 @@ async def ai_brief(request: Request, run_id: str):
         kwargs = {"provider": provider}
         if provider_error is not None:
             kwargs["provider_error"] = provider_error
-        result = await asyncio.to_thread(generate_run_brief, run, payload.language, **kwargs)
+        result = await asyncio.wait_for(
+            run_in_threadpool(lambda: generate_run_brief(run, payload.language, **kwargs)),
+            timeout=44.0,
+        )
+    except TimeoutError:
+        return problem(504, "gemini_timeout")
     except AnalystError as error:
         return problem(error.status, error.code)
     if session is not None and result.get("ai_status") in ("verified", "abstained"):
@@ -1171,12 +1215,97 @@ async def discourse_brief(request: Request, run_id: str):
         kwargs = {"provider": provider}
         if provider_error is not None:
             kwargs["provider_error"] = provider_error
-        result = await asyncio.to_thread(generate_discourse_brief, run, payload.language, **kwargs)
+        result = await asyncio.wait_for(
+            run_in_threadpool(lambda: generate_discourse_brief(run, payload.language, **kwargs)),
+            timeout=44.0,
+        )
+    except TimeoutError:
+        return problem(504, "gemini_timeout")
     except AnalystError as error:
         return problem(error.status, error.code)
     if session is not None and result.get("ai_status") == "verified":
         session.event_analyses.setdefault(run_id, {})[cache_key] = result
     return reply(200, {**result, "cached": False})
+
+
+GEO_MAP_SOURCES = frozenset({"unified_360", "wiki_trends", "wiki_pageviews", "trends", "discourse", "wiki_explore", "explore"})
+
+
+@router.post("/runs/{run_id}/geo-map")
+async def run_geo_map(request: Request, run_id: str):
+    _, session = access(request)
+    if not IDENTIFIER.fullmatch(run_id):
+        return problem(404, "not_found")
+    run = session.runs.get(run_id) if session else None
+    if run is None and history_owner(request) and request.app.state.settings.workspace_persistence:
+        try:
+            run = await stored(request, "read", run_id)
+        except HistoryError as error:
+            return history_problem(error)
+    if run is None:
+        return problem(404, "not_found")
+    if run.get("status") != "completed" or run.get("source") not in GEO_MAP_SOURCES or not run.get("result"):
+        return problem(422, "interpretation_not_supported")
+    params = extract_geo_map_params_from_run(run)
+    if len(params["topic"]) < 2:
+        return problem(422, "invalid_input")
+    cache_key = ("geo_map", params["topic"].casefold(), params["start"], params["end"])
+    if session is not None:
+        cached = session.event_analyses.get(run_id, {}).get(cache_key)
+        if cached is not None:
+            return reply(200, {**cached, "cached": True})
+    workspace = request.app.state.research_workspace
+    trends_key = configured_trends_key(request)
+    try:
+        result = await asyncio.wait_for(
+            run_in_threadpool(
+                lambda: build_global_attention_map(
+                    params["topic"],
+                    wiki_article=params["wiki_article"],
+                    base_edition=params["base_edition"],
+                    start=params["start"],
+                    end=params["end"],
+                    trends_key=trends_key,
+                    fixture_transport=workspace.fixture_transport,
+                )
+            ),
+            timeout=21.0,
+        )
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
+    if session is not None:
+        session.event_analyses.setdefault(run_id, {})[cache_key] = result
+    return reply(200, result)
+
+
+@router.post("/geo-map")
+async def standalone_geo_map(request: Request):
+    access(request)
+    try:
+        payload = await read_input(request, GeoMapInput, 2048)
+    except ValueError as error:
+        return invalid(error)
+    workspace = request.app.state.research_workspace
+    trends_key = configured_trends_key(request)
+    try:
+        result = await asyncio.wait_for(
+            run_in_threadpool(
+                lambda: build_global_attention_map(
+                    payload.topic,
+                    wiki_article=payload.wiki_article,
+                    base_edition=payload.language,
+                    start=payload.start,
+                    end=payload.end,
+                    window=payload.window,
+                    trends_key=trends_key,
+                    fixture_transport=workspace.fixture_transport,
+                )
+            ),
+            timeout=21.0,
+        )
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
+    return reply(200, result)
 
 
 @router.get("/capabilities")
@@ -1199,7 +1328,8 @@ async def capabilities(request: Request):
 @router.get("/cases/polis")
 async def polis_case(request: Request):
     access(request)
-    return reply(200, request.app.state.research_workspace.polis_case().model_dump())
+    case = await run_in_threadpool(request.app.state.research_workspace.polis_case)
+    return reply(200, case.model_dump())
 
 
 @router.post("/cases/polis/interpretation")
@@ -1211,7 +1341,7 @@ async def interpret_case(request: Request):
         selection = await read_input(request, InterpretationInput, 512)
     except ValueError as error:
         return invalid(error)
-    package = request.app.state.research_workspace.polis_case()
+    package = await run_in_threadpool(request.app.state.research_workspace.polis_case)
     if selection.package_id != package.package_id:
         return problem(409, "evidence_expired")
     return await interpret_package(request, package, selection.language)

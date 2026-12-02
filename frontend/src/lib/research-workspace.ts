@@ -1,5 +1,5 @@
-import en from '../../messages/workspace-en.json';
-import tr from '../../messages/workspace-tr.json';
+import en from '../../messages/workspace-en.json' with {type: 'json'};
+import tr from '../../messages/workspace-tr.json' with {type: 'json'};
 import type {TrendsExport} from './trends-csv';
 import type {TextScope, TextResult} from './text-study';
 import type {TrendsStudyScope, TrendsStudyResult} from './trends-study';
@@ -91,6 +91,23 @@ export type Run = Omit<RunItem, 'term'> & {draft_id: string; version: number; sc
 
 export class WorkspaceError extends Error {}
 
+export function mapHttpFailureCode(status: number, bodyCode?: unknown): string {
+  if (typeof bodyCode === 'string' && bodyCode.length > 0) return bodyCode;
+  if (status === 504 || status === 408) return 'upstream_timeout';
+  if (status >= 500) return 'upstream_error';
+  return 'invalid_response';
+}
+
+export function mapFetchExceptionCode(error: unknown): string {
+  const errObj = error as {name?: string; code?: string; cause?: {code?: string}} | null;
+  const name = errObj?.name ?? '';
+  const code = errObj?.cause?.code ?? errObj?.code ?? '';
+  if (name === 'TimeoutError' || name === 'AbortError' || code === 'ETIMEDOUT') {
+    return 'upstream_timeout';
+  }
+  return 'backend_unavailable';
+}
+
 export async function workspaceRequest<T>(path: string, options?: {method: string; data?: unknown; signal?: AbortSignal}): Promise<T> {
   try {
     const response = await fetch('/api/research/' + path, {
@@ -101,12 +118,13 @@ export async function workspaceRequest<T>(path: string, options?: {method: strin
       redirect: 'error',
       cache: 'no-store',
     });
-    const data = await response.json();
-    if (!response.ok) throw new WorkspaceError(typeof data?.code === 'string' ? data.code : 'backend_unavailable');
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new WorkspaceError(mapHttpFailureCode(response.status, data?.code));
+    if (data === null) throw new WorkspaceError('invalid_response');
     return data as T;
   } catch (error) {
     if (error instanceof WorkspaceError) throw error;
-    throw new WorkspaceError('backend_unavailable');
+    throw new WorkspaceError(mapFetchExceptionCode(error));
   }
 }
 

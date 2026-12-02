@@ -1,6 +1,7 @@
 {
   "nav": {
     "research": "Araştırma",
+    "cases": "Vaka Galerisi",
     "catalog": "Kaynaklar",
     "methods": "Yöntem",
     "label": "Ana gezinme"
@@ -177,15 +178,6 @@
       "inputs": "Tek arama terimi, ülke ve ay aralığı. Tarayıcıdan anahtar istenmez.",
       "access": "Canlı çalıştırma için Hissiyat’ta doğrulanmış bir yanıt profili, sunucu anahtarı ve bu sorguya özel yerel onay gerekir.",
       "limits": "API dizisi ve ham veriler paylaşılmaz. Explore ölçeği, mutlak hacim veya kamuoyu sonucu çıkarılmaz."
-    },
-    "simulation": {
-      "title": "Kurgusal tartışma · Kamu hizmetleri",
-      "description": "Bir tartışma örneğinde yöntem ve kanıt bağını deneyin.",
-      "measure": "Örnek seçimi, kural eşleşmeleri ve uygun durumda keşifsel gruplar.",
-      "coverage": "Kurgusal İngilizce metinler · Kasım 2026 örnek tarihleri · Coğrafya yok.",
-      "inputs": "Hazır kurgu örneği. Harici veri veya hesap gerekmez.",
-      "access": "Yerel simülasyon laboratuvarı.",
-      "limits": "Gerçek katılımcı, deneyim veya sosyal bulgu yoktur."
     },
     "lemmy": {
       "title": "Lemmy.World",

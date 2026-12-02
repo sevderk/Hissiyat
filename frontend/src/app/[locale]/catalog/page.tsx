@@ -20,7 +20,7 @@ export default async function CatalogPage({params, searchParams}: {
   const cases = manifest.sources.filter(source => source.tier === 'available');
   const live = manifest.sources.filter(source => source.tier === 'live');
   const files = manifest.sources.filter(source => source.tier === 'file');
-  const optional = manifest.sources.filter(source => source.tier === 'pending' || source.tier === 'simulation');
+  const optional = manifest.sources.filter(source => source.tier === 'pending');
   return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
     <header className="entry-title"><h1>{copy.catalog[casesOnly ? 'casesTitle' : 'title']}</h1>
       <p>{copy.catalog[casesOnly ? 'casesIntro' : 'intro']}</p></header>

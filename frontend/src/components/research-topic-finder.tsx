@@ -31,7 +31,7 @@ export function ResearchTopicFinder({copy, topics, local}: {
         <div className="product-source-links">
           <a href="#questions">{copy.all}</a>
           <Link href="/research?question=interest">{topics.interest.label}</Link>
-          {local && <Link href="/lab?preset=community">{copy.simulation}</Link>}
+          {local && <Link href="/research?preset=unified-360">360°</Link>}
         </div>
       </>}
     </div>}

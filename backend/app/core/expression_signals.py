@@ -192,10 +192,30 @@ _HISSIYAT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+# Third-person press-conference / interview reporting phrases that contain "soru"/"question"
+# must NOT trigger `need_question` (genuine information-seeking by the author).
+_PRESS_QA_REPORTING_RE = re.compile(
+    r"\b(?:"
+    r"sorular(?:i|ini|a|indan)?\s+(?:yanitla\w*|cevapla\w*|gecistir\w*)|"
+    r"soru(?:su|sunu|suna|ya)\s+(?:yanit\w*|cevap\w*)|"
+    r"soru\s+uzerine|"
+    r"answered\s+(?:the\s+)?questions?|responded\s+to\s+(?:the\s+)?questions?|"
+    r"took\s+questions?|fielded\s+questions?|when\s+asked\s+about\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
 def classify_hissiyat_dimensions(text: str) -> list[str]:
     """Return matching Hissiyat dimensions for one anonymized text (multi-label, TR+EN)."""
     folded = _bilingual_fold(text)
-    return [dim_id for dim_id, pattern in _HISSIYAT_RULES if pattern.search(folded)]
+    question_folded = _PRESS_QA_REPORTING_RE.sub(" ", folded)
+    matched: list[str] = []
+    for dim_id, pattern in _HISSIYAT_RULES:
+        target = question_folded if dim_id == "need_question" else folded
+        if pattern.search(target):
+            matched.append(dim_id)
+    return matched
 
 
 def hissiyat_profile(texts: Sequence[str]) -> dict:

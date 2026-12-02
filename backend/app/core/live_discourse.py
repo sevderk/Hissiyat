@@ -1,7 +1,7 @@
 """Live public discourse collector, strict TR/EN language filtering, bilingual Hissiyat NLP, and Gemini brief."""
 
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import UTC, datetime
 import re
 import threading
@@ -175,20 +175,38 @@ _AD_OR_BOT_RE = re.compile(
     r"\bdetaylı\s+bilgi\s+ve\s+(?:sipariş|fiyat|rezervasyon)\b|\bwhatsapp\s*(?:hattı|sipariş|iletisim|iletişim)\b|"
     r"\b(?:click|tap)\s+(?:below|here|the link)\b|\blink\s+in\s+bio\b|\bdm\s+for\s+(?:price|promo|collab)\b|"
     r"\bdiscount\s+code\b|\bpromo\s+code\b|\bbuy\s+now\b|"
-    # Automated trend-scraper / SEO bot posts
-    r"#trends?\s+today\s+for\b|\btrending\s+now\s+in\b|\btop\s+\d+\s+trends\b"
+    # Automated trend-scraper / SEO / RSS news-wire bot posts
+    r"#trends?\s+today\s+for\b|\btrending\s+now\s+in\b|\btop\s+\d+\s+trends\b|"
+    r"\bdetaylar\s+(?:sitede|haberimizde|linkte|biyografide|bio['’]?da)\b|"
+    r"\bhaberin\s+devam[ıi]\s*(?:sitede|linkte|için|icin)?\b|\bdevam[ıi]\s+sitede\b|"
+    r"(?:^|\s)#(?:t[üu]rk[çc]ehaber|sondakikahaber|haberbot|rssbot|newsbot)\b|"
+    r"\bread\s+more\s+at\b|\bfull\s+story\s+(?:here|at)\b"
     r")",
     re.IGNORECASE | re.UNICODE,
 )
+_FORMATION_RE = re.compile(r"\(\s*[345]-[1-5]-[1-5](?:-[1-3])?\s*\)")
+_LINEUP_SLOT_RE = re.compile(r"(?:^|\s)(?:[1-9]|1[01])[-.)]\s*[^\s\d]{2,}")
 _INLINE_HASHTAG_RE = re.compile(r"#[\wçğıöşüÇĞİŞÖÜ]+", re.UNICODE)
 _URL_FRAGMENT_TOKENS = frozenset({"http", "https", "www", "com", "org", "net", "html", "amp", "utm", "href"})
 
 
+def _is_lineup_dump(text: str) -> bool:
+    """Detect bare tactical football lineup dumps like '(4-2-3-1) 1-Courtois 2-Carvajal ... 10-Arda'."""
+    slots = len(_LINEUP_SLOT_RE.findall(text))
+    if slots >= 5:
+        return True
+    if _FORMATION_RE.search(text) and slots >= 3:
+        return True
+    return False
+
+
 def is_spam_or_ad_post(raw_text: str, cleaned_text: str) -> bool:
-    """Filter out commercial listings, trend-scraper bots, clickbait ads, and bare hashtag dumps."""
+    """Filter out commercial listings, RSS/trend-scraper bots, tactical lineup dumps, and bare hashtag dumps."""
     if not cleaned_text:
         return True
     if _AD_OR_BOT_RE.search(raw_text) or _AD_OR_BOT_RE.search(cleaned_text):
+        return True
+    if _is_lineup_dump(raw_text) or _is_lineup_dump(cleaned_text):
         return True
     # Reject bare photo/tag dumps where stripping #hashtags leaves fewer than 4 real words.
     without_tags = _INLINE_HASHTAG_RE.sub(" ", cleaned_text)
@@ -315,15 +333,20 @@ def collect_mastodon_posts(
         return {"items": [], "status": "empty", "count": 0}
 
     raw_statuses: list[dict] = []
+    masto_deadline = time.monotonic() + 7.5
     for tag in tags[:2]:
+        if time.monotonic() >= masto_deadline:
+            break
         encoded_tag = quote(tag, safe="")
         for origin in MASTODON_INSTANCES:
+            if time.monotonic() >= masto_deadline:
+                break
             endpoint = f"{origin}/api/v1/timelines/tag/{encoded_tag}"
             try:
                 payload = (
                     fetcher(endpoint, {"limit": 25})
                     if fetcher is not None
-                    else fetch_json(endpoint, {"limit": 25}, user_agent=USER_AGENT)
+                    else fetch_json(endpoint, {"limit": 25}, user_agent=USER_AGENT, timeout=4.0)
                 )
             except ResearchError:
                 continue
@@ -701,6 +724,7 @@ def collect_live_discourse(
     wiki_title: str | None = None,
     max_per_source: int = DEFAULT_MAX_PER_SOURCE,
     fetchers: dict | None = None,
+    deadline_seconds: float = 14.0,
 ) -> dict:
     """Collect transient live public discourse across open platforms with separated Wikipedia Editorial Talk."""
     ordered_sources = tuple(src for src in DISCOURSE_SOURCES if src in sources)
@@ -749,15 +773,26 @@ def collect_live_discourse(
             return source_name, {"items": [], "status": "error", "count": 0, "error": "provider_unavailable"}
 
     raw_results: dict[str, dict] = {}
-    with ThreadPoolExecutor(max_workers=len(ordered_sources)) as pool:
-        futures = [pool.submit(_run_source, src) for src in ordered_sources]
-        for fut in futures:
-            src_name, payload = fut.result()
-            raw_results[src_name] = payload
+    pool = ThreadPoolExecutor(max_workers=len(ordered_sources), thread_name_prefix="discourse")
+    try:
+        futures = {pool.submit(_run_source, src): src for src in ordered_sources}
+        wait_futures(futures.keys(), timeout=max(0.05, float(deadline_seconds)))
+        for fut, src in futures.items():
+            if not fut.done():
+                raw_results[src] = {"items": [], "status": "error", "count": 0, "error": "provider_timeout"}
+                continue
+            try:
+                src_name, payload = fut.result(timeout=0)
+                raw_results[src_name] = payload
+            except Exception:
+                raw_results[src] = {"items": [], "status": "error", "count": 0, "error": "provider_unavailable"}
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     public_items: list[dict] = []
     editorial_items: list[dict] = []
     seen_fp: set[str] = set()
+    seen_prefix_fp: set[str] = set()
     source_counts: dict[str, int] = {src: 0 for src in ordered_sources}
     source_status: dict[str, dict] = {}
     talk_metadata: dict | None = None
@@ -776,9 +811,13 @@ def collect_live_discourse(
             if len(text) < 15:
                 continue
             fp = text.casefold()
-            if fp in seen_fp:
+            words = re.findall(r"(?u)\b\w{2,}\b", fp)
+            prefix_fp = " ".join(words[:8]) if len(words) >= 6 else ""
+            if fp in seen_fp or (prefix_fp and prefix_fp in seen_prefix_fp):
                 continue
             seen_fp.add(fp)
+            if prefix_fp:
+                seen_prefix_fp.add(prefix_fp)
             entry = {
                 "source": src,
                 "published_at": item.get("published_at") or datetime.now(UTC).isoformat(),

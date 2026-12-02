@@ -576,3 +576,46 @@ def test_discourse_brief_returns_http_200_diagnostics_on_error_and_missing_key()
     broken.analyze.side_effect = AnalystError("gemini_rate_limited", 429, http_status=429, detail="quota exceeded")
     failed = generate_discourse_brief(run, "en", provider=broken)
     assert failed["ai_status"] == "provider_error" and failed["ai_error"]["http_status"] == 429
+
+
+def test_arda_guler_discourse_hygiene_regressions():
+    """Regression suite for real-world Arda Güler Chrome findings:
+    1. Mastodon/RSS truncated URL path slugs & link emojis stripped cleanly.
+    2. RSS bot templates ('detaylar sitede', '#turkcehaber') and bare tactical lineups rejected.
+    3. Press-conference reporting ('soruları yanıtladı') never falsely tagged as need_question.
+    """
+    from app.core.expression_signals import classify_hissiyat_dimensions
+    from app.core.live_discourse import is_spam_or_ad_post
+    from app.core.pii_scrub import scrub_pii
+
+    # 1. Mastodon truncated URL path slugs, link emoji, and truncated trailing hashtags
+    s1 = scrub_pii("Real Madrid açıklaması 🔗 - arda-guler-ve-vinicius-tercihine-dair-net-mesaj/ #arda…")
+    assert "🔗" not in s1
+    assert "arda-guler-ve-vinicius" not in s1
+    assert "#arda" not in s1
+    assert "Real Madrid açıklaması" in s1
+
+    s2 = scrub_pii("Alex de Souza itirafı: x-de-souza-itirafi-idolum-hala-o/")
+    assert "x-de-souza-itirafi" not in s2
+    assert "Alex de Souza itirafı" in s2
+
+    # 2. RSS news-wire spam & bare football tactical lineup dumps
+    bot_post = "Arda Güler son dakika gelişmesi detaylar sitede #turkcehaber"
+    assert is_spam_or_ad_post(bot_post, scrub_pii(bot_post)) is True
+
+    lineup_dump = "Real Madrid 11: (4-2-3-1) 1-Courtois 2-Carvajal 3-Militao 4-Alaba 10-Arda Güler 9-Mbappe"
+    assert is_spam_or_ad_post(lineup_dump, scrub_pii(lineup_dump)) is True
+
+    genuine = "Arda Güler oyuna girdikten sonra orta sahadaki pas temposu ciddi biçimde hızlandı."
+    assert is_spam_or_ad_post(genuine, scrub_pii(genuine)) is False
+
+    # 3. Press-conference reporting must NOT trigger need_question
+    press_tr = "Real Madrid teknik direktörü maç öncesi Arda Güler hakkındaki soruları yanıtladı."
+    assert "need_question" not in classify_hissiyat_dimensions(press_tr)
+
+    press_en = "The head coach answered questions from reporters about Arda Güler's role before kickoff."
+    assert "need_question" not in classify_hissiyat_dimensions(press_en)
+
+    # Genuine user question MUST still trigger need_question
+    real_q = "Sizce Arda Güler bu hafta sonu ilk 11 başlar mı? Fikri olan var mı?"
+    assert "need_question" in classify_hissiyat_dimensions(real_q)

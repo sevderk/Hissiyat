@@ -232,7 +232,7 @@ def test_saved_history_persists_discourse_aggregates_and_strips_raw_excerpts(con
     assert history(IsolatedStore(), owner, "delete", run_id)
 
 
-def test_saved_history_m4_unified_360_privacy_meta_filter_and_delete(connection):
+def test_saved_history_m4_unified_360_privacy_meta_filter_and_delete(connection, monkeypatch):
     from fastapi.testclient import TestClient
     from app.core.config import Settings
     from app.main import create_app
@@ -350,6 +350,43 @@ def test_saved_history_m4_unified_360_privacy_meta_filter_and_delete(connection)
 
         by_pin = client.get("/api/v1/local/workspace/history?pinned_only=1", headers=headers)
         assert [item["id"] for item in by_pin.json()["runs"]] == [u360_id]
+
+        # Reopened PostgreSQL-saved 360° run (with ZERO RAM session) serves POST /runs/{id}/geo-map cleanly!
+        from app.core import global_attention
+
+        global_attention.clear_geo_map_cache()
+
+        def _fake_ist_wiki_fetcher(url: str) -> dict:
+            if "prop=langlinks" in url:
+                return {
+                    "query": {
+                        "pages": [{
+                            "title": "İstanbul",
+                            "langlinks": [
+                                {"lang": "en", "title": "Istanbul"},
+                                {"lang": "de", "title": "Istanbul"},
+                            ],
+                        }]
+                    }
+                }
+            if "/tr.wikipedia/" in url:
+                return {"items": [{"timestamp": "2026110100", "views": 9500}]}
+            if "/en.wikipedia/" in url:
+                return {"items": [{"timestamp": "2026110100", "views": 18000}]}
+            if "/de.wikipedia/" in url:
+                return {"items": [{"timestamp": "2026110100", "views": 4200}]}
+            return {"items": []}
+
+        monkeypatch.setattr(global_attention, "_fetch_json", _fake_ist_wiki_fetcher)
+        assert len(app.state.research_workspace.sessions) == 0  # prove zero RAM session!
+        geo_pg = client.post(f"/api/v1/local/workspace/runs/{u360_id}/geo-map", headers=headers)
+        assert geo_pg.status_code == 200
+        geo_payload = geo_pg.json()
+        assert geo_payload["topic"] == "İstanbul"
+        assert geo_payload["wikipedia"]["status"] == "ok"
+        assert geo_payload["wikipedia"]["editions_active"] == 3
+        assert geo_payload["wikipedia"]["total_views"] == 31700
+        global_attention.clear_geo_map_cache()
 
         # DELETE /history/{id} permanently deletes from PostgreSQL
         del_res = client.delete(f"/api/v1/local/workspace/history/{u360_id}", headers=headers)

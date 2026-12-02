@@ -69,11 +69,11 @@ async def prepare_evidence(request: Request):
                 body.extend(chunk)
         submission = EvidenceInput.validate_json(body)
         if isinstance(submission, PolisCaseInput):
-            package = polis_case_evidence()
+            package = await run_in_threadpool(polis_case_evidence)
         elif isinstance(submission, CsvSummary):
-            package = csv_evidence(submission)
+            package = await run_in_threadpool(csv_evidence, submission)
         else:
-            package = historical_evidence(submission.question)
+            package = await run_in_threadpool(historical_evidence, submission.question)
     except (ValueError, OSError, ClientDisconnect, TimeoutError):
         return reply(400, {"code": "invalid_evidence"})
     request.app.state.interpretation_evidence = package

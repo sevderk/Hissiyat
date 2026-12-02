@@ -945,7 +945,7 @@ def test_explain_date_returns_http_200_with_evidence_and_sanitized_ai_error_on_g
     caps = client.get(ROOT + "/capabilities", headers=LOCAL)
     assert caps.status_code == 200
     assert caps.json()["gemini_api_configured"] is True
-    assert caps.json()["workspace_protocol"] == "research-workspace-v11"
+    assert caps.json()["workspace_protocol"] == "research-workspace-v12"
 
     # Seed an older M1-style completed wiki_trends run WITHOUT anomalies in session to verify backfill + fallback!
     created = client.post(ROOT + "/drafts", json={"source": "trends"}, headers=LOCAL)

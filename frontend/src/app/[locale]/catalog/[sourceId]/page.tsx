@@ -2,7 +2,7 @@ import {headers} from 'next/headers';
 import {notFound} from 'next/navigation';
 import {hasLocale} from 'next-intl';
 import {setRequestLocale} from 'next-intl/server';
-import {Link} from '@/i18n/navigation';
+import {Link, redirect} from '@/i18n/navigation';
 import {routing} from '@/i18n/routing';
 import {SourceFacts, TrendsReadiness} from '@/components/research-catalog';
 import {isSourceId} from '@/lib/research-catalog';
@@ -12,8 +12,10 @@ import {workspaceCopy} from '@/lib/research-workspace';
 
 export default async function SourcePage({params}: {params: Promise<{locale: string; sourceId: string}>}) {
   const {locale, sourceId} = await params;
-  if (!hasLocale(routing.locales, locale) || !isSourceId(sourceId)) notFound();
+  if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
+  if (sourceId === 'simulation') return redirect({href: '/research?preset=unified-360', locale});
+  if (!isSourceId(sourceId)) notFound();
   const copy = researchCopy[locale];
   const manifest = await getResearchCatalog(await headers());
   const source = manifest.sources.find(source => source.id === sourceId);

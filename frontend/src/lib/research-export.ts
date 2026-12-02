@@ -2,10 +2,12 @@ import {formatPeakLagText, type EventAnalystResponse} from './event-analyst.ts';
 import type {DiscourseBriefResponse, LiveDiscourseResult} from './live-discourse.ts';
 import type {Run} from './research-workspace.ts';
 import type {PeakLag, SeriesAnomaly, SeriesDivergence} from './series-analysis.ts';
+import {countryLabel, type GlobalAttentionResponse} from './world-geo.ts';
 
 export type ExportExtras = {
   eventAnalyses?: EventAnalystResponse[];
   discourseBrief?: DiscourseBriefResponse | null;
+  geoMap?: GlobalAttentionResponse | null;
 };
 
 const STRIPPED_KEYS = new Set([
@@ -435,6 +437,33 @@ export function buildMarkdownBriefing(run: Run, locale: 'tr' | 'en', extras?: Ex
     }
   }
 
+  // Global Attention Map (if loaded during session)
+  const geo = extras?.geoMap;
+  if (geo && (geo.wikipedia.status === 'ok' || geo.trends.status === 'ok')) {
+    lines.push('');
+    lines.push(tr ? '## Küresel İlgi Haritası' : '## Global Attention Map');
+    lines.push('');
+    lines.push(`- **${tr ? 'Küresel Yayılım Endeksi' : 'Global Spread Index'}:** ${fmtNum(geo.insights.spread.index, locale)} / 100 (${tr ? 'İlk 3 pay' : 'Top-3 share'}: ${fmtNum(geo.insights.spread.top3_share_percent, locale)}%)`);
+    if (geo.trends.status === 'ok' && geo.trends.items.length > 0) {
+      lines.push('');
+      lines.push(tr ? '### Google Trends — Öne Çıkan Ülkeler' : '### Google Trends — Top Countries');
+      lines.push(`| # | ${tr ? 'Ülke' : 'Country'} | ${tr ? 'Ort. Endeks' : 'Avg Index'} | ${tr ? 'Pay (%)' : 'Share (%)'} | ${tr ? 'Zirve Gün' : 'Peak Day'} |`);
+      lines.push('| --- | --- | --- | --- | --- |');
+      for (const item of geo.trends.items.slice(0, 8)) {
+        lines.push(`| ${item.rank} | ${countryLabel(item.country, locale)} | ${fmtNum(item.mean_score, locale)} | ${fmtNum(item.share_percent, locale)}% | ${item.peak_day ?? '—'} |`);
+      }
+    }
+    if (geo.wikipedia.status === 'ok' && geo.wikipedia.items.length > 0) {
+      lines.push('');
+      lines.push(tr ? '### Çok Dilli Wikipedia — Öne Çıkan Sürümler' : '### Multilingual Wikipedia — Top Editions');
+      lines.push(`| # | ${tr ? 'Sürüm' : 'Edition'} | ${tr ? 'Toplam Görüntüleme' : 'Total Views'} | ${tr ? 'Pay (%)' : 'Share (%)'} | ${tr ? 'Zirve Gün' : 'Peak Day'} |`);
+      lines.push('| --- | --- | --- | --- | --- |');
+      for (const item of geo.wikipedia.items.slice(0, 8)) {
+        lines.push(`| ${item.rank} | ${tr ? item.label_tr : item.label_en} | ${fmtNum(item.total_views, locale)} | ${fmtNum(item.share_percent, locale)}% | ${item.peak_day ?? '—'} |`);
+      }
+    }
+  }
+
   // Methodological & Privacy Caveats
   lines.push('');
   lines.push(tr ? '## Metodolojik Sınırlar ve Gizlilik Beyanı' : '## Methodological Caveats & Privacy Statement');
@@ -460,11 +489,14 @@ export function buildJsonExport(run: Run, extras?: ExportExtras): string {
     privacy_notice: 'Raw third-party discourse excerpts, user handles, and API secrets are strictly excluded from exported files.',
     run: sanitizeRunForExport(run),
   };
-  if (extras?.eventAnalyses?.length || extras?.discourseBrief) {
+  if (extras?.eventAnalyses?.length || extras?.discourseBrief || extras?.geoMap) {
     payload.ai_insights = sanitizeValue({
       event_analyses: extras.eventAnalyses ?? [],
       discourse_brief: extras.discourseBrief ?? null,
     });
+    if (extras.geoMap) {
+      payload.global_attention_map = sanitizeValue(extras.geoMap);
+    }
   }
   return JSON.stringify(payload, null, 2);
 }

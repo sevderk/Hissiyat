@@ -83,7 +83,26 @@ def load_local_trends_key() -> SecretStr | None:
     return load_local_api_config()[0]
 
 
+def _disable_windows_quickedit() -> None:
+    """Prevent Windows Console QuickEdit mouse selection from freezing stdout/event-loop threads."""
+    if os.name != "nt" or not getattr(sys.stdin, "isatty", lambda: False)():
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if handle and kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            # Clear ENABLE_QUICK_EDIT_MODE (0x0040) and set ENABLE_EXTENDED_FLAGS (0x0080)
+            new_mode = (mode.value & ~0x0040) | 0x0080
+            kernel32.SetConsoleMode(handle, new_mode)
+    except Exception:
+        pass
+
+
 def main() -> None:
+    _disable_windows_quickedit()
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--model-port", type=int, default=8091)
@@ -119,7 +138,16 @@ def main() -> None:
         civil_approved_request=None, lemmy_approved_request=None,
         wikimedia_approved_request=None, bluesky_approved_request=None, local_polis_directory=None,
     )
-    uvicorn.run(create_app(settings), host="127.0.0.1", port=args.port, proxy_headers=False, access_log=False)
+    uvicorn.run(
+        create_app(settings),
+        host="127.0.0.1",
+        port=args.port,
+        proxy_headers=False,
+        access_log=False,
+        log_level="warning",
+        timeout_keep_alive=5,
+        timeout_graceful_shutdown=3,
+    )
 
 
 if __name__ == "__main__":

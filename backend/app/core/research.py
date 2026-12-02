@@ -235,16 +235,17 @@ def fetch_posts(endpoint: str, params: dict[str, str | int], *, expected_type: s
 
 
 def fetch_json(endpoint: str, params: dict[str, str | int], *,
-               user_agent: str = "Hissiyat/0.1 (local research preview)") -> object:
+               user_agent: str = "Hissiyat/0.1 (local research preview)",
+               timeout: float = 8.0) -> object:
     request = Request(f"{endpoint}?{urlencode(params)}", headers={
         "Accept": "application/json", "User-Agent": user_agent,
     })
     opener = build_opener(ProxyHandler({}), NoRedirect())
-    deadline = monotonic() + 8
+    deadline = monotonic() + timeout
     body = bytearray()
     upstream_status = None
     try:
-        with opener.open(request, timeout=8) as response:
+        with opener.open(request, timeout=timeout) as response:
             upstream_status = response.status
             if upstream_status != 200:
                 raise upstream_error(upstream_status)

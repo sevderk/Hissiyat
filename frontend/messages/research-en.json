@@ -1,6 +1,7 @@
 {
   "nav": {
     "research": "Research",
+    "cases": "Case Gallery",
     "catalog": "Sources",
     "methods": "Methods",
     "label": "Main navigation"
@@ -177,15 +178,6 @@
       "inputs": "One term, country, and month range. The browser does not request a key.",
       "access": "A live run needs a verified response profile, a server credential, and local approval for this exact query.",
       "limits": "API points and raw data are withheld. Explore scaling, absolute volume, and public opinion cannot be inferred."
-    },
-    "simulation": {
-      "title": "Fictional discussion · Community services",
-      "description": "Try the method on a discussion fixture and inspect its evidence.",
-      "measure": "Sample selection, rule matches, and exploratory groups where eligible.",
-      "coverage": "Fictional English texts · November 2026 example dates · No geography.",
-      "inputs": "Prepared fictional sample. No external data or account required.",
-      "access": "Local simulation lab.",
-      "limits": "Contains no real participants or findings about experiences."
     },
     "lemmy": {
       "title": "Lemmy.World",

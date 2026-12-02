@@ -11,12 +11,19 @@ export function ResearchResultLayout({lead, children, caution, measurementNote, 
   return <section className={`study-result study-run-content ${className}`} aria-labelledby={lead.id}>
     <ResultLead {...lead} />
     {children}
-    {measurementNote && <div className="result-measurement-note">{measurementNote}</div>}
-    {caution && <div className="result-caution">
-      <h3>{t('limitations')}</h3>
-      <div>{caution}</div>
-    </div>}
-    {next && <nav className="result-next" aria-label={t('continue')}><h3>{t('continue')}</h3>{next}</nav>}
+    {(measurementNote || caution) && (
+      <details className="product-disclosure result-info-bar">
+        <summary>
+          <span className="info-icon" aria-hidden="true">ⓘ</span>
+          <span>{turkish ? 'Ölçüm sınırları ve nedensellik notu' : 'Measurement boundaries & non-causation note'}</span>
+        </summary>
+        <div className="result-info-body">
+          {measurementNote}
+          {caution}
+        </div>
+      </details>
+    )}
+    {next && <nav className="result-next no-print" aria-label={t('continue')}><h3>{t('continue')}</h3>{next}</nav>}
     {statistics && <details className="product-disclosure result-details">
       <summary>{turkish ? 'Ayrıntılı istatistikler' : 'Detailed statistics'}</summary>
       <div className="result-details-body">{statistics}</div>

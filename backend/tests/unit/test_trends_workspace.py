@@ -1,4 +1,5 @@
 from copy import deepcopy
+from datetime import UTC, datetime
 import json
 import logging
 from unittest.mock import MagicMock
@@ -65,7 +66,9 @@ def test_exact_single_use_scope_returns_only_safe_shape(graph):
 
 
 @pytest.mark.parametrize("changes", [
-    {"start_date": "2026-09-02"}, {"end_date": "2026-11-01"}, {"start_date": "2024-10-01"},
+    {"start_date": "2026-09-02"},
+    {"end_date": datetime.now(UTC).date().replace(day=1).isoformat()},
+    {"start_date": "2024-10-01"},
     {"geography": None}, {"geography": "TR-06"}, {"query": "career,education"}, {"query": "/m/example"},
     {"language": "en"}, {"api_key": "fictional"}, {"restrictions_property": "news"}, {"analyze_discussion": True},
 ])

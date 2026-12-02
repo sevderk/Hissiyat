@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v11'
+$protocol = 'research-workspace-v12'
 $buildVersion = $protocol.Split('-')[-1]
 if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
     throw 'Web, API and model ports must be different.'
@@ -138,7 +138,7 @@ if ($apiListener.Count) {
     if (!(& $apiStatus)) { throw "Port $ApiPort has a different workspace version or configuration. Use -RestartBackend if this launcher owns it, or explicitly select free ports. No process was stopped." }
     Write-Host "Reusing local research backend at $apiOrigin"
 } else {
-    $apiArgs = @('-m','app.local_workspace','--port',$ApiPort,'--model-port',$ModelPort)
+    $apiArgs = @('-u','-m','app.local_workspace','--port',$ApiPort,'--model-port',$ModelPort)
     if ($WithoutModel) { $apiArgs += '--without-model' }
     if ($PersistentHistory) { $apiArgs += '--persistent-history' }
     if ($MiniLmDirectory) {
@@ -146,7 +146,13 @@ if ($apiListener.Count) {
         $apiArgs += @('--minilm', ('"' + $miniLm + '"'))
     }
     $apiArgs += @('--workspace-root', ('"' + $root + '"'))
-    $apiProcess = Start-LocalProcess 'api' $python $apiArgs $backend
+    $prevUnbuf = [Environment]::GetEnvironmentVariable('PYTHONUNBUFFERED')
+    try {
+        [Environment]::SetEnvironmentVariable('PYTHONUNBUFFERED', '1')
+        $apiProcess = Start-LocalProcess 'api' $python $apiArgs $backend
+    } finally {
+        [Environment]::SetEnvironmentVariable('PYTHONUNBUFFERED', $prevUnbuf)
+    }
     Wait-Local 'Research API' $apiStatus $apiProcess
 }
 

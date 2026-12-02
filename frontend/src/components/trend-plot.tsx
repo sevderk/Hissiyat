@@ -1,3 +1,4 @@
+import {useId} from 'react';
 import {trendPath, type TrendPoint} from '@/lib/trends-research';
 import type {SeriesAnomaly} from '@/lib/series-analysis';
 
@@ -17,9 +18,45 @@ type Props = {
 const plotTop = -12;
 const plotHeight = 224;
 
+function areaPathFor(points: TrendPoint[], x: (i: number) => number, y: (v: number) => number): string {
+  const segments: string[] = [];
+  let startX: number | null = null;
+  let lastX: number | null = null;
+  let current: string[] = [];
+
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    if (pt.status === 'observed' && pt.value !== null) {
+      const px = x(i);
+      const py = y(pt.value);
+      if (startX === null) {
+        startX = px;
+        current = [`M${px.toFixed(1)},${py.toFixed(1)}`];
+      } else {
+        current.push(`L${px.toFixed(1)},${py.toFixed(1)}`);
+      }
+      lastX = px;
+    } else if (startX !== null && lastX !== null && current.length >= 2) {
+      segments.push(`${current.join(' ')} L${lastX.toFixed(1)},200 L${startX.toFixed(1)},200 Z`);
+      startX = null;
+      lastX = null;
+      current = [];
+    } else {
+      startX = null;
+      lastX = null;
+      current = [];
+    }
+  }
+  if (startX !== null && lastX !== null && current.length >= 2) {
+    segments.push(`${current.join(' ')} L${lastX.toFixed(1)},200 L${startX.toFixed(1)},200 Z`);
+  }
+  return segments.join(' ');
+}
+
 export function TrendPlot({
   points, ticks, chartLabel, formatDate, formatValue, comparison, activeIndex, onSelect, anomalies, onAnomalyClick,
 }: Props) {
+  const gradId = useId().replace(/:/g, '');
   const position = points.map(point => Date.parse(point.date));
   const span = position[position.length - 1] - position[0];
   const x = (index: number) => span ? 20 + (position[index] - position[0]) * 760 / span : 400;
@@ -31,7 +68,6 @@ export function TrendPlot({
   const y = (value: number) => upper === lower ? 100 : 200 * (upper - value / divisor) / (upper - lower);
   const series = comparison ? [points, comparison] : [points];
 
-  // Map detected anomalies onto chart point coordinates (deduplicated by date+value)
   const anomalyMarkers: {anomaly: SeriesAnomaly; index: number; cx: number; cy: number}[] = [];
   if (anomalies && anomalies.length > 0) {
     const seen = new Set<string>();
@@ -71,6 +107,12 @@ export function TrendPlot({
             }
             onSelect(nearest);
           } : undefined}>
+          <defs>
+            <linearGradient id={`area-${gradId}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.20" />
+              <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
           {ticks.map(tick => <line key={tick} x1="0" x2="800" y1={y(tick)} y2={y(tick)} className="trend-grid-line" vectorEffect="non-scaling-stroke" />)}
           {activeIndex !== undefined && <line x1={x(activeIndex)} x2={x(activeIndex)} y1="0" y2="200"
             className="trend-cursor" vectorEffect="non-scaling-stroke" />}
@@ -81,9 +123,12 @@ export function TrendPlot({
               return <rect key={date} data-gap={status} x={x(index) - width / 2} y={comparison ? 100 * seriesIndex : 0}
                 width={width} height={comparison ? 100 : 200} className={'trend-gap ' + status} />;
             })}
+            {seriesIndex === 0 && (
+              <path d={areaPathFor(line, x, y)} fill={`url(#area-${gradId})`} className="trend-area" />
+            )}
             <path d={trendPath(line, x, y)} className="trend-line" vectorEffect="non-scaling-stroke" />
             {line.map(({date, value}, index) => value !== null && (
-              <circle key={date} cx={x(index)} cy={y(value)} r={index === activeIndex ? 7 : 4}
+              <circle key={date} cx={x(index)} cy={y(value)} r={index === activeIndex ? 6.5 : 3.4}
                 className="trend-dot" vectorEffect="non-scaling-stroke" />
             ))}
           </g>)}

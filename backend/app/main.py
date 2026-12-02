@@ -17,6 +17,17 @@ def create_app(settings: Settings | None = None, *, trends_preview: dict | None 
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        import asyncio
+        from concurrent.futures import ThreadPoolExecutor
+        import anyio.to_thread
+
+        # Expand both asyncio's default executor (used by asyncio.to_thread) and AnyIO's limiter
+        # so concurrent research/discourse/geo tasks never starve worker threads, and shutdown never hangs.
+        io_executor = ThreadPoolExecutor(max_workers=64, thread_name_prefix="hissiyat-io")
+        asyncio.get_running_loop().set_default_executor(io_executor)
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        if limiter.total_tokens < 64:
+            limiter.total_tokens = 64
         # Creating an engine is lazy: startup does not require PostgreSQL to be online.
         database = Database(configuration) if configuration.database_is_configured else None
         application.state.database = database
@@ -26,6 +37,7 @@ def create_app(settings: Settings | None = None, *, trends_preview: dict | None 
             if database is not None:
                 database.close()
             application.state.database = None
+            io_executor.shutdown(wait=False, cancel_futures=True)
 
     application = FastAPI(
         title=configuration.service_name, version="0.1.0", lifespan=lifespan

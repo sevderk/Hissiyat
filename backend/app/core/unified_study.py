@@ -6,8 +6,9 @@ Discourse + Bilingual 4-Dimension Hissiyat NLP in parallel with independent
 graceful degradation.
 """
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import UTC, date, datetime, timedelta
+import time
 from typing import Literal
 import unicodedata
 
@@ -31,6 +32,7 @@ from app.trends_preview import run_live_trends_graph
 DiscourseSourceLiteral = Literal["bluesky", "mastodon", "lemmy", "hackernews", "wikimedia_talk"]
 DEFAULT_DISCOURSE_SOURCES: tuple[DiscourseSourceLiteral, ...] = ("bluesky", "mastodon", "lemmy", "hackernews")
 WINDOW_DAYS = {"30d": 30, "60d": 60, "90d": 90}
+DEFAULT_UNIFIED_DEADLINE_SECONDS = 22.0
 
 
 def _clean_topic(value: str) -> str:
@@ -200,13 +202,14 @@ def _default_trends_runner(
         return {"status": "unavailable", "data": None, "error": "provider_unavailable"}
 
 
-def _default_discourse_runner(scope: Unified360Scope) -> dict:
+def _default_discourse_runner(scope: Unified360Scope, *, deadline_seconds: float = 14.0) -> dict:
     try:
         data = collect_live_discourse(
             scope.topic,
             scope.language,
             list(scope.discourse_sources),
             wiki_title=scope.wiki_article or scope.topic,
+            deadline_seconds=deadline_seconds,
         )
         status = "ok" if int(data.get("sample_size") or 0) > 0 else "empty"
         return {"status": status, "data": data, "error": None}
@@ -289,11 +292,14 @@ def run_unified_360(
     wiki_runner=None,
     trends_runner=None,
     discourse_runner=None,
+    deadline_seconds: float = DEFAULT_UNIFIED_DEADLINE_SECONDS,
 ) -> dict:
-    """Execute Wikipedia, Live Google Trends, and Live Discourse in parallel with graceful degradation."""
+    """Execute Wikipedia, Live Google Trends, and Live Discourse in parallel with strict wall-clock deadline."""
+    budget = max(0.05, float(deadline_seconds))
+    sub_discourse_budget = min(14.0, max(0.2, budget * 0.7))
     w_fn = wiki_runner or _default_wiki_runner
     t_fn = trends_runner or (lambda s: _default_trends_runner(s, trends_key=trends_key, fixture_transport=fixture_transport))
-    d_fn = discourse_runner or _default_discourse_runner
+    d_fn = discourse_runner or (lambda s: _default_discourse_runner(s, deadline_seconds=sub_discourse_budget))
 
     def _safe_call(fn, fallback_error: str):
         try:
@@ -306,13 +312,29 @@ def run_unified_360(
         except Exception:
             return {"status": "unavailable", "data": None, "error": fallback_error}
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    # Never use `with ThreadPoolExecutor(...)` here: its `__exit__` calls `shutdown(wait=True)`,
+    # which blocks forever if an upstream socket or sub-collector hangs past `budget`.
+    pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="u360")
+    try:
         wiki_fut = pool.submit(_safe_call, w_fn, "wiki_provider_unavailable")
         trends_fut = pool.submit(_safe_call, t_fn, "provider_unavailable")
         discourse_fut = pool.submit(_safe_call, d_fn, "discourse_unavailable")
-        wiki_outcome = wiki_fut.result()
-        trends_outcome = trends_fut.result()
-        discourse_outcome = discourse_fut.result()
+        wait_futures((wiki_fut, trends_fut, discourse_fut), timeout=budget)
+
+        def _extract_outcome(fut, timeout_error: str, fallback_error: str) -> dict:
+            if not fut.done():
+                return {"status": "unavailable", "data": None, "error": timeout_error}
+            try:
+                val = fut.result(timeout=0)
+                return val if isinstance(val, dict) and "status" in val else {"status": "unavailable", "data": None, "error": fallback_error}
+            except Exception:
+                return {"status": "unavailable", "data": None, "error": fallback_error}
+
+        wiki_outcome = _extract_outcome(wiki_fut, "subcollector_timeout", "wiki_provider_unavailable")
+        trends_outcome = _extract_outcome(trends_fut, "subcollector_timeout", "provider_unavailable")
+        discourse_outcome = _extract_outcome(discourse_fut, "subcollector_timeout", "discourse_unavailable")
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     wiki_data = wiki_outcome.get("data") if wiki_outcome.get("status") == "ok" else None
     trends_raw = trends_outcome.get("data") if trends_outcome.get("status") == "ok" else None

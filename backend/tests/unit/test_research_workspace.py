@@ -148,7 +148,7 @@ def test_workspace_protocol_identifies_local_instance_without_a_session():
         capability = first.get(ROOT + "/capabilities", headers=LOCAL)
         data = capability.json()
         assert capability.status_code == 200
-        assert data["workspace_protocol"] == "research-workspace-v11"
+        assert data["workspace_protocol"] == "research-workspace-v12"
         assert len(data["workspace_instance"]) == 32
         assert data == first.get(ROOT + "/capabilities", headers=LOCAL).json()
         assert data["workspace_instance"] != second.get(ROOT + "/capabilities", headers=LOCAL).json()["workspace_instance"]

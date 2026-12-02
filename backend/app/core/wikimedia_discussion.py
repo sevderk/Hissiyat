@@ -89,7 +89,7 @@ _EDITORIAL_BOILERPLATE_RE = re.compile(
     r")",
     re.IGNORECASE | re.UNICODE,
 )
-_NAV_MENU_RE = re.compile(r"(?:\b[\w ]{1,20}\s*[·|•]\s*){2,}[\w ]{1,20}", re.UNICODE)
+_NAV_MENU_RE = re.compile(r"(?:\b\w(?:[\w ]{0,18}\w)?\s*[·|•]\s*){2,6}\w[\w ]{0,19}", re.UNICODE)
 
 
 def is_editorial_boilerplate(text: str) -> bool:

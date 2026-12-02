@@ -28,7 +28,6 @@ export const catalog = {
   text: {question: 'text', kind: 'user_file', revision: 'local-text-study-v1', next: '/research?preset=text', tier: 'file'},
   explore: {question: 'interest', kind: 'user_file', revision: 'explore-interest-over-time', next: '/research?preset=explore', tier: 'file'},
   trends: {question: 'interest', kind: 'official', revision: 'v1beta', next: null, tier: 'pending'},
-  simulation: {question: 'text', kind: 'simulated', revision: 'community-services-fixture', next: '/lab?preset=community', tier: 'simulation'},
   lemmy: {question: 'text', kind: 'candidate', revision: 'lemmy-world-v3-search-pilot', next: null, tier: 'candidate'},
   bluesky: {question: 'text', kind: 'candidate', revision: 'public-appview-pilot', next: null, tier: 'candidate'},
   wikimedia: {question: 'text', kind: 'candidate', revision: 'talk-page-pilot', next: null, tier: 'candidate'},
@@ -67,7 +66,8 @@ export type ResearchCatalog = ReturnType<typeof makeCatalog>;
 const permittedContext = {
   research: {preset: [...researchMethods, 'trends', 'text'], question: questions},
   catalog: {view: ['cases']},
-  lab: {preset: ['community']},
+  cases: {},
+  lab: {},
 } as const;
 
 export function navigationContext(path: string, search: Pick<URLSearchParams, 'getAll'>, hash: string) {

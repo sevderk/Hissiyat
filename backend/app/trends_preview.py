@@ -78,6 +78,12 @@ def _discard_transport_log(_record):
     return False
 
 
+for _logger_name in ("googleapiclient.discovery", "googleapiclient.http", "urllib3.connectionpool", "urllib3.util.retry"):
+    _lg = logging.getLogger(_logger_name)
+    if _discard_transport_log not in _lg.filters:
+        _lg.addFilter(_discard_transport_log)
+
+
 class SingleSend:
     """Retain the bounded transport that successfully completed discovery."""
 
@@ -102,13 +108,16 @@ class SingleSend:
 
 
 def send(session, uri, method, body, headers):
-    return session.request(method, uri, data=body, headers=headers, timeout=20,
+    return session.request(method, uri, data=body, headers=headers, timeout=(4, 10),
                            allow_redirects=False, stream=True)
 
 
 def read_body(reply):
     content = bytearray()
+    deadline = monotonic() + 12.0
     for chunk in reply.iter_content(chunk_size=16384):
+        if monotonic() >= deadline:
+            raise TimeoutError("trends_stream_timeout")
         if len(content) + len(chunk) > MAX_BYTES:
             raise GraphError("response_too_large")
         content.extend(chunk)
@@ -133,8 +142,6 @@ def single_graph(key, **parameters):
 def _single_operation(key, api_method, parameters):
     if HTTPConnection.debuglevel:
         return None, {"stage": "client", "reason": "wire_logging_enabled", "query_attempted": False}
-    for name in ("googleapiclient.discovery", "googleapiclient.http", "urllib3.connectionpool", "urllib3.util.retry"):
-        logging.getLogger(name).addFilter(_discard_transport_log)
     from googleapiclient.discovery import build
     from requests import Session
     from requests.adapters import HTTPAdapter
