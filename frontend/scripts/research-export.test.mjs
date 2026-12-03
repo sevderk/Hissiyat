@@ -257,11 +257,11 @@ test('exportFilename normalizes Turkish Unicode characters safely and scrubExpor
   assert.equal(scrubExportText('Merhaba @VikiYılmaz api_key=AIzaSyTestKey987654321'), 'Merhaba [redacted-handle] [redacted]');
 });
 
-test('protocol research-workspace-v12 is synced across launcher, backend, and Next.js proxy', () => {
+test('protocol research-workspace-v13 is synced across launcher, backend, and Next.js proxy', () => {
   const ps1 = readFileSync(resolve(import.meta.dirname, '../../scripts/start-workspace.ps1'), 'utf8');
   const route = readFileSync(resolve(import.meta.dirname, '../src/app/api/research/[...workspace]/route.ts'), 'utf8');
   const backend = readFileSync(resolve(import.meta.dirname, '../../backend/app/core/research_workspace.py'), 'utf8');
-  assert.ok(ps1.includes("protocol = 'research-workspace-v12'"));
-  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v12'"));
-  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v12"'));
+  assert.ok(ps1.includes("protocol = 'research-workspace-v13'"));
+  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v13'"));
+  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v13"'));
 });

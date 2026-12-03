@@ -7,6 +7,7 @@ import {routing} from '@/i18n/routing';
 import {SourceCards} from '@/components/research-catalog';
 import {ResearchWorkspaceForm} from '@/components/research-workspace-form';
 import {ResearchJourney} from '@/components/research-journey';
+import {TextLabForm} from '@/components/text-lab';
 import {questions} from '@/lib/research-catalog';
 import {getResearchCatalog, isLocalCatalogRequest} from '@/lib/research-catalog-server';
 import {researchCopy} from '@/lib/research-copy';
@@ -14,6 +15,7 @@ import {workspaceCopy} from '@/lib/research-workspace';
 import {loadCivilArchive} from '@/lib/civil-archive-server';
 import {crossCopy} from '@/lib/cross-study';
 import {liveDiscourseCopy} from '@/lib/live-discourse';
+import {textLabCopy} from '@/lib/text-lab';
 import {unified360Copy} from '@/lib/unified-360';
 import {isResearchMethod} from '@/lib/research-journey-scope';
 
@@ -52,9 +54,10 @@ export default async function ResearchPage({params, searchParams}: {
       geo: typeof geo === 'string' && /^(?:worldwide|[A-Z]{2}(?:-[A-Z0-9]{1,3})?)$/.test(geo) ? geo : undefined,
       window: (win === '30d' || win === '60d' || win === '90d' ? win : undefined) as '30d' | '60d' | '90d' | undefined,
     } : undefined;
+    const isModernTextLab = preset === 'text' && collection !== 'civil';
     return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
-      {!isResearchMethod(preset) && <Link className="entry-link entry-back" href={preset === 'text' ? '/research?question=text' : '/research?question=interest'}>
-        ← {preset === 'text' ? copy.questions.text.label : copy.research.importCrumb}
+      {!isResearchMethod(preset) && <Link className="entry-link entry-back" href={isModernTextLab ? '/research' : preset === 'text' ? '/research?question=text' : '/research?question=interest'}>
+        ← {isModernTextLab ? (locale === 'tr' ? 'Canlı Araştırma Stüdyosu' : 'Live Research Studio') : preset === 'text' ? copy.questions.text.label : copy.research.importCrumb}
       </Link>}
       {local ? <NextIntlClientProvider messages={{TopicResearch: topicMsg, Product, ResultPresentation}}>
         {isResearchMethod(preset) ? (
@@ -63,11 +66,14 @@ export default async function ResearchPage({params, searchParams}: {
             discoursePrefill={discoursePrefill}
             unified360Prefill={unified360Prefill}
           />
+        ) : isModernTextLab ? (
+          <TextLabForm />
         ) : (
           <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]} preparedCivil={preset === 'text' && collection === 'civil'} />
         )}
       </NextIntlClientProvider> : <header className="entry-title"><h1>{preset === 'unified-360' ? unified360Copy[locale].title
         : preset === 'geo-map' ? (locale === 'tr' ? 'Küresel İlgi Haritası' : 'Global Attention Map')
+        : preset === 'text' ? textLabCopy[locale].title
         : preset === 'cross' ? crossCopy[locale].title
         : preset === 'discourse' ? liveDiscourseCopy[locale].title
         : preset === 'trends-live' || preset === 'wiki-trends' ? copy.sources.trends.title

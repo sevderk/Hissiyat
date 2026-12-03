@@ -27,6 +27,8 @@ import {LiveTrendsResultView, WikiTrendsResultView} from './trends-live';
 import {liveTrendsCopy} from '@/lib/trends-live';
 import {LiveDiscourseResultView} from './live-discourse';
 import {liveDiscourseCopy} from '@/lib/live-discourse';
+import {TextLabResultView} from './text-lab';
+import {textLabCopy} from '@/lib/text-lab';
 import {Unified360ResultView} from './unified-360';
 import {unified360Copy} from '@/lib/unified-360';
 import {ExportToolbar, ResearchExportProvider} from './export-toolbar';
@@ -45,6 +47,7 @@ const historyCopy = {
     kindWiki: 'Wikipedia',
     kindWikiTrends: 'Wiki+Trends',
     kindDiscourse: 'Canlı Söylem',
+    kindTextLab: 'Metin Lab',
     kindExplore: 'Explore CSV',
     allLanguages: 'Tüm diller',
     pinnedOnly: 'Yalnızca sabitlenenler',
@@ -78,6 +81,7 @@ const historyCopy = {
     kindWiki: 'Wikipedia',
     kindWikiTrends: 'Wiki+Trends',
     kindDiscourse: 'Live Discourse',
+    kindTextLab: 'Text Lab',
     kindExplore: 'Explore CSV',
     allLanguages: 'All languages',
     pinnedOnly: 'Pinned only',
@@ -109,7 +113,7 @@ function formatTimestamp(value: string, locale: string) {
   return new Intl.DateTimeFormat(locale, {dateStyle: 'short', timeStyle: 'short'}).format(new Date(value));
 }
 
-type KindFilter = 'all' | 'unified_360' | 'trends' | 'wiki_pageviews' | 'wiki_trends' | 'discourse' | 'explore';
+type KindFilter = 'all' | 'unified_360' | 'trends' | 'wiki_pageviews' | 'wiki_trends' | 'discourse' | 'text_lab' | 'explore';
 
 export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy; savedPilot?: boolean}) {
   const locale = useLocale();
@@ -187,6 +191,7 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
       : item.source === 'wiki_explore' ? crossCopy[language].title
       : item.source === 'wiki_trends' ? liveTrendsCopy[language].wikiCross.badge
       : item.source === 'discourse' ? liveDiscourseCopy[language].badge
+      : item.source === 'text_lab' ? textLabCopy[language].badge
       : item.source === 'text' ? textCopy[language].title
       : item.source === 'explore' ? 'Explore CSV'
       : item.source === 'trends_simulation' || item.fictional ? trendsStudyCopy[language].fiction
@@ -318,6 +323,7 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
     {id: 'wiki_pageviews', label: hCopy.kindWiki},
     {id: 'wiki_trends', label: hCopy.kindWikiTrends},
     {id: 'discourse', label: hCopy.kindDiscourse},
+    {id: 'text_lab', label: hCopy.kindTextLab},
     {id: 'explore', label: hCopy.kindExplore},
   ];
 
@@ -693,6 +699,12 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
         router.push('/results');
       } else if (name === 'save') {
         setRun(await workspaceRequest<Run>('runs/' + runId + '/save', {method: 'POST', data: {permission}}));
+      } else if (run.source === 'text_lab') {
+        router.push('/research?preset=text');
+      } else if (run.source === 'unified_360') {
+        const params = new URLSearchParams({preset: 'unified-360'});
+        if (run.scope.source === 'unified_360' && run.scope.topic) params.set('topic', run.scope.topic);
+        router.push('/research?' + params.toString());
       } else {
         const draft = await workspaceRequest<Draft>('drafts', {method: 'POST', data: {source: run.source}});
         const explore = (value: ExploreDraft) => value.reference_kind === 'relative' || value.reference_kind === 'csv_only'
@@ -711,7 +723,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
 
   const evidence = (run?.evidence ?? []).map(projectEvidencePackage).filter((item): item is EvidencePackage => Boolean(item));
   const saveable = run?.status === 'completed' && !run.fictional
-    && ['wiki_explore', 'explore', 'wiki_pageviews', 'trends', 'wiki_trends', 'discourse', 'unified_360'].includes(run.source);
+    && ['wiki_explore', 'explore', 'wiki_pageviews', 'trends', 'wiki_trends', 'discourse', 'text_lab', 'unified_360'].includes(run.source);
   const simulation = run?.result?.kind === 'simulation' && run.scope.source === 'simulation' ? projectResearchResult(run.result.data) : null;
   const localSimulation = simulation?.scope.source === 'lemmy_fixture' && run?.scope.source === 'simulation'
     && simulation.scope.query === run.scope.term && simulation.scope.content === run.scope.content && simulation.scope.mode === run.scope.mode ? simulation : null;
@@ -724,6 +736,7 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
   const hideDefaultHeading = run?.result?.kind === 'wiki_explore'
     || run?.result?.kind === 'wiki_trends'
     || run?.result?.kind === 'discourse'
+    || run?.result?.kind === 'text_lab'
     || run?.result?.kind === 'unified_360';
 
   return <ResearchExportProvider>
@@ -762,6 +775,8 @@ export function ResearchRunPage({runId, copy}: {runId: string; copy: WorkspaceCo
         <WikiTrendsResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'discourse' && run.scope.source === 'discourse' &&
         <LiveDiscourseResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
+      {run.result.kind === 'text_lab' && run.scope.source === 'text_lab' &&
+        <TextLabResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'unified_360' && run.scope.source === 'unified_360' &&
         <Unified360ResultView key={run.id} runId={run.id} scope={run.scope} data={run.result.data} />}
       {run.result.kind === 'trends_simulation' && run.scope.source === 'trends_simulation' &&

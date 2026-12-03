@@ -150,6 +150,16 @@
     "gemini_network_error": "Network error reaching Gemini API.",
     "gemini_blocked": "Gemini returned an empty or filtered response.",
     "gemini_invalid_output": "Gemini returned malformed JSON output.",
-    "gemini_unavailable": "Gemini API is currently unreachable. Retrieved dated open-source evidence remains available."
+    "gemini_unavailable": "Gemini API is currently unreachable. Retrieved dated open-source evidence remains available.",
+    "text_lab_empty_input": "Paste at least a few sentences or upload a supported file (.txt, .md, .csv, .pdf).",
+    "text_lab_too_short": "The provided text is too short for meaningful pattern analysis. Enter a few sentences or paragraphs.",
+    "text_lab_unsupported_format": "Unsupported file format. Only .txt, .md, .csv, and .pdf files are supported.",
+    "text_lab_invalid_file": "The uploaded file payload could not be decoded.",
+    "text_lab_invalid_encoding": "Could not decode text encoding (UTF-8, UTF-16, or Windows-1254/1252 expected).",
+    "text_lab_pdf_unavailable": "PDF extraction (pypdf) is not installed on the local research server.",
+    "text_lab_pdf_encrypted": "This PDF is password-protected and cannot be read. Upload an unencrypted PDF.",
+    "text_lab_invalid_pdf": "Could not parse a valid PDF document.",
+    "text_lab_pdf_no_text": "No selectable text could be extracted from this PDF (it may contain scanned images only).",
+    "text_lab_csv_column_not_found": "Could not find the requested or an eligible text column in this CSV file."
   }
 }

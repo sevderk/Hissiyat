@@ -9,6 +9,7 @@ import type {CrossResult, CrossScope} from './cross-study';
 import type {ExploreReferenceKind} from './trends-csv';
 import type {LiveTrendsResult, LiveTrendsScope, WikiTrendsResult, WikiTrendsScope} from './trends-live';
 import type {DiscourseScope, HissiyatProfile, LiveDiscourseResult} from './live-discourse';
+import type {TextLabResult, TextLabScope} from './text-lab';
 import type {Unified360Result, Unified360Scope} from './unified-360';
 import type {PeakLag} from './series-analysis';
 
@@ -49,7 +50,7 @@ export type WikiTrendsDraft = WikiTrendsScope;
 export type RelatedDraft = {source: 'trends_related'; term: string};
 export type SimulationDraft = {source: 'simulation'; term: string; content: 'mixed' | 'posts' | 'comments'; mode: 'topic' | 'event'};
 export type DraftScope =
-  | ExploreDraft | TrendsDraft | WikiTrendsDraft | SimulationDraft | TextScope
+  | ExploreDraft | TrendsDraft | WikiTrendsDraft | SimulationDraft | TextScope | TextLabScope
   | TrendsStudyScope | RelatedDraft | WikiPageviewScope | CrossScope | DiscourseScope | Unified360Scope;
 export type Draft = {id: string; source: WorkspaceSource; version: number; scope: DraftScope | null; expires_at: string; access: string; fictional: boolean};
 export type RunState = keyof WorkspaceCopy['states'];
@@ -84,6 +85,7 @@ type RunResult = {kind: 'explore'; data: Omit<TrendsExport, 'source' | 'measurem
   | {kind: 'wiki_explore'; data: CrossResult}
   | {kind: 'wiki_trends'; data: WikiTrendsResult}
   | {kind: 'discourse'; data: LiveDiscourseResult}
+  | {kind: 'text_lab'; data: TextLabResult}
   | {kind: 'unified_360'; data: Unified360Result}
   | {kind: 'trends'; profile: string; data: LiveTrendsResult | LegacyTrendsResultData};
 export type Run = Omit<RunItem, 'term'> & {draft_id: string; version: number; scope: DraftScope; code?: string; result?: RunResult;

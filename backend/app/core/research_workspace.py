@@ -29,7 +29,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v12"
+WORKSPACE_PROTOCOL = "research-workspace-v13"
 
 
 def valid_question(value):
@@ -337,6 +337,10 @@ class AiBriefInput(Input):
 
 
 class DiscourseBriefInput(Input):
+    language: Literal["tr", "en"] = "tr"
+
+
+class TextBriefInput(Input):
     language: Literal["tr", "en"] = "tr"
 
 

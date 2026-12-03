@@ -54,7 +54,11 @@ const dimOrder: HissiyatDimensionId[] = ['need_question', 'positive_support', 'c
 function formatPeak(peak: CompareSummary['primary_peak'], locale: 'tr' | 'en'): string {
   if (!peak || peak.value === null || peak.value === undefined) return '—';
   const num = new Intl.NumberFormat(locale, {maximumFractionDigits: 1}).format(peak.value);
-  const unit = peak.unit === 'pageviews' ? (locale === 'tr' ? 'görüntüleme' : 'views') : '';
+  const unit = peak.unit === 'pageviews'
+    ? (locale === 'tr' ? 'görüntüleme' : 'views')
+    : peak.unit === 'words'
+      ? (locale === 'tr' ? 'kelime' : 'words')
+      : '';
   return `${num}${unit ? ` ${unit}` : ''}${peak.date ? ` (${peak.date})` : ''}`;
 }
 

@@ -29,9 +29,10 @@ from app.core.research_robustness import analyze_robustness, model_result, synth
 from app.core.research_workspace import (
     MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, AiBriefInput, CivilPilotClaim, CrossScope,
     DiscourseBriefInput, DiscourseScope, ExplainDateInput, ExploreScope, GeoMapInput, HistoryMetaPatch, OfficialScope,
-    PreviewText, SimulationScope, StartDraft, StartRun, Unified360Scope, UpdateDraft, WikiPreview, WikiTrendsScope,
-    retire_run, timestamp,
+    PreviewText, SimulationScope, StartDraft, StartRun, TextBriefInput, Unified360Scope, UpdateDraft, WikiPreview,
+    WikiTrendsScope, retire_run, timestamp,
 )
+from app.core.text_lab import TextLabError, TextLabInput, analyze_text_lab, generate_text_lab_brief
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
 from app.core.trends_study import TrendsSimulationScope, simulate_trends_study
 from app.core.trends_related import RelatedScope
@@ -687,10 +688,73 @@ async def start_unified_360_run(request: Request):
     return response
 
 
+TEXT_LAB_MAX_BODY = 7_300_000
+
+
+@router.post("/runs/text-lab")
+async def start_text_lab_run(request: Request):
+    """Single-call Text & Article Pattern Lab endpoint (<= 5 MB upload / 150k chars, off event loop)."""
+    access(request)
+    try:
+        payload = await read_input(request, TextLabInput, TEXT_LAB_MAX_BODY)
+    except ValueError as error:
+        return invalid(error)
+    token, session = access(request, create=True)
+    if session is None or len(session.runs) >= MAX_RUNS:
+        return problem(429, "result_limit")
+    workspace = request.app.state.research_workspace
+    try:
+        data = await asyncio.wait_for(
+            run_in_threadpool(lambda: analyze_text_lab(payload)),
+            timeout=26.0,
+        )
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
+    except TextLabError as error:
+        return problem(error.status, error.code)
+    if workspace.lookup(token) is not session:
+        return problem(409, "session_expired")
+    run_id = uuid4().hex
+    # Strictly privacy-safe scope: NEVER retain raw text or uploaded file bytes!
+    safe_scope = {
+        "source": "text_lab",
+        "title": data["title"],
+        "language": data["language"],
+        "segmentation": data["segmentation"],
+        "input_mode": data["input_mode"],
+        "csv_column": data["csv_column"],
+        "nlp_engine": data["nlp_engine"],
+    }
+    run = {
+        "id": run_id,
+        "draft_id": uuid4().hex,
+        "version": 1,
+        "source": "text_lab",
+        "scope": safe_scope,
+        "permission": "owner_confirmed",
+        "status": "completed",
+        "created_at": timestamp(time()),
+        "expires_at": timestamp(session.expires_at),
+        "result": {"kind": "text_lab", "data": data},
+        "evidence": [],
+    }
+    session.runs[run_id] = run
+    total_bytes = await run_in_threadpool(session.completed_bytes)
+    if total_bytes > MAX_RESULT_BYTES:
+        session.runs.pop(run_id, None)
+        return problem(429, "result_limit")
+    response = reply(201, run)
+    response.headers[SESSION_HEADER] = token
+    return response
+
+
 def run_title(run):
     scope = run["scope"]
     if run["source"] == "unified_360":
         return scope.get("question") or scope["topic"]
+    if run["source"] == "text_lab":
+        result_data = (run.get("result") or {}).get("data") or {}
+        return scope.get("title") or result_data.get("title") or "Text Lab"
     if run["source"] == "trends_simulation":
         return scope["terms"][0] if scope["terms"] else scope["day"]
     if scope.get("question"):
@@ -1217,6 +1281,49 @@ async def discourse_brief(request: Request, run_id: str):
             kwargs["provider_error"] = provider_error
         result = await asyncio.wait_for(
             run_in_threadpool(lambda: generate_discourse_brief(run, payload.language, **kwargs)),
+            timeout=44.0,
+        )
+    except TimeoutError:
+        return problem(504, "gemini_timeout")
+    except AnalystError as error:
+        return problem(error.status, error.code)
+    if session is not None and result.get("ai_status") == "verified":
+        session.event_analyses.setdefault(run_id, {})[cache_key] = result
+    return reply(200, {**result, "cached": False})
+
+
+@router.post("/runs/{run_id}/text-brief")
+async def text_lab_brief(request: Request, run_id: str):
+    """Generate journalistic Gemini synthesis over a completed Text & Article Lab run."""
+    _, session = access(request)
+    if not IDENTIFIER.fullmatch(run_id):
+        return problem(404, "not_found")
+    try:
+        payload = await read_input(request, TextBriefInput, 512)
+    except ValueError as error:
+        return invalid(error)
+    run = session.runs.get(run_id) if session else None
+    if run is None and history_owner(request) and request.app.state.settings.workspace_persistence:
+        try:
+            run = await stored(request, "read", run_id)
+        except HistoryError as error:
+            return history_problem(error)
+    if run is None:
+        return problem(404, "not_found")
+    if run.get("status") != "completed" or run.get("source") != "text_lab" or not run.get("result"):
+        return problem(422, "interpretation_not_supported")
+    provider, provider_error = event_analyst_provider(request)
+    cache_key = ("text_brief", payload.language, provider.model if provider else "no_key")
+    if session is not None and provider_error is None:
+        cached = session.event_analyses.get(run_id, {}).get(cache_key)
+        if cached is not None:
+            return reply(200, {**cached, "cached": True})
+    try:
+        kwargs = {"provider": provider}
+        if provider_error is not None:
+            kwargs["provider_error"] = provider_error
+        result = await asyncio.wait_for(
+            run_in_threadpool(lambda: generate_text_lab_brief(run, payload.language, **kwargs)),
             timeout=44.0,
         )
     except TimeoutError:

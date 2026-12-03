@@ -13,6 +13,9 @@ export type ExportExtras = {
 const STRIPPED_KEYS = new Set([
   'excerpts',
   'editorial_excerpts',
+  'segments',
+  'raw_text',
+  'file_base64',
   'raw_csv',
   'text_base64',
   'api_key',
@@ -56,6 +59,7 @@ const SOURCE_TITLES = {
     discourse: 'Canlı İnsan Söylemi (Hissiyat)',
     trends_related: 'Google Trends İlgili Aramalar',
     text: 'Yerel Metin Çalışması',
+    text_lab: 'Metin & Makale Laboratuvarı',
     simulation: 'Topluluk Simülasyonu',
     trends_simulation: 'Trends Simülasyonu',
   },
@@ -70,6 +74,7 @@ const SOURCE_TITLES = {
     discourse: 'Live Public Discourse (Hissiyat)',
     trends_related: 'Google Trends Related Queries',
     text: 'Local Text Study',
+    text_lab: 'Text & Article Pattern Lab',
     simulation: 'Community Simulation',
     trends_simulation: 'Trends Simulation',
   },
@@ -101,14 +106,14 @@ function sanitizeValue(value: unknown, parentKey?: string): unknown {
   for (const [k, v] of Object.entries(obj)) {
     const lower = k.toLowerCase();
     if (STRIPPED_KEYS.has(lower)) {
-      if (lower === 'excerpts' || lower === 'editorial_excerpts') {
+      if (lower === 'excerpts' || lower === 'editorial_excerpts' || lower === 'segments') {
         out[k] = [];
       }
       continue;
     }
     out[k] = sanitizeValue(v, lower);
   }
-  if ('excerpts' in obj || 'editorial_excerpts' in obj) {
+  if ('excerpts' in obj || 'editorial_excerpts' in obj || 'segments' in obj) {
     out.excerpts_stripped_for_export = true;
   }
   return out;
@@ -128,6 +133,7 @@ function runDisplayTitle(run: Run): string {
   if (run.result?.kind === 'wiki_pageviews') return scrubExportText(run.result.data.title);
   if (run.result?.kind === 'wiki_comparison') return scrubExportText(run.result.data.articles.map(a => a.title).join(' / '));
   if (run.result?.kind === 'discourse') return scrubExportText(run.result.data.query);
+  if (run.result?.kind === 'text_lab') return scrubExportText(run.result.data.title);
   if (run.result?.kind === 'trends' && 'series' in run.result.data) {
     return scrubExportText(run.result.data.series.map(s => s.term).join(' / '));
   }
@@ -217,6 +223,7 @@ function extractDateRange(run: Run): string {
   if (run.result?.kind === 'wiki_pageviews') return `${run.result.data.start} – ${run.result.data.end}`;
   if (typeof scope.start === 'string' && typeof scope.end === 'string') return `${scope.start} – ${scope.end}`;
   if (run.result?.kind === 'discourse') return run.result.data.collected_at.slice(0, 10);
+  if (run.result?.kind === 'text_lab') return run.result.data.collected_at.slice(0, 10);
   return run.created_at.slice(0, 10);
 }
 
@@ -299,6 +306,16 @@ export function buildMarkdownBriefing(run: Run, locale: 'tr' | 'en', extras?: Ex
     lines.push(`- **${tr ? 'Arama Terimi' : 'Search Term'}:** ${scrubExportText(run.result.data.term)} (${run.result.data.regions.join(', ')})`);
   } else if (run.result?.kind === 'discourse') {
     lines.push(`- **${tr ? 'Örneklem (N)' : 'Sample Size (N)'}:** ${fmtNum(run.result.data.sample_size, locale)} (${run.result.data.sources_active.join(', ') || '—'})`);
+  } else if (run.result?.kind === 'text_lab') {
+    const tl = run.result.data;
+    lines.push(`- **${tr ? 'Segment Sayısı (N)' : 'Segments (N)'}:** ${fmtNum(tl.segment_count, locale)} (${tl.input_mode.toUpperCase()} · ${tl.segmentation})`);
+    lines.push(`- **${tr ? 'Kelime Sayısı & Okuma Süresi' : 'Word Count & Read Time'}:** ${fmtNum(tl.word_count, locale)} ${tr ? 'kelime' : 'words'} (~${fmtNum(tl.estimated_reading_minutes, locale)} ${tr ? 'dk' : 'min'})`);
+    lines.push(`- **${tr ? 'Hissiyat Sinyal Yoğunluğu' : 'Hissiyat Signal Density'}:** ${fmtNum(tl.signal_density_pct, locale)}%`);
+    if (tl.dominant_dimension) {
+      const domName = DIM_LABELS[locale][tl.dominant_dimension.id] ?? tl.dominant_dimension.id;
+      lines.push(`- **${tr ? 'Baskın Hissiyat Boyutu' : 'Dominant Hissiyat Dimension'}:** ${domName} (${fmtNum(tl.dominant_dimension.share_percent, locale)}%)`);
+    }
+    lines.push(`- **${tr ? 'Aktif NLP Motoru' : 'Active NLP Engine'}:** ${scrubExportText(tr ? tl.model_label_tr : tl.model_label_en)} (\`${tl.nlp_engine}\`)`);
   }
 
   // Anomalies, Divergences & Peak Lag
@@ -415,11 +432,56 @@ export function buildMarkdownBriefing(run: Run, locale: 'tr' | 'en', extras?: Ex
     }
   }
 
-  // Generated AI Discourse Brief
+  // Text & Article Pattern Lab (strictly anonymized aggregates & flow arc — ZERO raw segments)
+  if (run.result?.kind === 'text_lab') {
+    const tl = run.result.data;
+    if (tl.flow_bins.length > 0) {
+      lines.push('');
+      lines.push(tr ? '## Metin Boyunca Hissiyat Akışı (Başlangıç → Bitiş)' : '## Hissiyat Progression Flow (Beginning → End)');
+      lines.push('');
+      lines.push(`| ${tr ? 'Bölüm' : 'Section'} | ${tr ? 'Konum' : 'Position'} | N | ${tr ? 'Sinyal %' : 'Signal %'} | ${tr ? 'Deneyim' : 'Experience'} | ${tr ? 'İhtiyaç' : 'Need'} | ${tr ? 'Endişe' : 'Concern'} | ${tr ? 'Destek' : 'Support'} | ${tr ? 'Nötr' : 'Neutral'} |`);
+      lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+      for (const bin of tl.flow_bins) {
+        const lbl = tr ? bin.label_tr : bin.label_en;
+        lines.push(`| ${lbl} | ${fmtNum(bin.start_pct, locale)}%–${fmtNum(bin.end_pct, locale)}% | ${bin.segment_count} | ${fmtNum(bin.signal_density_pct, locale)}% | ${fmtNum(bin.shares.experience, locale)}% | ${fmtNum(bin.shares.need_question, locale)}% | ${fmtNum(bin.shares.concern_critique, locale)}% | ${fmtNum(bin.shares.positive_support, locale)}% | ${fmtNum(bin.shares.neutral_informational, locale)}% |`);
+      }
+    }
+
+    lines.push('');
+    lines.push(tr ? '## 4 Boyutlu Hissiyat Profili (Anonim Toplulaştırma)' : '## 4-Dimension Hissiyat Profile (Anonymized Aggregates)');
+    lines.push('');
+    lines.push(`| ${tr ? 'Hissiyat Boyutu' : 'Hissiyat Dimension'} | ${tr ? 'Segment Sayısı' : 'Segments'} | ${tr ? 'Oran (%)' : 'Share (%)'} |`);
+    lines.push('| --- | --- | --- |');
+    for (const dim of tl.hissiyat_profile.dimensions) {
+      const label = DIM_LABELS[locale][dim.id] ?? dim.id;
+      lines.push(`| ${label} | ${fmtNum(dim.count, locale)} | ${fmtNum(dim.share_percent, locale)}% |`);
+    }
+    const neutralCnt = tl.hissiyat_profile.neutral_informational_count ?? tl.hissiyat_profile.unclassified_count;
+    const neutralPct = tl.hissiyat_profile.neutral_informational_percent ?? 0;
+    lines.push(`| ${DIM_LABELS[locale].neutral_informational} | ${fmtNum(neutralCnt, locale)} | ${fmtNum(neutralPct, locale)}% |`);
+
+    if (tl.themes.length > 0) {
+      lines.push('');
+      lines.push(tr ? '### Öne Çıkan Tema Kümeleri (TF-IDF / NMF)' : '### Dominant Theme Clusters (TF-IDF / NMF)');
+      for (const theme of tl.themes) {
+        const kw = theme.keywords.map(scrubExportText).join(', ');
+        lines.push(`- **${scrubExportText(theme.label)}** (${fmtNum(theme.size, locale)}, ${fmtNum(theme.share_percent, locale)}%)${kw ? ` — ${kw}` : ''}`);
+      }
+    }
+    if (tl.top_keywords.length > 0) {
+      lines.push('');
+      lines.push(`**${tr ? 'Öne Çıkan Anahtar Sözcükler' : 'Top Keywords'}:** ${tl.top_keywords.map(k => `${scrubExportText(k.term)} (${k.doc_count})`).join(', ')}`);
+    }
+  }
+
+  // Generated AI Discourse / Text Lab Brief
   const dbrief = extras?.discourseBrief?.brief;
   if (dbrief) {
     lines.push('');
-    lines.push(tr ? '## AI Söylem Özeti (Gemini)' : '## AI Discourse Brief (Gemini)');
+    const briefHeading = run.result?.kind === 'text_lab'
+      ? (tr ? '## AI Metin & Makale Sentezi (Gemini)' : '## AI Text & Article Synthesis (Gemini)')
+      : (tr ? '## AI Söylem Özeti (Gemini)' : '## AI Discourse Brief (Gemini)');
+    lines.push(briefHeading);
     lines.push('');
     lines.push(`**${scrubExportText(dbrief.headline)}**`);
     lines.push('');

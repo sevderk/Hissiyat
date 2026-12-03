@@ -3513,6 +3513,263 @@ table th {
   border-bottom-color: var(--obs-border) !important;
 }
 
+/* =========================================================================
+   Milestone 7: Text & Article Pattern Lab (Obsidian Dark + Editorial Light)
+   ========================================================================= */
+.text-lab-form {
+  display: grid;
+  gap: 1rem;
+  max-width: 56rem;
+}
+.text-lab-form fieldset > label {
+  display: grid;
+  gap: .4rem;
+  width: 100%;
+  min-width: 0;
+}
+.study-form textarea,
+.text-lab-form textarea,
+#text-lab-paste {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 220px;
+  padding: 14px 16px;
+  border-radius: .6rem;
+  border: 1px solid var(--obs-border-strong);
+  background: var(--obs-surface-2);
+  color: var(--obs-ink);
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  resize: vertical;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.study-form textarea::placeholder,
+.text-lab-form textarea::placeholder,
+#text-lab-paste::placeholder {
+  color: var(--obs-ink-muted);
+  opacity: 0.88;
+  font-weight: 400;
+}
+.study-form textarea:focus-visible,
+.text-lab-form textarea:focus-visible,
+#text-lab-paste:focus-visible {
+  border-color: var(--obs-accent) !important;
+  outline: 2px solid var(--obs-accent);
+  outline-offset: 1px;
+}
+.text-lab-samples-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  padding: .65rem .85rem;
+  border-radius: .65rem;
+  background: var(--obs-surface-2);
+  border: 1px solid var(--obs-border);
+}
+.text-lab-samples-label {
+  font-size: .78rem;
+  font-weight: 700;
+  color: var(--obs-ink-muted);
+  margin-right: .2rem;
+}
+.text-lab-dropzone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .85rem 1.1rem;
+  padding: 1rem 1.1rem;
+  border-radius: .75rem;
+  background: var(--obs-surface-2);
+  border: 1.5px dashed var(--obs-border-strong);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.text-lab-dropzone.is-drag {
+  border-color: var(--obs-accent);
+  background: var(--obs-accent-soft);
+}
+.text-lab-dropzone.has-file {
+  border-style: solid;
+  border-color: var(--obs-emerald-border);
+  background: var(--obs-emerald-soft);
+}
+.text-lab-dropzone-head {
+  display: grid;
+  gap: .25rem;
+}
+.text-lab-dropzone-head strong {
+  font-size: .9rem;
+  color: var(--obs-ink);
+}
+.text-lab-dropzone-head p {
+  margin: 0;
+  font-size: .82rem;
+  color: var(--obs-ink-muted);
+}
+.text-lab-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  color: var(--obs-emerald) !important;
+  font-weight: 700;
+}
+.text-lab-file-pill small {
+  padding: .1rem .45rem;
+  border-radius: 999px;
+  background: var(--obs-surface);
+  color: var(--obs-ink-2);
+  font-size: .74rem;
+  font-variant-numeric: tabular-nums;
+}
+.text-lab-paste-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.text-lab-paste-head small {
+  font-size: .76rem;
+  color: var(--obs-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.text-lab-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  margin: .75rem 0 .25rem;
+}
+.pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .24rem .65rem;
+  border-radius: 999px;
+  background: var(--obs-surface-2);
+  border: 1px solid var(--obs-border-strong);
+  color: var(--obs-ink-2);
+  font-size: .76rem;
+  font-weight: 650;
+}
+.pill-badge.is-engine {
+  background: var(--obs-accent-soft);
+  border-color: var(--obs-accent-border);
+  color: var(--obs-accent);
+}
+.pill-badge.is-warn {
+  background: var(--obs-amber-soft);
+  border-color: var(--obs-amber-border);
+  color: var(--obs-amber);
+}
+.text-lab-kpi-strip {
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr)) !important;
+}
+.text-lab-kpi-strip dd {
+  font-variant-numeric: tabular-nums;
+}
+.text-lab-kpi-strip dd small {
+  font-size: .74rem;
+  font-weight: 600;
+  color: var(--obs-ink-muted);
+}
+.text-lab-kpi-strip dd.is-text-val {
+  font-size: 1rem;
+  line-height: 1.3;
+}
+.text-lab-flow-card {
+  display: grid;
+  gap: .75rem;
+}
+.text-lab-flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem .95rem;
+  font-size: .78rem;
+  color: var(--obs-ink-2);
+}
+.text-lab-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .38rem;
+  font-weight: 600;
+}
+.text-lab-flow-svg-wrap {
+  border-radius: .65rem;
+  background: var(--obs-surface-2);
+  border: 1px solid var(--obs-border);
+  padding: .5rem .5rem .25rem;
+  overflow-x: auto;
+}
+.text-lab-flow-svg {
+  width: 100%;
+  min-width: 520px;
+  height: auto;
+  display: block;
+}
+.text-lab-flow-col {
+  cursor: pointer;
+  outline: none;
+}
+.text-lab-flow-col:focus-visible rect,
+.text-lab-flow-col.is-active rect {
+  stroke: var(--obs-ink);
+  stroke-width: 1;
+}
+.text-lab-axis-tick {
+  fill: var(--obs-ink-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.text-lab-hover-bar {
+  border-radius: .55rem;
+  border: 1px solid var(--obs-border);
+}
+.text-lab-hover-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  padding: .14rem .5rem;
+  border-radius: 999px;
+  background: var(--obs-surface);
+  border: 1px solid var(--obs-border);
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+}
+.hissiyat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: .12rem .5rem;
+  border-radius: 999px;
+  font-size: .73rem;
+  font-weight: 700;
+  background: var(--obs-surface-3);
+  color: var(--obs-ink-2);
+}
+.hissiyat-pill.is-experience {
+  background: var(--obs-accent-soft);
+  color: var(--obs-accent);
+}
+.hissiyat-pill.is-need_question {
+  background: var(--obs-amber-soft);
+  color: var(--obs-amber);
+}
+.hissiyat-pill.is-concern_critique {
+  background: var(--obs-signal-soft);
+  color: var(--obs-signal);
+}
+.hissiyat-pill.is-positive_support {
+  background: var(--obs-emerald-soft);
+  color: var(--obs-emerald);
+}
+
 @media (max-width: 52rem) {
   .obs-hero {
     grid-template-columns: 1fr;
@@ -3577,13 +3834,17 @@ table th {
   button {
     display: none !important;
   }
-  /* CRITICAL PRINT INVARIANT: Print ALL 4 tabs sequentially in full PDF briefing */
+  /* CRITICAL PRINT INVARIANT: Print overview & analysis tabs sequentially, NEVER raw RAM segments */
   .u360-tab-panel,
   .u360-tab-panel[hidden] {
     display: grid !important;
     margin-top: 1rem !important;
     padding-top: .75rem !important;
     border-top: 1px solid #CBD5E1 !important;
+  }
+  .u360-tab-panel.no-print,
+  #tlab-panel-segments {
+    display: none !important;
   }
   .print-only-head {
     display: block !important;
@@ -3606,6 +3867,7 @@ table th {
   .event-analyst,
   .hissiyat-profile-card,
   .hissiyat-themes-card,
+  .text-lab-flow-card,
   .theme-card,
   figure {
     break-inside: avoid;

@@ -28,6 +28,7 @@ KINDS = {
     "wiki_trends": {"wiki_trends"},
     "discourse": {"discourse"},
     "unified_360": {"unified_360"},
+    "text_lab": {"text_lab"},
 }
 KIND_ALIASES = {
     "all": None,
@@ -41,6 +42,8 @@ KIND_ALIASES = {
     "explore": {"explore"},
     "explore_csv": {"explore"},
     "discourse": {"discourse"},
+    "text_lab": {"text_lab"},
+    "text": {"text_lab"},
 }
 table = workspace_saved_runs.to_metadata(MetaData(), schema="public")
 
@@ -119,6 +122,17 @@ def _strip_discourse_excerpts(discourse_data: dict) -> dict:
     return safe_data
 
 
+def _strip_text_lab_segments(lab_data: dict) -> dict:
+    # Strict privacy boundary: NEVER persist raw uploaded documents, paragraphs, or rows to PostgreSQL.
+    safe_data = {
+        key: value for key, value in lab_data.items()
+        if key not in ("segments", "excerpts", "editorial_excerpts", "raw_text", "text", "file_base64")
+    }
+    safe_data["segments"] = []
+    safe_data["excerpts_stripped_on_save"] = True
+    return safe_data
+
+
 def _sanitized_result_for_history(run):
     result = run["result"]
     source = run["source"]
@@ -130,6 +144,9 @@ def _sanitized_result_for_history(run):
         discourse = data.get("discourse")
         if isinstance(discourse, dict):
             return {**result, "data": {**data, "discourse": _strip_discourse_excerpts(discourse)}}
+    if source == "text_lab":
+        data = result.get("data") or {}
+        return {**result, "data": _strip_text_lab_segments(data)}
     return result
 
 
@@ -164,6 +181,10 @@ def extract_run_language(run: dict) -> str | None:
     scope = run.get("scope") or {}
     if source in ("unified_360", "discourse"):
         lang = scope.get("language")
+        return lang if lang in ("tr", "en") else None
+    if source == "text_lab":
+        data = (run.get("result") or {}).get("data") or {}
+        lang = data.get("language") or scope.get("language")
         return lang if lang in ("tr", "en") else None
     if source == "wiki_pageviews":
         ed = scope.get("edition")
@@ -332,6 +353,21 @@ def summarize_run_for_compare(run: dict) -> dict:
         collected = data.get("collected_at")
         if isinstance(collected, str) and len(collected) >= 10:
             date_start = date_end = collected[:10]
+    elif kind == "text_lab":
+        discourse_block = {
+            "sample_size": int(data.get("segment_count") or 0),
+            "hissiyat_profile": data.get("hissiyat_profile"),
+            "themes": data.get("themes") or [],
+        }
+        primary_peak = {
+            "label": str(data.get("input_mode") or "text").upper(),
+            "value": int(data.get("word_count") or 0),
+            "date": None,
+            "unit": "words",
+        }
+        collected = data.get("collected_at")
+        if isinstance(collected, str) and len(collected) >= 10:
+            date_start = date_end = collected[:10]
 
     discourse_sample = int(discourse_block.get("sample_size") or 0) if isinstance(discourse_block, dict) else None
     hissiyat = discourse_block.get("hissiyat_profile") if isinstance(discourse_block, dict) else None
@@ -449,6 +485,7 @@ def filter_and_sort_history(
                 str(scope.get("question") or ""),
                 str((scope.get("wiki") or {}).get("title") or ""),
                 str((scope.get("explore") or {}).get("term") or ""),
+                str(((run.get("result") or {}).get("data") or {}).get("title") or ""),
             ]
             if query_fold not in " ".join(haystack_parts).casefold():
                 continue

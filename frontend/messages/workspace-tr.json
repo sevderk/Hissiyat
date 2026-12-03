@@ -150,6 +150,16 @@
     "gemini_network_error": "Gemini API sunucusuna ağ bağlantısı kurulamadı.",
     "gemini_blocked": "Gemini yanıtı boş veya filtrelenmiş döndü.",
     "gemini_invalid_output": "Gemini yanıtı beklenen JSON yapısında dönmedi.",
-    "gemini_unavailable": "Gemini API servisine şu anda ulaşılamıyor. Tarihli açık kaynak kanıtları yine de incelenebilir."
+    "gemini_unavailable": "Gemini API servisine şu anda ulaşılamıyor. Tarihli açık kaynak kanıtları yine de incelenebilir.",
+    "text_lab_empty_input": "Lütfen en az birkaç cümle metin yapıştırın veya geçerli bir dosya (.txt, .md, .csv, .pdf) yükleyin.",
+    "text_lab_too_short": "Metin anlamlı örüntü analizi için çok kısa. En az birkaç cümle veya paragraf girin.",
+    "text_lab_unsupported_format": "Desteklenmeyen dosya türü. Yalnızca .txt, .md, .csv ve .pdf dosyaları desteklenir.",
+    "text_lab_invalid_file": "Yüklenen dosya okunamadı veya bozuk kodlanmış.",
+    "text_lab_invalid_encoding": "Dosya UTF-8, UTF-16 veya Windows-1254/1252 metin kodlamasıyla çözümlenemedi.",
+    "text_lab_pdf_unavailable": "Yerel sunucuda PDF çözümleyici (pypdf) yüklü değil.",
+    "text_lab_pdf_encrypted": "Bu PDF dosyası şifre korumalı olduğu için okunamadı. Şifresiz bir PDF yükleyin.",
+    "text_lab_invalid_pdf": "Geçerli bir PDF belgesi okunamadı.",
+    "text_lab_pdf_no_text": "PDF içinde seçilebilir metin bulunamadı (yalnızca taranmış görsel içeriyor olabilir).",
+    "text_lab_csv_column_not_found": "Belirtilen veya uygun bir metin sütunu CSV dosyasında bulunamadı."
   }
 }

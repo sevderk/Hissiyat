@@ -643,7 +643,7 @@ def test_reopening_legacy_m1_saved_runs_backfills_anomalies_on_load(connection):
     app = create_app(settings)
     app.state.database = store
     client = TestClient(app, base_url="http://127.0.0.1:8066", client=("127.0.0.1", 50000))
-    headers = {"X-Hissiyat-Local-Research": "1", HISTORY_HEADER: raw_owner}
+    headers = {"X-Hissiyat-Local-Research": "1", "X-Hissiyat-History-Owner": raw_owner}
 
     reopened_wt = client.get(f"/api/v1/local/workspace/runs/{wt_id}", headers=headers)
     assert reopened_wt.status_code == 200
@@ -655,4 +655,91 @@ def test_reopening_legacy_m1_saved_runs_backfills_anomalies_on_load(connection):
     tr_analysis = reopened_tr.json()["analysis"]
     assert any(a["date"] == "2026-11-02" and a["series_label"] == "ai" and a["value"] == 100 for a in tr_analysis["anomalies"])
     assert any(d["date"] == "2026-11-02" and d["leader"] == "ai" for d in tr_analysis["divergences"])
+
+
+def test_saved_history_m7_text_lab_privacy_filter_and_compare(connection):
+    from fastapi.testclient import TestClient
+    from app.core.config import Settings
+    from app.main import create_app
+
+    class TestConnection:
+        begin = staticmethod(connection.begin_nested)
+        execute = staticmethod(connection.execute)
+
+    class IsolatedStore:
+        @contextmanager
+        def connection(self):
+            yield TestConnection()
+
+    raw_owner = "c" * 64
+    store = IsolatedStore()
+    settings = Settings(_env_file=None, environment="development", local_research="1", workspace_persistence=True)
+    app = create_app(settings)
+    app.state.database = store
+    client = TestClient(app, base_url="http://127.0.0.1:8066", client=("127.0.0.1", 50000))
+    headers = {"X-Hissiyat-Local-Research": "1", "X-Hissiyat-History-Owner": raw_owner}
+
+    secret_phrase = "CONFIDENTIAL_PARAGRAPH_MUST_NEVER_BE_PERSISTED_TO_PG"
+    article = "\n\n".join([
+        f"{secret_phrase} I tried the new electric bus line yesterday with @private_rider and loved the quiet ride.",
+        "Commuters strongly support clean transit investments because emissions drop across downtown corridors.",
+        "However drivers are deeply worried about insufficient charging stations and costly rush-hour delays.",
+        "How will municipal planners expand fast chargers to suburban districts before winter?",
+        "We tested the updated battery thermal software and noticed far better range consistency.",
+        "Still, maintenance budget constraints remain a serious critique among local engineering teams.",
+    ])
+
+    created = client.post(
+        "/api/v1/local/workspace/runs/text-lab",
+        headers=headers,
+        json={"title": "Electric Transit Field Study", "text": article, "language": "en", "segmentation": "article"},
+    )
+    assert created.status_code == 201
+    session_token = created.headers["X-Hissiyat-Workspace-Session"]
+    run_id = created.json()["id"]
+    assert len(created.json()["result"]["data"]["segments"]) == 6
+
+    # Save to PostgreSQL via POST /runs/{id}/save
+    saved = client.post(
+        f"/api/v1/local/workspace/runs/{run_id}/save",
+        headers={**headers, "X-Hissiyat-Workspace-Session": session_token},
+        json={"permission": True},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["saved_at"]
+
+    # Verify ZERO raw segments / secret phrases exist in PostgreSQL JSONB
+    raw_snap = connection.execute(select(table.c.snapshot).where(table.c.run_id == run_id)).scalar_one()
+    raw_json = json.dumps(raw_snap)
+    assert secret_phrase not in raw_json
+    assert "@private_rider" not in raw_json
+    assert raw_snap["run"]["result"]["data"]["segments"] == []
+    assert raw_snap["run"]["result"]["data"]["excerpts_stripped_on_save"] is True
+    assert len(raw_snap["run"]["result"]["data"]["flow_bins"]) >= 2
+
+    # Filter via GET /history?kind=text_lab and check compare_summary
+    hist = client.get("/api/v1/local/workspace/history?kind=text_lab", headers=headers)
+    assert hist.status_code == 200
+    runs = hist.json()["runs"]
+    assert [r["id"] for r in runs] == [run_id]
+    cs = runs[0]["compare_summary"]
+    assert cs["kind"] == "text_lab"
+    assert cs["discourse_sample"] == 6
+    assert cs["primary_peak"]["unit"] == "words"
+    assert cs["hissiyat_profile"] is not None
+
+    # Reopen from PostgreSQL with ZERO RAM session
+    app.state.research_workspace.sessions.clear()
+    reopened = client.get(f"/api/v1/local/workspace/runs/{run_id}", headers=headers)
+    assert reopened.status_code == 200
+    reopened_data = reopened.json()["result"]["data"]
+    assert reopened_data["segments"] == []
+    assert reopened_data["excerpts_stripped_on_save"] is True
+    assert reopened_data["nlp_engine"] == "lexical_v1"
+
+    # Clean delete from PostgreSQL
+    deleted = client.delete(f"/api/v1/local/workspace/history/{run_id}", headers=headers)
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+
 

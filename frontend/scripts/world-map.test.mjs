@@ -218,14 +218,14 @@ test('Obsidian Observatory SSR cookie theme (zero <script> tag), 4th 360° geo t
   assert.ok(cssSrc.includes('--obs-canvas: #090C12'));
   assert.ok(cssSrc.includes('--obs-canvas: #F7F8FA'));
 
-  // Protocol v12 synced everywhere + geo-map proxy routes + honest ECONNREFUSED vs timeout classification
-  assert.ok(ps1Src.includes("protocol = 'research-workspace-v12'"));
-  assert.ok(routeSrc.includes("workspaceProtocol = 'research-workspace-v12'"));
+  // Protocol v13 synced everywhere + geo-map proxy routes + honest ECONNREFUSED vs timeout classification
+  assert.ok(ps1Src.includes("protocol = 'research-workspace-v13'"));
+  assert.ok(routeSrc.includes("workspaceProtocol = 'research-workspace-v13'"));
   assert.ok(routeSrc.includes('geo-map'));
   assert.ok(routeSrc.includes('ECONNREFUSED'));
   assert.ok(routeSrc.includes('upstream_timeout'));
   assert.ok(routeSrc.includes('upstream_error'));
-  assert.ok(backendSrc.includes('WORKSPACE_PROTOCOL = "research-workspace-v12"'));
+  assert.ok(backendSrc.includes('WORKSPACE_PROTOCOL = "research-workspace-v13"'));
 });
 
 test('Frontend error mapper distinguishes ECONNREFUSED from HTTP 502/504 and AbortSignal timeouts in TR and EN', () => {

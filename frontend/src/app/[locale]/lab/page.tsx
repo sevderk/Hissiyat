@@ -4,26 +4,25 @@ import {hasLocale, NextIntlClientProvider} from 'next-intl';
 import {getMessages, setRequestLocale} from 'next-intl/server';
 import {Link} from '@/i18n/navigation';
 import {routing} from '@/i18n/routing';
-import {LocalAnalysis} from '@/components/local-analysis';
-import {isLocalAnalysisEnabled} from '@/lib/local-analysis-contract';
+import {TextLabForm} from '@/components/text-lab';
 import {isLocalCatalogRequest} from '@/lib/research-catalog-server';
 
 const labCopy = {
   tr: {
-    eyebrow: 'YEREL METİN LABORATUVARI',
-    title: 'Metin Örüntü Labı',
-    intro: 'Kendi metin derlemenizdeki tekrarlanan ifadeleri ve konu kümelerini tamamen yerel olarak inceleyin. Hiçbir metin dış sunucuya gönderilmez.',
-    csvAction: 'Kendi CSV Dosyanızla Başlayın',
+    eyebrow: 'METİN & MAKALE ÖRÜNTÜ LABORATUVARI',
+    title: 'Metin & Makale Laboratuvarı',
+    intro: 'Kendi makalenizi, raporunuzu, anket CSV’nizi veya PDF belgenizi tamamen yerel bellekte inceleyin. 4 boyutlu Hissiyat akışı, temalar ve isteğe bağlı AI sentezi tek ekranda.',
     u360Action: '★ 360° Canlı Konu Analizi',
+    civilArchive: 'Hazır Civil Comments arşivi',
     readOnly: 'Yerel metin laboratuvarı yalnızca yerel çalışma alanında çalışır.',
     methods: 'Mimari ve gizlilik sınırlarını incele',
   },
   en: {
-    eyebrow: 'LOCAL TEXT PATTERN LAB',
-    title: 'Text Pattern Lab',
-    intro: 'Inspect recurring expressions and topic clusters inside your own permitted text collection entirely locally. No text leaves your machine.',
-    csvAction: 'Start With Your Own CSV File',
+    eyebrow: 'TEXT & ARTICLE PATTERN LAB',
+    title: 'Text & Article Pattern Lab',
+    intro: 'Inspect your own article, report, survey CSV, or PDF document entirely in volatile local RAM. 4-dimension Hissiyat flow, theme clusters, and optional AI synthesis in one view.',
     u360Action: '★ Live 360° Topic Study',
+    civilArchive: 'Prepared Civil Comments archive',
     readOnly: 'The local text lab is available only inside the local workspace.',
     methods: 'Review architecture and privacy boundaries',
   },
@@ -35,8 +34,7 @@ export default async function LabPage({params}: {params: Promise<{locale: string
   setRequestLocale(locale);
   const copy = labCopy[locale];
   const local = isLocalCatalogRequest(await headers());
-  const {TopicResearch, Product, LocalAnalysis: analysis} = await getMessages();
-  const showAnalysis = isLocalAnalysisEnabled(process.env.NODE_ENV, process.env.HISSIYAT_LOCAL_TEXT_ANALYSIS);
+  const {TopicResearch, Product, ResultPresentation} = await getMessages();
 
   return (
     <main id="main-content" tabIndex={-1} className="product-shell entry-page">
@@ -46,18 +44,14 @@ export default async function LabPage({params}: {params: Promise<{locale: string
         <p>{copy.intro}</p>
         {local && (
           <div className="product-actions">
-            <Link className="entry-action" href="/research?preset=text">{copy.csvAction}</Link>
             <Link className="product-secondary" href="/research?preset=unified-360">{copy.u360Action}</Link>
+            <Link className="product-secondary" href="/research?preset=text&collection=civil">{copy.civilArchive}</Link>
           </div>
         )}
       </header>
       {local ? (
-        <NextIntlClientProvider messages={{TopicResearch, Product, LocalAnalysis: analysis}}>
-          {showAnalysis && (
-            <section className="product-result-card" id="local-text-analysis">
-              <LocalAnalysis />
-            </section>
-          )}
+        <NextIntlClientProvider messages={{TopicResearch, Product, ResultPresentation}}>
+          <TextLabForm />
         </NextIntlClientProvider>
       ) : (
         <p className="entry-note">{copy.readOnly}</p>
