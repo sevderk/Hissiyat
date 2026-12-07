@@ -12,6 +12,7 @@ import {formatPeakLagText} from '@/lib/event-analyst';
 import {
   liveDiscourseCopy, type DiscourseBriefResponse, type DiscourseSourceId, type HissiyatDimensionId,
 } from '@/lib/live-discourse';
+import type {NlpEngineOption} from '@/lib/nlp-telemetry';
 import type {JourneyScope} from '@/lib/research-journey-scope';
 import {
   unified360Copy, type Unified360Result, type Unified360Scope, type Unified360Window,
@@ -19,6 +20,8 @@ import {
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type Draft, type Run} from '@/lib/research-workspace';
 import {EventAnalystPanel} from './event-analyst';
 import {useRegisterDiscourseBrief} from './export-toolbar';
+import {DiscourseFunnelBanner} from './live-discourse';
+import {NlpEngineSelector, NlpTelemetryBadge} from './nlp-telemetry';
 import {ResearchResultLayout} from './research-result-layout';
 import {TrendPlot} from './trend-plot';
 import {WikiEditBurstStrip} from './wiki-edit-burst';
@@ -77,6 +80,7 @@ export function Unified360Form({
   const [sources, setSources] = useState<DiscourseSourceId[]>(
     saved?.discourse_sources?.length ? saved.discourse_sources : [...publicSources],
   );
+  const [nlpEngine, setNlpEngine] = useState<NlpEngineOption>(saved?.nlp_engine ?? 'auto');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -117,6 +121,7 @@ export function Unified360Form({
         geo,
         window: windowMode,
         discourse_sources: sources,
+        nlp_engine: nlpEngine,
         ...(windowMode === 'custom' ? {start, end} : {}),
         ...(wikiArticle.trim() ? {wiki_article: wikiArticle.trim()} : {}),
         ...(journey?.question.trim() ? {question: journey.question.trim()} : {}),
@@ -125,7 +130,7 @@ export function Unified360Form({
       const run = await workspaceRequest<Run>('runs/unified-360', {
         method: 'POST',
         data: payload,
-        signal: AbortSignal.timeout(65000),
+        signal: AbortSignal.timeout(78000),
       });
       journey?.finishQuestion?.();
       router.push('/results/' + run.id);
@@ -273,6 +278,12 @@ export function Unified360Form({
                 </span>
               </label>
             </fieldset>
+            <NlpEngineSelector
+              id="u360-nlp-engine"
+              value={nlpEngine}
+              onChange={setNlpEngine}
+              disabled={busy}
+            />
           </details>
 
           <div className="studio-form-footer">
@@ -764,6 +775,13 @@ export function Unified360ResultView({
           <h2>{copy.sectionB.title}</h2>
         </header>
 
+        {discourse && (
+          <DiscourseFunnelBanner
+            funnel={discourse.filtering_funnel}
+            lowHumanSample={discourse.low_human_sample}
+          />
+        )}
+
         {!discourse || discourse.sample_size === 0 ? (
           <div className="product-result-card study-panel">
             <p>{data.sub_status.discourse.status === 'unavailable' ? copy.sectionB.unavailable : copy.sectionB.empty}</p>
@@ -774,6 +792,7 @@ export function Unified360ResultView({
               <header className="hissiyat-card-head">
                 <h3 id="u360-hissiyat-heading">{dCopy.profileTitle}</h3>
                 <p className="result-chart-note">{dCopy.profileNote}</p>
+                <NlpTelemetryBadge telemetry={discourse.nlp_telemetry} />
               </header>
               <ul className="hissiyat-bars">
                 {dimensionOrder.map(dimId => {

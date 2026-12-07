@@ -358,6 +358,7 @@ def summarize_run_for_compare(run: dict) -> dict:
             "sample_size": int(data.get("segment_count") or 0),
             "hissiyat_profile": data.get("hissiyat_profile"),
             "themes": data.get("themes") or [],
+            "nlp_telemetry": data.get("nlp_telemetry"),
         }
         primary_peak = {
             "label": str(data.get("input_mode") or "text").upper(),
@@ -371,6 +372,7 @@ def summarize_run_for_compare(run: dict) -> dict:
 
     discourse_sample = int(discourse_block.get("sample_size") or 0) if isinstance(discourse_block, dict) else None
     hissiyat = discourse_block.get("hissiyat_profile") if isinstance(discourse_block, dict) else None
+    nlp_telemetry = discourse_block.get("nlp_telemetry") if isinstance(discourse_block, dict) else None
     top_themes = [
         {
             "label": str(t.get("label") or "")[:80],
@@ -394,6 +396,7 @@ def summarize_run_for_compare(run: dict) -> dict:
         "peak_lag": peak_lag,
         "discourse_sample": discourse_sample,
         "hissiyat_profile": hissiyat,
+        "nlp_telemetry": nlp_telemetry,
         "top_themes": top_themes,
     }
 

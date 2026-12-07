@@ -2,7 +2,10 @@
 
 import {useEffect, useRef, useState} from 'react';
 import {useLocale} from 'next-intl';
-import {eventAnalystCopy, formatPeakLagText, type EvidenceCard, type EventAnalystResponse} from '@/lib/event-analyst';
+import {
+  eventAnalystCopy, formatPeakLagText, mergeAnomaliesByDate,
+  type EvidenceCard, type EventAnalystResponse,
+} from '@/lib/event-analyst';
 import type {PeakLag, SeriesAnomaly, SeriesDivergence} from '@/lib/series-analysis';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError} from '@/lib/research-workspace';
 import {useRegisterEventAnalysis} from './export-toolbar';
@@ -127,6 +130,7 @@ export function EventAnalystPanel({
 
   const normalizedActive = activeDate.slice(0, 10);
   const shownAnomalies = result?.anomalies?.length ? result.anomalies : anomalies;
+  const mergedAnomalies = mergeAnomaliesByDate(shownAnomalies, 6);
   const shownDivergences = result?.divergences?.length ? result.divergences : divergences;
   const shownLag = result?.peak_lag !== undefined ? result.peak_lag : peakLag;
 
@@ -168,28 +172,36 @@ export function EventAnalystPanel({
 
       <div className="event-analyst-signals">
         <p className="event-analyst-section-label">{copy.detectedAnomalies}</p>
-        {shownAnomalies.length > 0 ? (
+        {mergedAnomalies.length > 0 ? (
           <div className="anomaly-chips" role="group" aria-label={copy.detectedAnomalies}>
-            {shownAnomalies.slice(0, 5).map(item => {
-              const iso = item.date.slice(0, 10);
+            {mergedAnomalies.map(group => {
+              const iso = group.date;
               const isSelected = iso === normalizedActive;
               return (
                 <button
-                  key={`${iso}-${item.series_label}-${item.kind}`}
+                  key={`${iso}-${group.kind}`}
                   type="button"
-                  className={`anomaly-chip ${item.kind === 'drop' ? 'is-drop' : 'is-spike'} ${isSelected ? 'is-active' : ''}`}
+                  className={`anomaly-chip ${group.kind === 'drop' ? 'is-drop' : 'is-spike'} ${group.is_convergent ? 'is-convergent' : ''} ${isSelected ? 'is-active' : ''}`}
                   disabled={busyMode !== null}
                   onClick={() => {
                     onSelectDate?.(iso);
-                    startDateInvestigation(iso, item.series_label || undefined);
+                    startDateInvestigation(iso, group.primary_series_label);
                   }}
                 >
                   <span className="anomaly-chip-kind">
-                    {item.is_sustained_plateau ? (locale === 'tr' ? 'Plato' : 'Plateau') : copy.anomalyKinds[item.kind]}
+                    {group.is_sustained_plateau ? (locale === 'tr' ? 'Plato' : 'Plateau') : copy.anomalyKinds[group.kind]}
                   </span>
                   <strong>{fmtShort(iso)}</strong>
-                  {item.series_label && <span className="anomaly-chip-series">{item.series_label}</span>}
-                  {item.ratio != null && <span className="anomaly-chip-ratio">{numFmt.format(item.ratio)}×</span>}
+                  {group.entries.map((entry, idx) => (
+                    <span
+                      key={`${iso}-${entry.series_label || idx}`}
+                      className="anomaly-chip-metric"
+                    >
+                      <span aria-hidden="true">·</span>
+                      {entry.short_label && <span className="anomaly-chip-series">{entry.short_label}</span>}
+                      {entry.ratio != null && <span className="anomaly-chip-ratio">{numFmt.format(entry.ratio)}×</span>}
+                    </span>
+                  ))}
                 </button>
               );
             })}

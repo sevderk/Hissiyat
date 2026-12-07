@@ -107,6 +107,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--model-port", type=int, default=8091)
     parser.add_argument("--without-model", action="store_true")
+    parser.add_argument("--nlp-engine", choices=("auto", "hybrid_gpu", "lexical"), default=None)
     parser.add_argument("--persistent-history", action="store_true")
     parser.add_argument("--minilm", type=Path)
     parser.add_argument("--workspace-root", type=Path, help=argparse.SUPPRESS)
@@ -123,10 +124,18 @@ def main() -> None:
         database = None
         print("Saved history is unavailable because the local database configuration could not be verified.", file=sys.stderr)
     trends_key, gemini_key, gemini_model = load_local_api_config()
+    env_nlp = (os.environ.get("HISSIYAT_NLP_ENGINE") or "").strip().lower()
+    if args.nlp_engine:
+        resolved_nlp_engine = args.nlp_engine
+    elif env_nlp in ("auto", "hybrid_gpu", "lexical"):
+        resolved_nlp_engine = env_nlp
+    else:
+        resolved_nlp_engine = "lexical" if args.without_model else "hybrid_gpu"
     settings = Settings(
         _env_file=None, environment="development", local_research="1", local_interpretation="1",
         local_text_analysis="1", local_interpretation_port=args.model_port, local_analysis_model_dir=args.minilm,
         local_interpretation_model_disabled=args.without_model,
+        nlp_engine=resolved_nlp_engine,
         workspace_persistence=args.persistent_history, database_host="127.0.0.1", database_port=55432,
         database_name=database.database_name if database else None,
         database_user=database.database_user if database else None,

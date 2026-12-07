@@ -9,7 +9,7 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v13';
+const workspaceProtocol = 'research-workspace-v14';
 const ownerCookie = 'hissiyat_research_history';
 const ownerPattern = /^[a-f0-9]{64}$/;
 const id = '[a-f0-9]{32}';
@@ -196,6 +196,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     trends_api_configured: workspace.trends_api_configured === true,
     gemini_api_configured: workspace.gemini_api_configured === true,
     gemini_model: typeof workspace.gemini_model === 'string' ? workspace.gemini_model : 'gemini-2.5-flash',
+    nlp: workspace.nlp && typeof workspace.nlp === 'object' ? workspace.nlp : null,
     workspace_protocol: workspaceProtocol, workspace_proxy_protocol: workspaceProtocol,
     workspace_instance: workspace.workspace_instance,
   }, {headers: noStore});
@@ -210,8 +211,8 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     const upstream = await fetch(`${localApi}/workspace/${path}${forwardSearch}`, {
       method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(path.endsWith('/interpretation') || path.endsWith('/series-interpretation') ? 160000
-        : path === 'runs/unified-360' ? 65000
-        : path === 'runs/text-lab' ? 35000
+        : path === 'runs/unified-360' ? 75000
+        : path === 'runs/text-lab' || (path === 'runs' && method === 'POST') ? 60000
         : path === 'geo-map' || path.endsWith('/geo-map') ? 32000
         : path.endsWith('/explain-date') || path.endsWith('/ai-brief') || path.endsWith('/discourse-brief') || path.endsWith('/text-brief') ? 50000
         : path.endsWith('/wiki-preview') ? 52000 : path.endsWith('/text-preview') ? 20000 : 12000),

@@ -100,7 +100,7 @@ _HISSIYAT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             # Turkish STRICT 1st-person lived-experience & personal-observation forms (never 3rd-person news verbs!)
             r"denedim|denedik|deniyorum|deniyoruz|kullandim|kullandik|kullaniyorum|kullaniyoruz|"
             r"yasadim|yasadik|yasiyorum|yasiyoruz|gordum|gorduk|goruyorum|goruyoruz|"
-            r"izledim|izledik|izliyorum|izliyoruz|gittim|gittik|gidiyorum|gidiyoruz|"
+            r"izledim|izledik|izliyorum|izliyoruz|izlemis oldum|izlemis olduk|gittim|gittik|gidiyorum|gidiyoruz|"
             r"geldim|geldik|katildim|katildik|okudum|okuduk|dinledim|dinledik|"
             r"bindim|bindik|gectim|gectik|kaldim|kaldik|aldim|aldik|"
             r"fark ettim|fark ettik|sahit oldum|sahit olduk|karsilastim|karsilastik|"
@@ -179,28 +179,45 @@ _HISSIYAT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"sevindim\b|bayildim\b|begendim\b|begeniyorum\b|memnun\w*|faydali\b|yararli\b|"
             r"tesekkur\w*|helal olsun\b|bravo\b|keyifli\b|heyecan verici\b|"
             r"gelecek vaat\b|yetenekli\b|efsane\b|"
+            r"gogsum kabariyor\w*|gurur duyuyor\w*|gururumuz\b|cok iyi top oynad\w*|"
+            r"tebrik ediyor\w*|ayricalik\b|ayricaligi\b|utanmasam\s+\w*\s*aglicam\b|"
             # English positive, appreciation & endorsement cues
             r"great\b|awesome\b|amazing\b|love(?:d|s)?\b|impressive\b|impressed\b|"
             r"congrat(?:s|ulations)\b|proud\b|excited\b|exciting\b|helpful\b|excellent\b|"
             r"promising\b|glad\b|fantastic\b|brilliant\b|wonderful\b|thank(?:s|ful)\b|"
             r"appreciate\b|well done\b|enjoy(?:ed|able)\b|incredible\b|unbelievable\b|"
             r"superb\b|stellar\b|phenomenal\b|deserved\b|deserves\b|huge fan\b|"
-            r"masterclass\b|goat\b|talent(?:ed)?\b|future champion\b|outstanding\b|remarkable\b"
+            r"masterclass\b|goat\b|talent(?:ed)?\b|future champion\b|outstanding\b|remarkable\b|"
+            r"excellent game\b|not of this earth\b|incredibly proud\b|genuinely happy\b|"
+            r"top two\b.{0,35}\bnot second\b|just gets better and better\b|exceptionally gifted\b"
             r")\b"
         ),
     ),
 )
 
 
-# Third-person press-conference / interview reporting phrases that contain "soru"/"question"
-# must NOT trigger `need_question` (genuine information-seeking by the author).
+# Third-person press-conference / interview / clickbait-headline reporting phrases that must NOT
+# trigger genuine human `need_question` or `concern_critique` in lexical_v1.
 _PRESS_QA_REPORTING_RE = re.compile(
+    r"(?:"
+    r"\bsorular(?:i|ini|a|indan)?\s+(?:yanitla\w*|cevapla\w*|gecistir\w*)|"
+    r"\bsoru(?:su|sunu|suna|ya|yu)\s+(?:yanit\w*|cevap\w*)|"
+    r"\b(?:o|bu|su)\s+soruya\b|"
+    r"\bsoru\s+uzerine\b|"
+    r"\b(?:krizi|sok|ayrilik|transfer|veda|gerilim|kavga|skandal)\s+mi\s*\?|"
+    r"(?:^|[.!?:\n]\s*)thoughts\s*\?\s*$|"
+    r"\banswered\s+(?:the\s+)?questions?|\bresponded\s+to\s+(?:the\s+)?questions?|"
+    r"\btook\s+questions?|\bfielded\s+questions?|\bwhen\s+asked\s+about\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_PRESS_CRITIQUE_REPORTING_RE = re.compile(
     r"\b(?:"
-    r"sorular(?:i|ini|a|indan)?\s+(?:yanitla\w*|cevapla\w*|gecistir\w*)|"
-    r"soru(?:su|sunu|suna|ya)\s+(?:yanit\w*|cevap\w*)|"
-    r"soru\s+uzerine|"
-    r"answered\s+(?:the\s+)?questions?|responded\s+to\s+(?:the\s+)?questions?|"
-    r"took\s+questions?|fielded\s+questions?|when\s+asked\s+about\b"
+    r"elestiriler(?:e|ine|i|ini)\s+(?:yanit\w*|cevap\w*|karsi\b)|"
+    r"elestiri(?:ye|sine)\s+(?:yanit\w*|cevap\w*)|"
+    r"krizi\s+mi\s*\?|"
+    r"responded\s+to\s+criticism|addressed\s+criticism"
     r")",
     re.IGNORECASE,
 )
@@ -210,9 +227,15 @@ def classify_hissiyat_dimensions(text: str) -> list[str]:
     """Return matching Hissiyat dimensions for one anonymized text (multi-label, TR+EN)."""
     folded = _bilingual_fold(text)
     question_folded = _PRESS_QA_REPORTING_RE.sub(" ", folded)
+    critique_folded = _PRESS_CRITIQUE_REPORTING_RE.sub(" ", folded)
     matched: list[str] = []
     for dim_id, pattern in _HISSIYAT_RULES:
-        target = question_folded if dim_id == "need_question" else folded
+        if dim_id == "need_question":
+            target = question_folded
+        elif dim_id == "concern_critique":
+            target = critique_folded
+        else:
+            target = folded
         if pattern.search(target):
             matched.append(dim_id)
     return matched

@@ -42,7 +42,7 @@
   "opening": "Çalışma yükleniyor…",
   "backResults": "Sonuçlarıma dön",
   "listTitle": "Araştırma sonuçlarım",
-  "listBody": "Sonuçlar en çok 24 saat bu tarayıcı oturumunda ve sunucu belleğinde tutulur. Yenileme ve yeni sekme aynı oturumu kullanır.",
+  "listBody": "Geçici oturum sonuçları tarayıcı oturumunda en fazla 24 saat tutulur; yerel geçmişe kaydettiğiniz çalışmalar ise PostgreSQL veritabanında kalıcı olarak saklanır.",
   "empty": "Bu oturumda henüz sonuç yok.",
   "requestTitle": "Araştırma sonucu",
   "question": "{term} için arama ilgisi seçili dönemde nasıl değişti?",

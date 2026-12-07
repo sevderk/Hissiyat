@@ -5,11 +5,13 @@ import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {
   liveDiscourseCopy, validDiscourseQuery,
-  type DiscourseBriefResponse, type DiscourseScope, type DiscourseSourceId, type HissiyatDimensionId, type LiveDiscourseResult,
+  type DiscourseBriefResponse, type DiscourseFilteringFunnel, type DiscourseScope, type DiscourseSourceId, type HissiyatDimensionId, type LiveDiscourseResult,
 } from '@/lib/live-discourse';
+import type {NlpEngineOption} from '@/lib/nlp-telemetry';
 import type {JourneyScope} from '@/lib/research-journey-scope';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type Draft, type Run} from '@/lib/research-workspace';
 import {useRegisterDiscourseBrief} from './export-toolbar';
+import {NlpEngineSelector, NlpTelemetryBadge} from './nlp-telemetry';
 import {ResearchResultLayout, ResultMetrics} from './research-result-layout';
 
 const publicSources: DiscourseSourceId[] = ['bluesky', 'mastodon', 'lemmy', 'hackernews'];
@@ -18,6 +20,61 @@ const dimensionOrder: HissiyatDimensionId[] = ['experience', 'need_question', 'c
 
 function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{([a-z]+)\}/g, (match, key: string) => values[key] ?? match);
+}
+
+export function DiscourseFunnelBanner({
+  funnel,
+  lowHumanSample,
+}: {
+  funnel?: DiscourseFilteringFunnel;
+  lowHumanSample?: boolean;
+}) {
+  const uiLocale = useLocale() === 'tr' ? 'tr' : 'en';
+  const fCopy = liveDiscourseCopy[uiLocale].funnel;
+  const number = new Intl.NumberFormat(uiLocale, {maximumFractionDigits: 0});
+
+  if (!funnel || funnel.raw_fetched <= 0) return null;
+  const detNews = funnel.excluded_news_bots ?? 0;
+  const neuralNews = funnel.excluded_neural_news ?? 0;
+  const totalNews = detNews + neuralNews;
+  const irrel = funnel.excluded_irrelevant ?? 0;
+  const human = funnel.human_sample_n ?? 0;
+  const showLowNotice = Boolean(lowHumanSample || (human < 5 && totalNews > 0));
+  const newsTooltip = neuralNews > 0
+    ? fill(fCopy.neuralDetail, {det: number.format(detNews), neural: number.format(neuralNews)})
+    : undefined;
+
+  return (
+    <div className="discourse-funnel-wrap" data-testid="discourse-funnel-strip">
+      <div className="discourse-funnel-strip" role="region" aria-label={fCopy.title}>
+        <span className="funnel-strip-title">{fCopy.title}</span>
+        <div className="funnel-stat-chips">
+          <span className="funnel-stat-chip">
+            {fill(fCopy.scanned, {count: number.format(funnel.raw_fetched)})}
+          </span>
+          {totalNews > 0 && (
+            <span className="funnel-stat-chip is-filtered" title={newsTooltip}>
+              − {fill(fCopy.newsFiltered, {count: number.format(totalNews)})}
+            </span>
+          )}
+          {irrel > 0 && (
+            <span className="funnel-stat-chip is-muted">
+              − {fill(fCopy.irrelevantFiltered, {count: number.format(irrel)})}
+            </span>
+          )}
+          <span className="funnel-stat-chip is-human">
+            → {fill(fCopy.humanKept, {count: number.format(human)})}
+          </span>
+        </div>
+      </div>
+      {showLowNotice && (
+        <aside className="low-human-notice" role="status" data-testid="low-human-sample-notice">
+          <strong>ⓘ {fCopy.lowSampleTitle}</strong>
+          <p>{fill(fCopy.lowSampleBody, {news: number.format(totalNews), human: number.format(human)})}</p>
+        </aside>
+      )}
+    </div>
+  );
 }
 
 export type DiscoursePrefill = {
@@ -51,6 +108,7 @@ export function LiveDiscourseForm({
     saved?.sources ?? ['bluesky', 'mastodon', 'lemmy', 'hackernews'],
   );
   const [wikiTitle, setWikiTitle] = useState(saved?.wiki_title ?? prefill?.wiki ?? '');
+  const [nlpEngine, setNlpEngine] = useState<NlpEngineOption>(saved?.nlp_engine ?? 'auto');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const running = useRef<AbortController | null>(null);
@@ -78,7 +136,7 @@ export function LiveDiscourseForm({
     setError('');
     const controller = new AbortController();
     running.current = controller;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45000)]);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(62000)]);
     setBusy(true);
     try {
       const cleanedWiki = wikiTitle.normalize('NFC').replace(/\s+/g, ' ').trim();
@@ -87,6 +145,7 @@ export function LiveDiscourseForm({
         query: cleaned,
         language,
         sources: allSources.filter(src => sources.includes(src)),
+        nlp_engine: nlpEngine,
         ...(sources.includes('wikimedia_talk') && cleanedWiki ? {wiki_title: cleanedWiki} : {}),
         ...(question ? {question} : {}),
       };
@@ -191,6 +250,13 @@ export function LiveDiscourseForm({
               </div>
             )}
           </fieldset>
+
+          <NlpEngineSelector
+            id="discourse-nlp-engine"
+            value={nlpEngine}
+            onChange={setNlpEngine}
+            disabled={busy}
+          />
 
           <p className="entry-boundary">{copy.privacyNotice}</p>
           <button id="discourse-submit" className="entry-action" type="submit">{copy.run}</button>
@@ -327,6 +393,8 @@ export function LiveDiscourseResultView({
         },
       ]} />
 
+      <DiscourseFunnelBanner funnel={data.filtering_funnel} lowHumanSample={data.low_human_sample} />
+
       {data.sample_size === 0 ? (
         <section className="product-result-card study-panel">
           <p>{copy.emptyBody}</p>
@@ -337,6 +405,7 @@ export function LiveDiscourseResultView({
             <header className="hissiyat-card-head">
               <h2 id="hissiyat-profile-heading">{copy.profileTitle}</h2>
               <p className="result-chart-note">{copy.profileNote}</p>
+              <NlpTelemetryBadge telemetry={data.nlp_telemetry} />
             </header>
             <ul className="hissiyat-bars">
               {dimensionOrder.map(dimId => {

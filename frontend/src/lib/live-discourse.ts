@@ -1,3 +1,5 @@
+import type {NlpEngineOption, NlpTelemetry, SegmentProvenance} from './nlp-telemetry.ts';
+
 export type DiscourseSourceId = 'bluesky' | 'mastodon' | 'lemmy' | 'hackernews' | 'wikimedia_talk';
 export type HissiyatDimensionId = 'experience' | 'need_question' | 'concern_critique' | 'positive_support';
 
@@ -7,6 +9,7 @@ export type DiscourseScope = {
   language: 'tr' | 'en';
   sources: DiscourseSourceId[];
   wiki_title?: string | null;
+  nlp_engine?: NlpEngineOption;
   question?: string | null;
 };
 
@@ -38,6 +41,7 @@ export type DiscourseExcerpt = {
   source: DiscourseSourceId;
   published_at: string;
   dimensions: HissiyatDimensionId[];
+  provenance?: SegmentProvenance;
   excerpt: string;
 };
 
@@ -47,6 +51,14 @@ export type DiscourseSourceStatus = {
   error?: string;
   talk_title?: string;
   page_url?: string;
+};
+
+export type DiscourseFilteringFunnel = {
+  raw_fetched: number;
+  excluded_irrelevant: number;
+  excluded_news_bots: number;
+  excluded_neural_news: number;
+  human_sample_n: number;
 };
 
 export type LiveDiscourseResult = {
@@ -60,7 +72,14 @@ export type LiveDiscourseResult = {
   source_counts: Record<string, number>;
   source_status: Record<string, DiscourseSourceStatus>;
   talk_page?: {talk_title?: string; page_url?: string} | null;
+  filtering_funnel?: DiscourseFilteringFunnel;
+  low_human_sample?: boolean;
   hissiyat_profile: HissiyatProfile;
+  nlp_engine?: string;
+  gpu_accelerated?: boolean;
+  model_label_tr?: string;
+  model_label_en?: string;
+  nlp_telemetry?: NlpTelemetry;
   theme_method: string;
   themes: DiscourseTheme[];
   top_keywords: {term: string; doc_count: number}[];
@@ -141,8 +160,18 @@ export const liveDiscourseCopy = {
     },
     profileTitle: '4 Boyutlu Hissiyat Profili',
     profileNote: 'Tek bir yapay duygu puanı yerine çok etiketli 4 boyutlu profil (bir paylaşım birden fazla boyuta girebilir).',
-    neutralLabel: 'Nötr / Haber & Bilgi Aktarımı',
-    neutralNote: 'Açık bir deneyim, soru, eleştiri veya övgü kalıbı taşımayan doğrudan haber/bilgi paylaşımları.',
+    neutralLabel: 'Nötr / Bilgi Paylaşımı',
+    neutralNote: 'Açık bir deneyim, soru, eleştiri veya övgü taşımayan sade insan gözlem ve bilgi paylaşımları (haber botları N dışında tutulur).',
+    funnel: {
+      title: 'İnsan Söylemi Süzgeci',
+      scanned: '{count} gönderi tarandı',
+      newsFiltered: '{count} haber/bot ayıklandı',
+      irrelevantFiltered: '{count} ilgisiz/dil dışı elendi',
+      humanKept: 'N = {count} gerçek insan yorumu',
+      neuralDetail: 'Katman 1 (deterministik): {det} · Katman 2 (Qwen2.5): {neural}',
+      lowSampleTitle: 'Düşük gerçek insan yorumu örneklemi',
+      lowSampleBody: 'Kamuya açık akışlarda bu konu ağırlıklı olarak haber portalları, skor botları veya ajans başlıklarıyla yer alıyor ({news} otomatik/haber paylaşımı elendi; N = {human} gerçek insan yorumu kaldı). Haber gelişmeleri için AI Olay Dedektifi sekmesine geçebilir veya farklı bir dil/anahtar sözcük deneyebilirsiniz.',
+    },
     dimensions: {
       experience: {label: 'Deneyim & Gözlem', note: 'İlk elden kullanım, saha/yarış/gündelik gözlem ve yaşanan tecrübe anlatımları'},
       need_question: {label: 'İhtiyaç & Bilgi Arayışı', note: 'Sorular, merak, öneri/rehber beklentileri ve bilgi arayışı'},
@@ -229,8 +258,18 @@ export const liveDiscourseCopy = {
     },
     profileTitle: '4-Dimension Hissiyat Profile',
     profileNote: 'Multi-label 4-dimension profile instead of a single synthetic sentiment score (one post can match multiple dimensions).',
-    neutralLabel: 'Neutral / News & Factual Sharing',
-    neutralNote: 'Purely factual headlines or informational statements without explicit experience, inquiry, critique, or praise cues.',
+    neutralLabel: 'Neutral / Factual Remark',
+    neutralNote: 'Plain human observations or informational remarks without explicit experience, inquiry, critique, or praise (news wires and bots are excluded from N).',
+    funnel: {
+      title: 'Human-Only Discourse Funnel',
+      scanned: '{count} posts scanned',
+      newsFiltered: '{count} news/bots filtered',
+      irrelevantFiltered: '{count} off-topic/non-target excluded',
+      humanKept: 'N = {count} authentic human posts',
+      neuralDetail: 'Layer 1 (deterministic): {det} · Layer 2 (Qwen2.5): {neural}',
+      lowSampleTitle: 'Low authentic human commentary sample',
+      lowSampleBody: 'Public feeds for this topic are currently dominated by news portals, match bots, or wire headlines ({news} automated/news posts filtered out; N = {human} human comments remained). Check AI Event Detective for dated news coverage, or try switching language/keywords.',
+    },
     dimensions: {
       experience: {label: 'Experience & Observation', note: 'First-hand usage, live observation, or lived experience accounts'},
       need_question: {label: 'Need & Question', note: 'Questions, curiosity, advice requests, and information seeking'},

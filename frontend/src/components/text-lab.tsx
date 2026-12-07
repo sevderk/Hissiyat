@@ -4,6 +4,7 @@ import {useRef, useState, type DragEvent, type FormEvent} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {liveDiscourseCopy, type HissiyatDimensionId} from '@/lib/live-discourse';
+import type {NlpEngineOption} from '@/lib/nlp-telemetry';
 import {
   FLOW_CHART_VIEWBOX,
   FLOW_DIMENSION_META,
@@ -18,6 +19,7 @@ import {
 } from '@/lib/text-lab';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type Run} from '@/lib/research-workspace';
 import {useRegisterDiscourseBrief} from './export-toolbar';
+import {NlpEngineSelector, NlpTelemetryBadge} from './nlp-telemetry';
 import {ResearchResultLayout} from './research-result-layout';
 
 type TextLabTab = 'overview' | 'themes' | 'segments';
@@ -43,6 +45,7 @@ export function TextLabForm() {
   const [title, setTitle] = useState('');
   const [language, setLanguage] = useState<'auto' | 'tr' | 'en'>('auto');
   const [segmentation, setSegmentation] = useState<'auto' | 'article' | 'corpus'>('auto');
+  const [nlpEngine, setNlpEngine] = useState<NlpEngineOption>('auto');
   const [csvColumn, setCsvColumn] = useState('');
   const [pastedText, setPastedText] = useState('');
   const [fileName, setFileName] = useState<string | null>(null);
@@ -110,6 +113,7 @@ export function TextLabForm() {
       const payload: Record<string, unknown> = {
         language,
         segmentation,
+        nlp_engine: nlpEngine,
         ...(title.trim() ? {title: title.trim()} : {}),
         ...(fileBase64
           ? {file_base64: fileBase64, file_name: fileName ?? 'upload.txt', ...(isCsv && csvColumn.trim() ? {csv_column: csvColumn.trim()} : {})}
@@ -118,7 +122,7 @@ export function TextLabForm() {
       const run = await workspaceRequest<Run>('runs/text-lab', {
         method: 'POST',
         data: payload,
-        signal: AbortSignal.timeout(34000),
+        signal: AbortSignal.timeout(62000),
       });
       router.push('/results/' + run.id);
     } catch (failure) {
@@ -256,6 +260,13 @@ export function TextLabForm() {
             />
           </label>
 
+          <NlpEngineSelector
+            id="text-lab-nlp-engine"
+            value={nlpEngine}
+            onChange={setNlpEngine}
+            disabled={busy}
+          />
+
           <div className="studio-form-footer">
             <button id="text-lab-submit" type="submit" className="entry-action">
               {copy.runButton}
@@ -389,16 +400,19 @@ export function TextLabResultView({
         </>
       }
     >
-      {/* Top Badges & 5 Executive KPI Cards */}
+      {/* Top Badges, NLP Telemetry & 5 Executive KPI Cards */}
       <div className="text-lab-badges-row">
         <span className="pill-badge">{copy.formatLabels[data.input_mode]}</span>
         <span className="pill-badge">{copy.segLabels[data.segmentation]}</span>
-        <span className="pill-badge is-engine" data-testid="text-lab-engine-badge">
-          {uiLocale === 'tr' ? data.model_label_tr : data.model_label_en}
-        </span>
+        {!data.nlp_telemetry && (
+          <span className="pill-badge is-engine" data-testid="text-lab-engine-badge">
+            {uiLocale === 'tr' ? data.model_label_tr : data.model_label_en}
+          </span>
+        )}
         {data.csv_column && <span className="pill-badge">CSV: {data.csv_column}</span>}
         {data.truncated && <span className="pill-badge is-warn">{copy.truncatedNote}</span>}
       </div>
+      {data.nlp_telemetry && <NlpTelemetryBadge telemetry={data.nlp_telemetry} />}
 
       <dl className="unified-kpi-strip text-lab-kpi-strip" data-testid="text-lab-kpis">
         <div className="unified-kpi-card">

@@ -15,6 +15,7 @@ import unicodedata
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from app.core.cross_study import TRENDS_API, compare_wiki_trends
+from app.core.hybrid_nlp import NlpEngineRequest
 from app.core.live_discourse import collect_live_discourse
 from app.core.research import ResearchError
 from app.core.series_analysis import analyze_series
@@ -33,6 +34,7 @@ DiscourseSourceLiteral = Literal["bluesky", "mastodon", "lemmy", "hackernews", "
 DEFAULT_DISCOURSE_SOURCES: tuple[DiscourseSourceLiteral, ...] = ("bluesky", "mastodon", "lemmy", "hackernews")
 WINDOW_DAYS = {"30d": 30, "60d": 60, "90d": 90}
 DEFAULT_UNIFIED_DEADLINE_SECONDS = 22.0
+DEFAULT_UNIFIED_GPU_DEADLINE_SECONDS = 44.0
 
 
 def _clean_topic(value: str) -> str:
@@ -59,6 +61,7 @@ class Unified360Scope(BaseModel):
         min_length=1,
         max_length=5,
     )
+    nlp_engine: Literal["auto", "hybrid_gpu", "lexical"] = "auto"
     question: str | None = Field(default=None, min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
 
     @field_validator("topic")
@@ -202,7 +205,13 @@ def _default_trends_runner(
         return {"status": "unavailable", "data": None, "error": "provider_unavailable"}
 
 
-def _default_discourse_runner(scope: Unified360Scope, *, deadline_seconds: float = 14.0) -> dict:
+def _default_discourse_runner(
+    scope: Unified360Scope,
+    *,
+    deadline_seconds: float = 14.0,
+    configured_nlp_mode: NlpEngineRequest | None = None,
+    without_model_mode: bool = False,
+) -> dict:
     try:
         data = collect_live_discourse(
             scope.topic,
@@ -210,6 +219,9 @@ def _default_discourse_runner(scope: Unified360Scope, *, deadline_seconds: float
             list(scope.discourse_sources),
             wiki_title=scope.wiki_article or scope.topic,
             deadline_seconds=deadline_seconds,
+            nlp_engine=scope.nlp_engine,
+            configured_nlp_mode=configured_nlp_mode,
+            without_model_mode=without_model_mode,
         )
         status = "ok" if int(data.get("sample_size") or 0) > 0 else "empty"
         return {"status": status, "data": data, "error": None}
@@ -292,14 +304,32 @@ def run_unified_360(
     wiki_runner=None,
     trends_runner=None,
     discourse_runner=None,
-    deadline_seconds: float = DEFAULT_UNIFIED_DEADLINE_SECONDS,
+    deadline_seconds: float | None = None,
+    configured_nlp_mode: NlpEngineRequest | None = None,
+    without_model_mode: bool = False,
 ) -> dict:
     """Execute Wikipedia, Live Google Trends, and Live Discourse in parallel with strict wall-clock deadline."""
-    budget = max(0.05, float(deadline_seconds))
-    sub_discourse_budget = min(14.0, max(0.2, budget * 0.7))
+    if deadline_seconds is None:
+        gpu_active = (
+            not without_model_mode
+            and scope.nlp_engine != "lexical"
+            and (configured_nlp_mode in ("hybrid_gpu", "auto") or scope.nlp_engine == "hybrid_gpu")
+        )
+        effective_deadline = DEFAULT_UNIFIED_GPU_DEADLINE_SECONDS if gpu_active else DEFAULT_UNIFIED_DEADLINE_SECONDS
+    else:
+        effective_deadline = float(deadline_seconds)
+    budget = max(0.05, effective_deadline)
+    sub_discourse_budget = min(14.0, max(0.2, budget * 0.65))
     w_fn = wiki_runner or _default_wiki_runner
     t_fn = trends_runner or (lambda s: _default_trends_runner(s, trends_key=trends_key, fixture_transport=fixture_transport))
-    d_fn = discourse_runner or (lambda s: _default_discourse_runner(s, deadline_seconds=sub_discourse_budget))
+    d_fn = discourse_runner or (
+        lambda s: _default_discourse_runner(
+            s,
+            deadline_seconds=sub_discourse_budget,
+            configured_nlp_mode=configured_nlp_mode,
+            without_model_mode=without_model_mode,
+        )
+    )
 
     def _safe_call(fn, fallback_error: str):
         try:

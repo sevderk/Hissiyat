@@ -271,7 +271,7 @@ def test_text_lab_api_routes_brief_and_snapshot_privacy(monkeypatch):
 
     caps = client.get("/api/v1/local/workspace/capabilities", headers=headers)
     assert caps.status_code == 200
-    assert caps.json()["workspace_protocol"] == "research-workspace-v13"
+    assert caps.json()["workspace_protocol"] == "research-workspace-v14"
 
     resp = client.post(
         "/api/v1/local/workspace/runs/text-lab",

@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     google_trends_summary_contract: SecretStr | None = Field(default=None, repr=False)
     gemini_api_key: SecretStr | None = Field(default=None, repr=False)
     gemini_model: str = "gemini-2.5-flash"
+    nlp_engine: Literal["auto", "hybrid_gpu", "lexical"] = "lexical"
+    hybrid_model_id: str = "Qwen/Qwen2.5-3B-Instruct"
     local_analysis_model_dir: Path | None = Field(default=None, repr=False)
     local_polis_directory: Path | None = Field(default=None, repr=False)
 

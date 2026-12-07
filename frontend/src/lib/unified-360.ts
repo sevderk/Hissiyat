@@ -1,4 +1,5 @@
 import type {DiscourseSourceId, LiveDiscourseResult} from './live-discourse.ts';
+import type {NlpEngineOption} from './nlp-telemetry.ts';
 import type {PeakLag, SeriesAnomaly, SeriesDivergence, SeriesSummary} from './series-analysis.ts';
 import type {WikiPageviewResult} from './wiki-pageviews.ts';
 
@@ -14,6 +15,7 @@ export type Unified360Scope = {
   start?: string | null;
   end?: string | null;
   discourse_sources: DiscourseSourceId[];
+  nlp_engine?: NlpEngineOption;
   question?: string | null;
 };
 

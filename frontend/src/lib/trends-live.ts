@@ -132,11 +132,20 @@ export function liveTrendsMonthError(start: string, end: string, now = new Date(
   return null;
 }
 
+const DETERMINISTIC_REGION_OVERRIDES: Record<string, {tr: string; en: string}> = {
+  CQ: {tr: 'Sark', en: 'Sark'},
+};
+
 export function formatTrendsGeography(code: string, locale: 'tr' | 'en') {
   if (code === 'worldwide') return locale === 'tr' ? 'Dünya geneli' : 'Worldwide';
+  const base = code.split('-')[0];
+  const override = DETERMINISTIC_REGION_OVERRIDES[base];
+  if (override) {
+    const label = override[locale];
+    return code.includes('-') ? `${label} (${code})` : label;
+  }
   try {
     const names = new Intl.DisplayNames(locale, {type: 'region'});
-    const base = code.split('-')[0];
     const label = names.of(base) ?? code;
     return code.includes('-') ? `${label} (${code})` : label;
   } catch {

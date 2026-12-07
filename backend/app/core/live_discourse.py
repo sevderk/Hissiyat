@@ -13,6 +13,7 @@ import warnings
 
 from app.core.event_analyst import AnalystError, EventAnalystProvider, sanitize_detail
 from app.core.expression_signals import classify_hissiyat_dimensions, hissiyat_profile
+from app.core.hybrid_nlp import NlpEngineRequest, classify_hissiyat_batch, configured_nlp_engine_mode
 from app.core.pii_scrub import redact_author, scrub_pii
 from app.core.research import (
     LEMMY_SEARCH_ENDPOINT,
@@ -39,7 +40,9 @@ MASTODON_INSTANCES = ("https://mastodon.social", "https://mastodon.online")
 HN_SEARCH_BY_DATE_ENDPOINT = "https://hn.algolia.com/api/v1/search_by_date"
 HN_SEARCH_ENDPOINT = "https://hn.algolia.com/api/v1/search"
 
-DEFAULT_MAX_PER_SOURCE = 40
+DEFAULT_MAX_PER_SOURCE = 60
+BSKY_MAX_RAW_POSTS = 160
+BSKY_MAX_PAGES = 3
 MAX_EXCERPTS = 25
 MAX_EDITORIAL_EXCERPTS = 10
 EXCERPT_MAX_CHARS = 280
@@ -52,19 +55,31 @@ _DISCOURSE_CACHE: dict[tuple[str, str, tuple[str, ...], str], tuple[float, dict]
 _TR_EXCLUSIVE_CHARS = frozenset("ğĞıİşŞ")
 _TR_ALL_DIACRITICS = frozenset("çğışöüÇĞİŞÖÜ")
 _GERMAN_CHARS = frozenset("ßäÄ")
+# Vietnamese-exclusive letters & tone-marked vowels (never appear in Turkish or English).
+_VIETNAMESE_CHARS_RE = re.compile(
+    r"[ăđơưĂĐƠƯảãạắằẳẵặấầẩẫậẻẽẹếềểễệỉĩịỏõọốồổỗộớờởỡợủũụứừửữựỷỹỵ]"
+)
+_FOREIGN_SIGNATURE_WORDS = frozenset({
+    "con", "del", "los", "las", "para", "por", "decimos", "también", "tambien",
+    "pero", "muy", "sobre", "según", "segun", "ingles", "inglés", "porque",
+    "les", "des", "dans", "pour", "avec", "mais", "sont", "cette", "não", "della",
+})
 
 _TR_WORDS = frozenset({
-    "ve", "bir", "bu", "için", "ile", "ama", "fakat", "ancak", "çok", "daha", "gibi", "olarak",
-    "kadar", "değil", "var", "yok", "olan", "oldu", "olur", "olmuş", "olduğu", "nasıl", "neden",
-    "niye", "şimdi", "bence", "gerçekten", "arkadaşlar", "türkiye", "istanbul", "ankara", "izmir",
-    "evet", "hayır", "artık", "benim", "bizim", "onun", "bunlar", "şöyle", "böyle", "sonra", "önce",
-    "üzerine", "göre", "karşı", "çünkü", "zaten", "sadece", "hem", "veya", "yine", "bile", "her",
-    "hiç", "tüm", "bütün", "kendi", "arasında", "hakkında", "tarafından", "bugün", "yarın", "dün",
-    "güzel", "iyi", "kötü", "büyük", "küçük", "yeni", "eski", "insan", "insanlar", "ülke", "şehir",
+    "ve", "bir", "bu", "için", "icin", "ile", "ama", "fakat", "ancak", "çok", "cok", "daha", "gibi", "olarak",
+    "kadar", "değil", "degil", "var", "yok", "olan", "oldu", "olur", "olmuş", "olduğu", "nasıl", "nasil", "neden",
+    "niye", "şimdi", "simdi", "bence", "gerçekten", "gercekten", "arkadaşlar", "türkiye", "turkiye", "istanbul",
+    "ankara", "izmir", "evet", "hayır", "artık", "artik", "benim", "bizim", "onun", "bunlar", "şöyle", "böyle",
+    "sonra", "önce", "üzerine", "göre", "karşı", "çünkü", "cunku", "zaten", "sadece", "hem", "veya", "yine",
+    "bile", "her", "hiç", "hic", "tüm", "bütün", "kendi", "arasında", "hakkında", "tarafından", "bugün", "bugun",
+    "yarın", "dün", "güzel", "guzel", "iyi", "kötü", "kotu", "büyük", "küçük", "yeni", "eski", "insan", "insanlar",
+    "ülke", "şehir", "harika", "efsane", "helal", "olsun", "mutlu", "oyuncu", "yetenek", "maç", "mac", "gol",
+    "asist", "bambaşka", "bambaska", "keşke", "keske", "valla", "vallahi", "abi", "hocam", "hoca", "takım",
+    "takim", "oynadı", "oynadi", "oynuyor", "müthiş", "muthis", "süper", "bravo", "tebrikler", "kral", "sanki",
 })
 _TR_SUFFIX_RE = re.compile(
-    r"(?:iyor\w*|acak\w*|ecek\w*|dığını|diğini|duğunu|düğünü|ması\b|mesi\b|lardan\b|lerden\b|"
-    r"ların\b|lerin\b|daki\b|deki\b|taki\b|teki\b|mıyorum|miyorum|mıyor|miyor)\b"
+    r"(?:[iıuü]yor\w*|acak\w*|ecek\w*|dığını|diğini|duğunu|düğünü|ması\b|mesi\b|lardan\b|lerden\b|"
+    r"ların\b|lerin\b|daki\b|deki\b|taki\b|teki\b|mıyorum|miyorum|mıyor|miyor|yorum\b|yoruz\b)\b"
 )
 
 _EN_WORDS = frozenset({
@@ -85,7 +100,9 @@ _OTHER_EURO_WORDS = frozenset({
     # French
     "les", "des", "est", "dans", "pour", "pas", "que", "sur", "avec", "plus", "mais", "sont", "cette", "aux", "une",
     # Spanish / Portuguese / Italian
-    "los", "las", "del", "por", "con", "una", "para", "como", "pero", "más", "esta", "este", "son", "está", "não", "che", "della",
+    "los", "las", "del", "por", "con", "una", "para", "como", "pero", "más", "esta", "este",
+    "son", "está", "não", "che", "della", "decimos", "también", "tambien", "muy", "sobre",
+    "según", "segun", "ingles", "inglés", "porque", "cuando", "donde", "mejor", "partido",
 })
 
 
@@ -103,13 +120,18 @@ def detect_language(text: str) -> Literal["tr", "en", "other", "unknown"]:
     """Strict Turkish vs English vs foreign-language classifier."""
     if not text:
         return "unknown"
-    if any(ch in _GERMAN_CHARS for ch in text):
+    if any(ch in _GERMAN_CHARS for ch in text) or _VIETNAMESE_CHARS_RE.search(text):
         return "other"
 
     tr_exclusive = sum(1 for ch in text if ch in _TR_EXCLUSIVE_CHARS)
     tr_diacritics = sum(1 for ch in text if ch in _TR_ALL_DIACRITICS)
     tokens = _tokenize_lower(text)
     token_set = set(tokens)
+
+    # Clear Spanish / French / Portuguese function-word signature (>= 2 hits) rejects foreign leaks
+    # even when mixed with English words (e.g., "Con Vinícius Júnior... en ingles le decimos...").
+    if tr_exclusive == 0 and len(token_set & _FOREIGN_SIGNATURE_WORDS) >= 2:
+        return "other"
 
     tr_word_hits = len(token_set & _TR_WORDS)
     tr_suffix_hits = len(_TR_SUFFIX_RE.findall(text.replace("İ", "i").replace("I", "ı").lower()))
@@ -149,10 +171,15 @@ def matches_study_language(
     if detected in ("other", "tr" if target_language == "en" else "en"):
         return False
     # `detected == "unknown"` (very short snippet with no strong stopwords):
-    # For Turkish, require explicit `tr` declaration AND zero foreign/English prepositions; never admit bare ASCII headlines.
+    # For Turkish, accept explicit `tr` declaration when diacritics exist OR zero foreign/English stopwords appear.
     decl = (declared_language or "").lower().split("-")[0]
     if target_language == "tr":
-        return decl == "tr" and any(ch in _TR_ALL_DIACRITICS for ch in text)
+        if decl != "tr":
+            return False
+        if any(ch in _TR_ALL_DIACRITICS for ch in text):
+            return True
+        tokens = set(_tokenize_lower(text))
+        return not (tokens & (_EN_WORDS | _OTHER_EURO_WORDS))
     # For English, accept explicit `en` declaration when pure Latin without Turkish/German characters.
     return decl == "en" and not any(ch in _TR_EXCLUSIVE_CHARS or ch in _GERMAN_CHARS for ch in text)
 
@@ -175,12 +202,15 @@ _AD_OR_BOT_RE = re.compile(
     r"\bdetaylı\s+bilgi\s+ve\s+(?:sipariş|fiyat|rezervasyon)\b|\bwhatsapp\s*(?:hattı|sipariş|iletisim|iletişim)\b|"
     r"\b(?:click|tap)\s+(?:below|here|the link)\b|\blink\s+in\s+bio\b|\bdm\s+for\s+(?:price|promo|collab)\b|"
     r"\bdiscount\s+code\b|\bpromo\s+code\b|\bbuy\s+now\b|"
-    # Automated trend-scraper / SEO / RSS news-wire bot posts
+    # Automated trend-scraper / SEO / RSS news-wire, gambling & cross-posting bot services
     r"#trends?\s+today\s+for\b|\btrending\s+now\s+in\b|\btop\s+\d+\s+trends\b|"
     r"\bdetaylar\s+(?:sitede|haberimizde|linkte|biyografide|bio['’]?da)\b|"
     r"\bhaberin\s+devam[ıi]\s*(?:sitede|linkte|için|icin)?\b|\bdevam[ıi]\s+sitede\b|"
     r"(?:^|\s)#(?:t[üu]rk[çc]ehaber|sondakikahaber|haberbot|rssbot|newsbot)\b|"
-    r"\bread\s+more\s+at\b|\bfull\s+story\s+(?:here|at)\b"
+    r"\bread\s+more\s+at\b|\bfull\s+story\s+(?:here|at)\b|"
+    r"utm_source=(?:dlvr\.it|ifttt|zapier|hootsuite|buffer|rss)\b|\bdlvr\.it\b|"
+    r"utm_medium=mastodon\b|\b(?:via|powered\s+by)\s+(?:dlvr\.it|ifttt|zapier)\b|"
+    r"\bw88(?:\s+dark)?\b|\b1xbet\b|\bbet365\b|\bcasino\b|\bslots?\b|\bcanl[ıi]\s+bahis\b"
     r")",
     re.IGNORECASE | re.UNICODE,
 )
@@ -188,6 +218,329 @@ _FORMATION_RE = re.compile(r"\(\s*[345]-[1-5]-[1-5](?:-[1-3])?\s*\)")
 _LINEUP_SLOT_RE = re.compile(r"(?:^|\s)(?:[1-9]|1[01])[-.)]\s*[^\s\d]{2,}")
 _INLINE_HASHTAG_RE = re.compile(r"#[\wçğıöşüÇĞİŞÖÜ]+", re.UNICODE)
 _URL_FRAGMENT_TOKENS = frozenset({"http", "https", "www", "com", "org", "net", "html", "amp", "utm", "href"})
+
+_FOLD_MAP = str.maketrans({
+    "ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u",
+    "â": "a", "î": "i", "û": "u",
+})
+
+
+def _fold_tr_ascii(text: str) -> str:
+    return unicodedata.normalize("NFC", text).replace("İ", "i").replace("I", "ı").lower().translate(_FOLD_MAP)
+
+
+# Strict in-RAM news/portal/aggregator/bot account gate (inspected transiently & discarded before scrub).
+# Intentionally excludes generic fan words (spor, futbol, sports, football, official) so real fans survive.
+_NEWS_BOT_EXACT_TOKENS = frozenset({
+    "haber", "haberler", "haberleri", "news", "gazete", "gazetesi", "ajans", "ajansi",
+    "bot", "rss", "feed", "tv", "press", "media", "journal", "times", "daily", "wire",
+    "portal", "desk", "updates", "sofascore", "whoscored", "fotmob", "breaking", "alerts",
+    "sondakika", "breakingnews", "ajansspor", "ntvspor", "trtspor", "stargazete", "fanatik",
+    "fotomaç", "fotomac", "sporx", "mackolik", "marca", "espn", "reuters", "anadoluajansi",
+})
+_NEWS_BOT_COMPOUND_SUFFIX_RE = re.compile(
+    r"(?:^[a-z0-9]{2,}(?:haber|haberler|haberleri|news|gazete|gazetesi|ajans|bot|rss|feed|"
+    r"press|media|times|daily|wire|portal|desk|updates|alerts|sofascore|tv)$|"
+    r"^(?:haber|news|gazete|ajans|breaking|sofascore|rss|feed)[a-z0-9]{2,}$)"
+)
+
+
+def is_news_or_bot_account(*identifiers: str | None, is_bot_flag: bool = False) -> bool:
+    """Transiently inspect author handle/display name in RAM to reject news portals & bots.
+
+    Privacy invariant: inputs are never stored, logged, returned, or exported.
+    """
+    if is_bot_flag:
+        return True
+    for raw in identifiers:
+        if not raw or not isinstance(raw, str):
+            continue
+        folded = _fold_tr_ascii(raw)
+        # Strip common social host suffixes (bsky.social, mastodon.social, etc.) before inspecting.
+        primary = re.sub(r"\.(?:bsky\.social|mastodon\.\w+|social|online|world|app|com|org|net|tr)\b", "", folded)
+        tokens = [t for t in re.split(r"[^a-z0-9]+", primary) if t]
+        for tok in tokens:
+            if tok in _NEWS_BOT_EXACT_TOKENS:
+                return True
+            if _NEWS_BOT_COMPOUND_SUFFIX_RE.match(tok):
+                return True
+    return False
+
+
+_FIRST_PERSON_HUMAN_RE = re.compile(
+    r"\b(?:"
+    # Turkish 1st-person opinion / viewing / emotion verbs, pronouns & fan voice
+    r"ben\b|bence\b|benim\b|bana\b|biz\b|bizce\b|bizim\b|"
+    r"izliyorum|izledim|izledik|gordum|gorduk|dusunu\w*|sanmiyorum|saniyorum|"
+    r"bayildim|sevindim|uzuldum|begendim|begeniyorum|destekliyorum|korkuyorum|"
+    r"inaniyorum|inanamiyorum|hissediyorum|istiyorum|bekliyorum|biliyorum|bilmiyorum|"
+    r"edebildigimizi|dusunmuyorum|bizzat|sahsen|keske\b|yaa+\b|valla\w*|harbiden\b|"
+    r"helal\b|efsane\b|harika\b|muhtesem\b|muthis\b|bravo\b|"
+    # English 1st-person commentary & expressive human slang (never match Turkish apostrophe suffixes like Güler'i)
+    r"(?<!['’])\bi\b|(?<!['’])\bi'(?:m|ve|d|ll)\b|my\b|me\b|we\b|we're\b|our\b|"
+    r"honestly\b|personally\b|imo\b|imho\b|ngl\b|tbh\b|bro\b|man\b|omg\b|wtf\b|na+h+\b|"
+    r"love\b|loved\b|hate\b|hated\b|wish\b|hope\b|think\b|thought\b|feel\b|felt\b|unreal\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_NEWS_URL_PATH_RE = re.compile(
+    r"(?:/(?:haber|haberler|spor|futbol|news|sport|sports|football|soccer|article|articles|"
+    r"story|stories|match|live|202\d/\d{2})/|"
+    r"(?:reuters|bbc|espn|marca|as\.com|goal\.com|theathletic|skysports|guardian|"
+    r"ntvspor|fanatik|fotomac|sporx|hurriyet|milliyet|sabah|sozcu|stargazete|cumhuriyet|"
+    r"haberturk|cnnturk|trthaber|trtspor|aa\.com\.tr|beinsports|sofascore|fotmob|whoscored)\.)",
+    re.IGNORECASE,
+)
+
+_LINK_DROP_BOILERPLATE_RE = re.compile(
+    r"(?:"
+    r"\b(?:read|more\s+on\s+[a-z0-9._-]+|daha\s+fazlas[ıi]|detaylar|devam[ıi]|source|via)\s*:|"
+    r"\bmore\s+at\s+the\s+link\b|\bfull\s+(?:story|report|article)\b|\blink\s+in\s+(?:bio|thread)\b"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _extract_bluesky_external_uri(post: dict) -> str | None:
+    """Return external link-card URI transiently in RAM (never stored or returned)."""
+    if not isinstance(post, dict):
+        return None
+    for container in (post.get("embed"), (post.get("record") or {}).get("embed")):
+        if not isinstance(container, dict):
+            continue
+        etype = str(container.get("$type") or "")
+        if "embed.external" in etype:
+            ext = container.get("external")
+            if isinstance(ext, dict) and isinstance(ext.get("uri"), str):
+                return ext["uri"]
+        if "recordWithMedia" in etype:
+            media = container.get("media")
+            if isinstance(media, dict) and "embed.external" in str(media.get("$type") or ""):
+                ext = media.get("external")
+                if isinstance(ext, dict) and isinstance(ext.get("uri"), str):
+                    return ext["uri"]
+    return None
+
+
+def _is_bluesky_link_card_news_drop(post: dict, raw_text: str, cleaned_text: str) -> bool:
+    """Exclude pure link-drop news cards lacking genuine first-person commentary."""
+    uri = _extract_bluesky_external_uri(post)
+    if not uri:
+        return False
+    folded = _fold_tr_ascii(cleaned_text)
+    if _FIRST_PERSON_HUMAN_RE.search(folded):
+        return False
+    # Pure link-card shares with boilerplate or known news-portal URLs are news drops.
+    if _LINK_DROP_BOILERPLATE_RE.search(raw_text) or _LINK_DROP_BOILERPLATE_RE.search(cleaned_text):
+        return True
+    if _NEWS_URL_PATH_RE.search(uri):
+        return True
+    return False
+
+
+def _is_passing_analogy_only(phrase_pat: str, t_folded: str) -> bool:
+    """Return True if the topic only appears inside a passing analogy or pet/musical namesake anecdote."""
+    analogy_pat = (
+        r"\b(?:(?:robotic|ai|digital|modern|local|human)\s+)?equivalent\s+of\s+(?:a|an)\s+"
+        + phrase_pat
+    )
+    pet_or_namesake_pat = (
+        r"\b(?:dog|cat|puppy|kitten|pet|horse|hamster|parrot|goldfish|turtle)\s+(?:is\s+)?(?:called|named)\s+"
+        + phrase_pat
+        + r"|\bnamed\s+(?:my|our|his|her|their|the)\s+(?:dog|cat|puppy|kitten|pet|horse)\s+"
+        + phrase_pat
+        + r"|\bnamed\s+after\s+(?:the\s+musical\b(?:[^\n.!?;]{0,50}"
+        + phrase_pat
+        + r")?|[^\n.!?;]{0,60}"
+        + phrase_pat
+        + r")"
+    )
+    matched_any = False
+    stripped = t_folded
+    for pat in (analogy_pat, pet_or_namesake_pat):
+        if re.search(pat, stripped):
+            matched_any = True
+            stripped = re.sub(pat, " ", stripped)
+    if not matched_any:
+        return False
+    return not bool(re.search(phrase_pat, stripped))
+
+
+def matches_query_relevance(query: str, text: str) -> bool:
+    """Enforce strict adjacent phrase match for multi-word queries (allowing TR suffixes/apostrophes)."""
+    q_folded = _fold_tr_ascii(query)
+    q_words = [w for w in re.findall(r"[a-z0-9]+", q_folded) if len(w) >= 2]
+    if not q_words:
+        return True
+    t_folded = _fold_tr_ascii(text)
+    if len(q_words) >= 2:
+        # Adjacent phrase allowing spaces, punctuation, apostrophes, or Turkish case suffixes on final word.
+        phrase_pat = r"\b" + r"[\s'’.\-_]+".join(re.escape(w) for w in q_words) + r"[a-z0-9]*\b"
+        if re.search(phrase_pat, t_folded):
+            return not _is_passing_analogy_only(phrase_pat, t_folded)
+        # Also allow compact hashtag form like #ardaguler.
+        compact = "".join(q_words)
+        if len(compact) >= 5 and re.search(rf"(?:^|[^a-z0-9])#?{re.escape(compact)}[a-z0-9]*\b", t_folded):
+            return True
+        return False
+    # Single-word query: require whole-word stem match.
+    single_pat = rf"\b{re.escape(q_words[0])}[a-z0-9]*\b"
+    if re.search(single_pat, t_folded):
+        return not _is_passing_analogy_only(single_pat, t_folded)
+    return False
+
+
+_MINUTE_STAMP_RE = re.compile(r"\b\d{1,3}(?:\+\d{1,2})?['’](?:\s|$|[.,)\-])")
+_SCORELINE_RE = re.compile(r"\b\d{1,2}\s*[-–:]\s*\d{1,2}\b")
+_FLAG_PREFIX_RE = re.compile(r"^\s*(?:[🚨⚡📊📈🏁⚽🏎📰•▪]\ufe0f?\s*)*[\U0001F1E6-\U0001F1FF]{2}\s+")
+_FLAG_ANY_RE = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
+_STAT_MILESTONE_WIRE_RE = re.compile(
+    r"(?:\bin\s+20\d{2},?\s+.{2,80}\bbecame\s+the\s+(?:only|first|youngest)\b|"
+    r"\b(?:only|first|youngest)\s+(?:driver|player|rookie|athlete)\s+(?:in\s+history|ever|since\s+\d{4}|to\s+(?:win|score|finish|lead))\b)",
+    re.IGNORECASE,
+)
+_NEWS_DIGEST_PUBLISHER_RE = re.compile(
+    r"\b(?:daily\s+mail|huffpost(?:\s+uk|\s+us)?|bbc\s+sport|bbc\s+news|sky\s+sports?|the\s+guardian|"
+    r"the\s+telegraph|the\s+times|the\s+sun|express|mirror|independent|espn|reuters|associated\s+press|"
+    r"autosport|motorsport(?:\.com)?|planetf1|racefans|the\s+race|marca|diario\s+as|gazzetta|l['’]equipe|"
+    r"cnn|fox\s+news|nbc\s+news|new\s+york\s+times|washington\s+post|bloomberg|financial\s+times|"
+    r"hürriyet|milliyet|sabah|sözcü|ntv\s*spor|trt\s*spor|fanatik|fotomaç)\s*:",
+    re.IGNORECASE | re.UNICODE,
+)
+_BRACKET_CLUB_PREFIX_RE = re.compile(r"^\s*\[[A-Z0-9]{2,8}\]\s+")
+_WIRE_DASH_LEAD_RE = re.compile(r"^\s*[A-ZÇĞİÖŞÜ][\w\s.'-]{2,34}\s+[—–]\s+", re.UNICODE)
+# Third-person press-conference / interview quote relay bots
+# (e.g., `1/2 🚨 🇹🇷 José Mourinho: "..."`, `🚨 Fede Valverde: "..."`, `🤍 🐢 Kylian Mbappé on ...: "..."`).
+_PRESS_QUOTE_RELAY_RE = re.compile(
+    r'^\s*(?:[^\w\s]\s*|\d/\d\s*|[\U0001F1E6-\U0001F1FF]{2}\s*)*'
+    r'[A-ZÇĞİÖŞÜ][^\n:]{2,64}:\s*["“«]',
+    re.UNICODE,
+)
+# Journalist / reporter interview-quote relays
+# (e.g., `Asked Lewis Hamilton about his recent trip to Egypt and the Rafah border: "..."`,
+# `I spoke to X about ...: "..."`, `... ile konuştuk: "..."`).
+_REPORTER_INTERVIEW_RELAY_RE = re.compile(
+    r'^\s*(?:[^\w\s]\s*|\d/\d\s*)*'
+    r'(?:'
+    r'(?:(?:i|we)\s+)?(?:asked|spoke\s+(?:to|with)|caught\s+up\s+with|interviewed|chatted\s+with|talked\s+to)\s+'
+    r'[^\n"“«]{2,160}?\b(?:about|on|regarding|after|ahead\s+of)\b[^\n"“«]{0,160}?["“«]'
+    r'|'
+    r'[^\n"“«]{2,80}?\b(?:ile\s+konu[şs]tu[km]?|ile\s+g[öo]r[üu][şs]t[üu][km]?|[\'’]a\s+.{2,60}\bsordu[km]?)\s*:\s*["“«]'
+    r')',
+    re.IGNORECASE | re.UNICODE,
+)
+# News aggregators, press-conference / YouTube / podcast relays & third-person 🗣️ press blurbs.
+_AGGREGATOR_OR_PRESS_RELAY_RE = re.compile(
+    r"(?:"
+    r"^\s*(?:[^\w\s]\s*)*developing\s*[·|:\-–—]|"
+    r"\breported\s+by\s+[^\n]{2,90}?\band\s+\d+\s+more\s+outlets?\b|"
+    r"\blive\s+map\s*:|"
+    r"\bfia\s+drivers['’]?\s+press\s+conference\b|"
+    r"\b(?:pre|post)[- ]?(?:race|match|qualifying)\s+press\s+conference\b|"
+    r"\byoutube\s+video\s+by\b|"
+    r"\breferring\s+to\s+[^\n]{1,90}?\bpodcast\b|"
+    r"^\s*(?:[^\w\s]\s*)*🗣️|"
+    r"\breflects\s+on\s+[^\n]{2,90}?\band\s+remains\s+confident\b|"
+    r"\bon\s+proving\s+(?:his|her|their)\s+doubters\s+wrong\b"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+_MATCH_HEADLINE_SCORE_RE = re.compile(
+    r"(?:^|[\n|·:]\s*)[A-ZÇĞİÖŞÜ][A-Za-zÇĞİÖŞÜçğıöşü\s]{1,22}\s+\d{1,2}\s*[-–]\s*\d{1,2}\s+[A-ZÇĞİÖŞÜ][A-Za-zÇĞİÖŞÜçğıöşü\s]{1,22}(?:\s*$|[\s|·,:–—\-])",
+    re.UNICODE,
+)
+
+_SCORE_TICKER_RE = re.compile(
+    r"(?:"
+    r"\bgo{3,}l\w*|\b(?:ft|ht)\s*[·|:\-]\s*|\bfull\s*time\b|\bhalf\s*time\b|"
+    r"\bsubstitution\s+\d{1,3}|\bkick[- ]?off\b|\bstarting\s+xi\b|"
+    r"\b(?:goal|assist|scored)\s+by\b|\byellow\s+card\b|\bred\s+card\b|"
+    r"\btop\s+rated\s*:|\b(?:sofascore|whoscored|fotmob)\b|"
+    r"\b\d+\s+goals?\s*(?:and|&|\+)\s*\d+\s+assists?\b|"
+    r"\b\d+\s+gol\s*(?:ve|&|\+)\s*\d+\s+asist\b|"
+    r"\breaches\s+\d+\s+g/a\b|\b\d+\s+g/a\b|🅰️|"
+    r"\bin\s+his\s+last\s+\w+\s+.{0,45}\bgames?\s*:|"
+    r"\bscores?\s+stoppage[- ]time\s+winner\b|"
+    r"\bstuns\s+\w+\s+with\s+a\s+(?:rocket|screamer|curler|free[- ]kick|volley|golazo)\b"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_WIRE_AND_JOURNALISM_RE = re.compile(
+    r"(?:"
+    # Syndication & news-wire tags
+    r"(?:^|\s)[|(/-]\s*(?:aa|dha|iha|reuters|afp|ap)\s*[|)/]?\s*$|"
+    r"(?:^|\s)#(?:gununozeti|stargazete|sondakika|haberler|sporhaberleri|futbolhaberleri|breakingnews)\b|"
+    r"\bdaha\s+fazlasi\s*:|\bread\s*:|\bmore\s+on\s+[a-z0-9._-]{2,24}\s*:|\bmore\s+at\s+the\s+link\b|"
+    # Turkish sports journalism, contract announcements & official-account shares
+    r"\bteknik\s+direktoru\b|\bdegerlendirmeler\s+yapti\b|\baciklamalarda\s+bulundu\b|"
+    r"\belestiriler(?:e|ine)\s+yanit\b|\bsebebini\s+acikladi\b|\bdinlendirme\s+plani\b|"
+    r"\bsorular(?:i|ini)?\s+yanitladi\b|\bo\s+soruya\s+(?:yanit|cevap)\b|\bimzaladi\b|"
+    r"\bharekete\s+gecti\b|\btransfer\s+iddiasi\b|\bresmen\s+aciklandi\b|\bkadrodan\s+cikarildi\b|"
+    r"\bilk\s+11['’]?(?:de|i)\s+belli\s+oldu\b|\bkarsilasmasinda\s+sahaya\s+cikti\b|"
+    r"\b(?:krizi|ayrilik|transfer|sok|veda)\s+mi\s*\?|"
+    r"\bresmi\s+hesabindan\b.{0,80}\bpaylasim\w*|"
+    r"\b20\d{2}['’]?(?:ye|ya|e|a)\s+kadar\s+[a-z0-9\s]{2,32}['’]?(?:de|da|te|ta)\s*[!.]?\s*$|"
+    # English sports journalism, wire leads & highlight/article promos
+    r"\bhead\s+coach\s+\w+\s+(?:said|spoke|confirmed|addressed)\b|"
+    r"\baccording\s+to\s+(?:marca|espn|fabrizio|diario|the\s+athletic|reuters|bbc|sky\s+sports)\b|"
+    r"\bhas\s+reportedly\s+(?:agreed|decided|planned|signed)\b|"
+    r"\bofficial\s+(?:statement|document|announcement|fia\s+document)\s*:|"
+    r"\bfull\s+match\s+report\b|\bmatch\s+preview\b|"
+    r"\bmatchups?\s+that\s+decide\s+it\b|\bdeserves\s+its\s+own\s+highlight\s+reel\b|"
+    r"(?:[:\-–—]\s*|\b)ranked\s*$|"
+    r"(?:^|[.!?\n]\s*)thoughts\s*\?\s*$"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_news_or_ticker_post(raw_text: str, cleaned_text: str) -> bool:
+    """Deterministically exclude live score tickers, wire bots, flag-translated headlines, and press journalism."""
+    if not cleaned_text:
+        return True
+    if _SCORE_TICKER_RE.search(raw_text) or _SCORE_TICKER_RE.search(cleaned_text):
+        return True
+    # Minute-stamped goal lists (e.g., 51' ... 65' ... 71') or scoreline + minute ticker
+    minute_stamps = _MINUTE_STAMP_RE.findall(raw_text)
+    if len(minute_stamps) >= 2:
+        return True
+    if len(minute_stamps) >= 1 and _SCORELINE_RE.search(raw_text) and not _FIRST_PERSON_HUMAN_RE.search(_fold_tr_ascii(cleaned_text)):
+        return True
+    # Bracketed club wire prefix, dash-separated match wire header, or press-quote relay bots
+    if _BRACKET_CLUB_PREFIX_RE.search(raw_text) or _WIRE_DASH_LEAD_RE.search(raw_text):
+        return True
+    if _PRESS_QUOTE_RELAY_RE.search(raw_text) or _PRESS_QUOTE_RELAY_RE.search(cleaned_text):
+        return True
+    if _REPORTER_INTERVIEW_RELAY_RE.search(raw_text) or _REPORTER_INTERVIEW_RELAY_RE.search(cleaned_text):
+        return True
+    if _AGGREGATOR_OR_PRESS_RELAY_RE.search(raw_text) or _AGGREGATOR_OR_PRESS_RELAY_RE.search(cleaned_text):
+        return True
+
+    folded_raw = _fold_tr_ascii(raw_text)
+    folded_clean = _fold_tr_ascii(cleaned_text)
+    has_human_voice = bool(_FIRST_PERSON_HUMAN_RE.search(folded_clean))
+
+    # Bare match scoreline headline (e.g., "Elche 2-3 Real Madrid") without personal commentary
+    if _MATCH_HEADLINE_SCORE_RE.search(cleaned_text) and not has_human_voice:
+        return True
+
+    # Multi-article news digest roundups (e.g., "Daily Mail: ... - HuffPost UK: ...")
+    if len(_NEWS_DIGEST_PUBLISHER_RE.findall(raw_text)) >= 2 or len(_NEWS_DIGEST_PUBLISHER_RE.findall(cleaned_text)) >= 2:
+        return True
+
+    # Flag-prefixed machine-translated wire / stat bots (e.g., "^🇹🇷 ...", "^🇮🇹 In 2026, Kimi Antonelli became...")
+    if _FLAG_PREFIX_RE.search(raw_text) and not has_human_voice:
+        return True
+    if _FLAG_ANY_RE.search(raw_text[:28]) and _STAT_MILESTONE_WIRE_RE.search(cleaned_text) and not has_human_voice:
+        return True
+
+    # News-wire syndication & sports-journalism lead patterns (keep if a human quotes with clear 1st-person voice)
+    if _WIRE_AND_JOURNALISM_RE.search(folded_raw) or _WIRE_AND_JOURNALISM_RE.search(folded_clean):
+        if not has_human_voice:
+            return True
+    return False
 
 
 def _is_lineup_dump(text: str) -> bool:
@@ -223,50 +576,118 @@ def collect_bluesky_posts(
     max_items: int = DEFAULT_MAX_PER_SOURCE,
     fetcher=None,
 ) -> dict:
-    """Collect public uncredentialed Bluesky posts via `api.bsky.app` and scrub PII/handles in memory."""
-    limit = max(1, min(60, max_items))
+    """Collect public Bluesky posts with paginated over-fetching and strict Human-Only funnel gates."""
+    limit = max(1, min(80, max_items))
     endpoints = (BSKY_PRIMARY_SEARCH_ENDPOINT,) if fetcher is not None else (
         BSKY_PRIMARY_SEARCH_ENDPOINT,
         BSKY_PUBLIC_FALLBACK_ENDPOINT,
     )
 
-    def _call_endpoint(params: dict) -> list:
+    def _call_page(params: dict) -> tuple[list, str | None]:
         last_err: ResearchError | None = None
         for ep in endpoints:
             try:
                 payload = fetcher(ep, params) if fetcher is not None else fetch_json(ep, params, user_agent=USER_AGENT)
                 posts = payload.get("posts") if isinstance(payload, dict) else None
                 if isinstance(posts, list):
-                    return posts
+                    cursor = payload.get("cursor") if isinstance(payload.get("cursor"), str) else None
+                    return posts, cursor
             except ResearchError as err:
                 last_err = err
                 continue
         if last_err is not None:
             raise last_err
-        return []
+        return [], None
+
+    raw_posts: list[dict] = []
+    seen_uris: set[str] = set()
+    bsky_deadline = time.monotonic() + 6.5
+
+    def _append_unique(batch: list) -> int:
+        added = 0
+        for post in batch:
+            if not isinstance(post, dict):
+                continue
+            uri = post.get("uri")
+            if uri and uri in seen_uris:
+                continue
+            if uri:
+                seen_uris.add(uri)
+            raw_posts.append(post)
+            added += 1
+        return added
 
     try:
-        raw_posts = _call_endpoint({"q": query, "lang": language, "sort": "latest", "limit": limit})
+        cursor: str | None = None
+        for page_idx in range(BSKY_MAX_PAGES):
+            if page_idx > 0 and (not cursor or len(raw_posts) >= BSKY_MAX_RAW_POSTS or time.monotonic() >= bsky_deadline):
+                break
+            params: dict = {"q": query, "lang": language, "sort": "latest", "limit": 100}
+            if cursor:
+                params["cursor"] = cursor
+            try:
+                page_posts, next_cursor = _call_page(params)
+            except ResearchError:
+                # Bluesky public AppView allows unauthenticated page 1 (limit=100) but often
+                # returns HTTP 403 on cursor-paginated page 2+: keep already-fetched posts!
+                if page_idx > 0 and raw_posts:
+                    break
+                raise
+            if not page_posts or _append_unique(page_posts) == 0:
+                break
+            cursor = next_cursor
+            if fetcher is not None and not next_cursor:
+                break
     except ResearchError as err:
         if err.code in ("provider_auth_required", "provider_denied"):
-            return {"items": [], "status": "auth_required", "count": 0, "error": err.code}
+            return {
+                "items": [], "status": "auth_required", "count": 0, "error": err.code,
+                "funnel": {"raw_fetched": 0, "excluded_irrelevant": 0, "excluded_news_bots": 0},
+            }
         raise
 
-    # Supplement with unfiltered search when users omit explicit `langs` tags, gated by `matches_study_language`.
-    if len(raw_posts) < 12:
+    # Fetch top-engaged posts in the target language (no cursor -> works unauthenticated with HTTP 200
+    # and yields much higher authentic human-to-bot density than `latest` alone).
+    if len(raw_posts) < BSKY_MAX_RAW_POSTS and time.monotonic() < bsky_deadline:
+        if fetcher is None or len(raw_posts) < 45:
+            try:
+                top_posts, _ = _call_page({"q": query, "lang": language, "sort": "top", "limit": 100})
+            except ResearchError:
+                top_posts = []
+            _append_unique(top_posts)
+
+    # Supplement within target language FIRST:
+    # For Turkish queries with diacritics (e.g. "Arda Güler"), many Turkish fans write ASCII ("Arda Guler");
+    # fetch ASCII-folded posts WITH explicit lang="tr" before ever touching unfiltered global feeds.
+    ascii_variant = _fold_tr_ascii(query)
+    if language == "tr" and ascii_variant != query.lower() and len(raw_posts) < BSKY_MAX_RAW_POSTS and time.monotonic() < bsky_deadline:
+        if fetcher is None or len(raw_posts) < 45:
+            for sort_mode in ("latest", "top"):
+                if len(raw_posts) >= BSKY_MAX_RAW_POSTS or time.monotonic() >= bsky_deadline:
+                    break
+                try:
+                    extra, _ = _call_page({"q": ascii_variant, "lang": "tr", "sort": sort_mode, "limit": 60})
+                except ResearchError:
+                    extra = []
+                _append_unique(extra)
+                if fetcher is not None:
+                    break
+
+    # Only fall back to unfiltered (no-lang) search when language-scoped pool is critically thin (< 8),
+    # preventing foreign-language posts (Spanish, Vietnamese, etc.) from flooding TR or EN studies.
+    if len(raw_posts) < 8 and time.monotonic() < bsky_deadline:
         try:
-            extra = _call_endpoint({"q": query, "sort": "latest", "limit": limit})
+            extra, _ = _call_page({"q": query, "sort": "latest", "limit": 40})
         except ResearchError:
             extra = []
-        seen_uris = {p.get("uri") for p in raw_posts if isinstance(p, dict)}
-        for post in extra:
-            if not isinstance(post, dict) or post.get("uri") in seen_uris:
-                continue
-            raw_posts.append(post)
-            seen_uris.add(post.get("uri"))
+        _append_unique(extra)
 
     items: list[dict] = []
     seen_fp: set[str] = set()
+    raw_fetched = 0
+    excluded_irrelevant = 0
+    excluded_news_bots = 0
+
     for post in raw_posts:
         if len(items) >= limit:
             break
@@ -275,16 +696,37 @@ def collect_bluesky_posts(
         record = normalize_post(post)
         if record is None:
             continue
+        raw_fetched += 1
+
+        # Transient pre-scrub author check in RAM ONLY — author strings are discarded immediately after scrub!
         author = post.get("author") if isinstance(post, dict) else None
         handle = author.get("handle") if isinstance(author, dict) else None
         display = author.get("displayName") if isinstance(author, dict) else None
+        if is_news_or_bot_account(handle, display):
+            excluded_news_bots += 1
+            continue
+
         cleaned = redact_author(scrub_pii(record.body), handle, display)
-        if len(cleaned) < 15 or is_spam_or_ad_post(record.body, cleaned):
+        visible_excerpt = _shorten_excerpt(cleaned, EXCERPT_MAX_CHARS)
+        if len(visible_excerpt) < 15:
+            excluded_irrelevant += 1
             continue
         decl_lang = record.languages[0] if record.languages else None
-        if not matches_study_language(cleaned, language, decl_lang):
+        if not matches_study_language(visible_excerpt, language, decl_lang):
+            excluded_irrelevant += 1
             continue
-        fp = cleaned.casefold()
+        if not matches_query_relevance(query, visible_excerpt):
+            excluded_irrelevant += 1
+            continue
+        if (
+            is_spam_or_ad_post(record.body, visible_excerpt)
+            or is_news_or_ticker_post(record.body, visible_excerpt)
+            or _is_bluesky_link_card_news_drop(post, record.body, visible_excerpt)
+        ):
+            excluded_news_bots += 1
+            continue
+
+        fp = visible_excerpt.casefold()
         if fp in seen_fp:
             continue
         seen_fp.add(fp)
@@ -292,9 +734,18 @@ def collect_bluesky_posts(
             "source": "bluesky",
             "published_at": record.published_at.isoformat(),
             "language": language,
-            "text": cleaned,
+            "text": visible_excerpt,
         })
-    return {"items": items, "status": "ok" if items else "empty", "count": len(items)}
+    return {
+        "items": items,
+        "status": "ok" if items else "empty",
+        "count": len(items),
+        "funnel": {
+            "raw_fetched": raw_fetched,
+            "excluded_irrelevant": excluded_irrelevant,
+            "excluded_news_bots": excluded_news_bots,
+        },
+    }
 
 
 def _hashtag_candidates(query: str) -> list[str]:
@@ -357,6 +808,9 @@ def collect_mastodon_posts(
 
     items: list[dict] = []
     seen_fp: set[str] = set()
+    raw_fetched = 0
+    excluded_irrelevant = 0
+    excluded_news_bots = 0
     for status in raw_statuses:
         if len(items) >= limit:
             break
@@ -368,17 +822,27 @@ def collect_mastodon_posts(
         content = status.get("content")
         if not isinstance(content, str) or not content.strip():
             continue
+        raw_fetched += 1
         account = status.get("account") if isinstance(status.get("account"), dict) else {}
         acct = account.get("acct")
         username = account.get("username")
         display = account.get("display_name")
+        if is_news_or_bot_account(acct, username, display, is_bot_flag=bool(account.get("bot"))):
+            excluded_news_bots += 1
+            continue
         cleaned = redact_author(scrub_pii(content), acct, username, display)
-        if len(cleaned) < 18 or is_spam_or_ad_post(content, cleaned):
+        visible_excerpt = _shorten_excerpt(cleaned, EXCERPT_MAX_CHARS)
+        if len(visible_excerpt) < 18:
+            excluded_irrelevant += 1
             continue
         decl_lang = status.get("language") if isinstance(status.get("language"), str) else None
-        if not matches_study_language(cleaned, language, decl_lang):
+        if not matches_study_language(visible_excerpt, language, decl_lang) or not matches_query_relevance(query, visible_excerpt):
+            excluded_irrelevant += 1
             continue
-        fp = cleaned.casefold()
+        if is_spam_or_ad_post(content, visible_excerpt) or is_news_or_ticker_post(content, visible_excerpt):
+            excluded_news_bots += 1
+            continue
+        fp = visible_excerpt.casefold()
         if fp in seen_fp:
             continue
         seen_fp.add(fp)
@@ -387,9 +851,18 @@ def collect_mastodon_posts(
             "source": "mastodon",
             "published_at": pub.isoformat(),
             "language": language,
-            "text": cleaned,
+            "text": visible_excerpt,
         })
-    return {"items": items, "status": "ok" if items else "empty", "count": len(items)}
+    return {
+        "items": items,
+        "status": "ok" if items else "empty",
+        "count": len(items),
+        "funnel": {
+            "raw_fetched": raw_fetched,
+            "excluded_irrelevant": excluded_irrelevant,
+            "excluded_news_bots": excluded_news_bots,
+        },
+    }
 
 
 def collect_lemmy_posts(
@@ -426,6 +899,9 @@ def collect_lemmy_posts(
 
     items: list[dict] = []
     seen_fp: set[str] = set()
+    raw_fetched = 0
+    excluded_irrelevant = 0
+    excluded_news_bots = 0
     for views, is_comment in raw_batches:
         for view in views:
             if len(items) >= limit:
@@ -433,14 +909,26 @@ def collect_lemmy_posts(
             record, restricted = normalize_lemmy_post(view, comment=is_comment, allow_federated=True)
             if restricted or record is None:
                 continue
+            raw_fetched += 1
             creator = view.get("creator") if isinstance(view, dict) else None
             creator_name = creator.get("name") if isinstance(creator, dict) else None
+            creator_bot = bool(creator.get("bot_account")) if isinstance(creator, dict) else False
+            if is_news_or_bot_account(creator_name, is_bot_flag=creator_bot):
+                excluded_news_bots += 1
+                continue
             cleaned = redact_author(scrub_pii(record.body), creator_name)
-            if len(cleaned) < 15 or is_spam_or_ad_post(record.body, cleaned):
+            visible_excerpt = _shorten_excerpt(cleaned, EXCERPT_MAX_CHARS)
+            if (
+                len(visible_excerpt) < 15
+                or not matches_study_language(visible_excerpt, language)
+                or not matches_query_relevance(query, visible_excerpt)
+            ):
+                excluded_irrelevant += 1
                 continue
-            if not matches_study_language(cleaned, language):
+            if is_spam_or_ad_post(record.body, visible_excerpt) or is_news_or_ticker_post(record.body, visible_excerpt):
+                excluded_news_bots += 1
                 continue
-            fp = cleaned.casefold()
+            fp = visible_excerpt.casefold()
             if fp in seen_fp:
                 continue
             seen_fp.add(fp)
@@ -448,9 +936,18 @@ def collect_lemmy_posts(
                 "source": "lemmy",
                 "published_at": record.published_at.isoformat(),
                 "language": language,
-                "text": cleaned,
+                "text": visible_excerpt,
             })
-    return {"items": items, "status": "ok" if items else "empty", "count": len(items)}
+    return {
+        "items": items,
+        "status": "ok" if items else "empty",
+        "count": len(items),
+        "funnel": {
+            "raw_fetched": raw_fetched,
+            "excluded_irrelevant": excluded_irrelevant,
+            "excluded_news_bots": excluded_news_bots,
+        },
+    }
 
 
 def collect_hackernews_posts(
@@ -477,9 +974,11 @@ def collect_hackernews_posts(
         if isinstance(batch, list):
             hits.extend(item for item in batch if isinstance(item, dict))
 
-    query_tokens = [tok for tok in _tokenize_lower(query) if len(tok) >= 3]
     items: list[dict] = []
     seen_fp: set[str] = set()
+    raw_fetched = 0
+    excluded_irrelevant = 0
+    excluded_news_bots = 0
     for hit in hits:
         if len(items) >= limit:
             break
@@ -488,17 +987,24 @@ def collect_hackernews_posts(
         )
         if not isinstance(raw_text, str) or not raw_text.strip():
             continue
+        raw_fetched += 1
         author = hit.get("author") if isinstance(hit.get("author"), str) else None
+        if is_news_or_bot_account(author):
+            excluded_news_bots += 1
+            continue
         cleaned = redact_author(scrub_pii(raw_text), author)
-        if len(cleaned) < 20 or is_spam_or_ad_post(raw_text, cleaned):
+        visible_excerpt = _shorten_excerpt(cleaned, EXCERPT_MAX_CHARS)
+        if (
+            len(visible_excerpt) < 20
+            or not matches_query_relevance(query, visible_excerpt)
+            or not matches_study_language(visible_excerpt, language)
+        ):
+            excluded_irrelevant += 1
             continue
-        # Ensure multi-word queries actually match at least one meaningful query token
-        lower_clean = cleaned.replace("İ", "i").replace("I", "ı").lower()
-        if query_tokens and not any(tok in lower_clean for tok in query_tokens):
+        if is_spam_or_ad_post(raw_text, visible_excerpt) or is_news_or_ticker_post(raw_text, visible_excerpt):
+            excluded_news_bots += 1
             continue
-        if not matches_study_language(cleaned, language):
-            continue
-        fp = cleaned.casefold()
+        fp = visible_excerpt.casefold()
         if fp in seen_fp:
             continue
         seen_fp.add(fp)
@@ -507,9 +1013,18 @@ def collect_hackernews_posts(
             "source": "hackernews",
             "published_at": pub.isoformat(),
             "language": language,
-            "text": cleaned,
+            "text": visible_excerpt,
         })
-    return {"items": items, "status": "ok" if items else "empty", "count": len(items)}
+    return {
+        "items": items,
+        "status": "ok" if items else "empty",
+        "count": len(items),
+        "funnel": {
+            "raw_fetched": raw_fetched,
+            "excluded_irrelevant": excluded_irrelevant,
+            "excluded_news_bots": excluded_news_bots,
+        },
+    }
 
 
 def _resolve_wiki_title_for_talk(query: str, edition: Literal["tr", "en"], fetcher=None) -> str:
@@ -725,13 +1240,25 @@ def collect_live_discourse(
     max_per_source: int = DEFAULT_MAX_PER_SOURCE,
     fetchers: dict | None = None,
     deadline_seconds: float = 14.0,
+    nlp_engine: NlpEngineRequest = "auto",
+    configured_nlp_mode: NlpEngineRequest | None = None,
+    without_model_mode: bool = False,
 ) -> dict:
     """Collect transient live public discourse across open platforms with separated Wikipedia Editorial Talk."""
     ordered_sources = tuple(src for src in DISCOURSE_SOURCES if src in sources)
     if not ordered_sources:
         ordered_sources = ("bluesky", "mastodon", "lemmy")
     normalized_wiki = (wiki_title or "").strip()
-    cache_key = (query.casefold(), language, ordered_sources, normalized_wiki.casefold())
+    effective_cfg = configured_nlp_mode or configured_nlp_engine_mode()
+    cache_key = (
+        query.casefold(),
+        language,
+        ordered_sources,
+        normalized_wiki.casefold(),
+        nlp_engine,
+        effective_cfg,
+        bool(without_model_mode),
+    )
 
     if fetchers is None:
         now = time.monotonic()
@@ -797,8 +1324,17 @@ def collect_live_discourse(
     source_status: dict[str, dict] = {}
     talk_metadata: dict | None = None
 
+    raw_fetched_total = 0
+    excluded_irrelevant_total = 0
+    excluded_news_bots_total = 0
+
     for src in ordered_sources:
         res = raw_results.get(src, {"items": [], "status": "error", "count": 0})
+        src_funnel = res.get("funnel") if isinstance(res.get("funnel"), dict) else {}
+        if src != "wikimedia_talk":
+            raw_fetched_total += int(src_funnel.get("raw_fetched", len(res.get("items") or [])) or 0)
+            excluded_irrelevant_total += int(src_funnel.get("excluded_irrelevant", 0) or 0)
+            excluded_news_bots_total += int(src_funnel.get("excluded_news_bots", 0) or 0)
         status_entry = {"status": res.get("status", "empty"), "count": 0}
         if res.get("error"):
             status_entry["error"] = res["error"]
@@ -807,7 +1343,8 @@ def collect_live_discourse(
             status_entry["talk_title"] = res.get("talk_title")
             status_entry["page_url"] = res.get("page_url")
         for item in res.get("items") or []:
-            text = scrub_pii(item.get("text", ""))
+            raw_clean = scrub_pii(item.get("text", ""))
+            text = _shorten_excerpt(raw_clean, EXCERPT_MAX_CHARS) if src != "wikimedia_talk" else raw_clean
             if len(text) < 15:
                 continue
             fp = text.casefold()
@@ -835,23 +1372,82 @@ def collect_live_discourse(
     public_items.sort(key=lambda item: item["published_at"], reverse=True)
     editorial_items.sort(key=lambda item: item["published_at"], reverse=True)
 
+    # Prioritize authentic conversational human posts ahead of the GPU scoring cap (top 48)
+    # while keeping recency tie-breaking cleanly intact.
+    if len(public_items) > 48:
+        def _human_signal_priority(entry: dict) -> tuple[int, str]:
+            txt = entry.get("text") or ""
+            folded = _fold_tr_ascii(txt)
+            score = 0
+            if _FIRST_PERSON_HUMAN_RE.search(folded):
+                score += 3
+            if "?" in txt or "!" in txt:
+                score += 1
+            if 35 <= len(txt) <= 280:
+                score += 1
+            return (score, str(entry.get("published_at") or ""))
+
+        public_items.sort(key=_human_signal_priority, reverse=True)
+
     # Keep Wikipedia editorial chatter separated from general public-opinion themes whenever open social/forum posts exist!
     editorial_separated = bool(public_items and editorial_items)
-    analyzed_pool = public_items if public_items else editorial_items
+    candidate_pool = public_items if public_items else editorial_items
 
+    candidate_texts = [item["text"] for item in candidate_pool]
+    nlp = classify_hissiyat_batch(
+        candidate_texts,
+        language,
+        topic=query,
+        requested_engine=nlp_engine,
+        configured_mode=effective_cfg,
+        without_model_mode=without_model_mode,
+        exclude_news_bots=bool(public_items),
+    )
+
+    raw_kept = nlp.get("kept_indices")
+    kept_indices: list[int] = list(raw_kept) if raw_kept is not None else list(range(len(candidate_pool)))
+    excluded_neural_news = int((nlp.get("nlp_telemetry") or {}).get("excluded_neural_news", 0) or 0)
+    analyzed_pool = [candidate_pool[i] for i in kept_indices]
     texts = [item["text"] for item in analyzed_pool]
-    profile = hissiyat_profile(texts)
+
+    profile = nlp["hissiyat_profile"]
+    seg_labels = list(nlp["segment_labels"])
+    seg_provenances = list(nlp["segment_provenances"])
+    kept_neural_scored = list(nlp.get("kept_neural_scored") or [False] * len(analyzed_pool))
     theme_data = extract_bilingual_themes(texts, language, query=query)
+
+    # Re-sync per-source counts when Layer 2 Qwen2.5 excluded residual news/bot posts.
+    if excluded_neural_news > 0 and public_items:
+        for src in PUBLIC_DISCOURSE_SOURCES:
+            if src in source_counts:
+                kept_cnt = sum(1 for item in analyzed_pool if item["source"] == src)
+                source_counts[src] = kept_cnt
+                if src in source_status:
+                    source_status[src]["count"] = kept_cnt
+                    if kept_cnt == 0 and source_status[src].get("status") == "ok":
+                        source_status[src]["status"] = "empty"
+
+    # Always prioritize Qwen2.5 GPU-verified `human_about_topic` survivors for the top-25 displayed excerpts
+    # when N exceeds MAX_NEURAL_SEGMENTS (48), never letting unscored lexical-only tail items leak into cards.
+    excerpt_rows = list(zip(analyzed_pool, seg_labels, seg_provenances, kept_neural_scored))
+    gpu_rows = [row for row in excerpt_rows if row[3]]
+    if len(gpu_rows) >= 5:
+        display_rows = gpu_rows
+    elif gpu_rows:
+        display_rows = sorted(excerpt_rows, key=lambda row: 0 if row[3] else 1)
+    else:
+        display_rows = excerpt_rows
 
     excerpts = [
         {
             "id": f"P{idx}",
             "source": item["source"],
             "published_at": item["published_at"],
-            "dimensions": classify_hissiyat_dimensions(item["text"]),
+            "dimensions": dims,
+            "provenance": prov,
             "excerpt": _shorten_excerpt(item["text"]),
         }
-        for idx, item in enumerate(analyzed_pool[:MAX_EXCERPTS], 1)
+        for idx, (item, dims, prov, _gpu_ok) in enumerate(display_rows[:MAX_EXCERPTS], 1)
     ]
 
     editorial_excerpts = [
@@ -860,6 +1456,7 @@ def collect_live_discourse(
             "source": "wikimedia_talk",
             "published_at": item["published_at"],
             "dimensions": classify_hissiyat_dimensions(item["text"]),
+            "provenance": "lexical" if classify_hissiyat_dimensions(item["text"]) else "neutral",
             "excerpt": _shorten_excerpt(item["text"]),
         }
         for idx, item in enumerate(editorial_items[:MAX_EDITORIAL_EXCERPTS], 1)
@@ -867,6 +1464,16 @@ def collect_live_discourse(
 
     active_sources = [src for src, cnt in source_counts.items() if cnt > 0]
     analyzed_sources = [src for src in active_sources if (src != "wikimedia_talk" or not public_items)]
+
+    filtering_funnel = {
+        "raw_fetched": max(raw_fetched_total, len(candidate_texts)),
+        "excluded_irrelevant": excluded_irrelevant_total,
+        "excluded_news_bots": excluded_news_bots_total,
+        "excluded_neural_news": excluded_neural_news,
+        "human_sample_n": len(texts),
+    }
+    total_filtered_news = excluded_news_bots_total + excluded_neural_news
+    low_human_sample = len(texts) < 5 and (total_filtered_news > 0 or filtering_funnel["raw_fetched"] > 0)
 
     result = {
         "query": query,
@@ -879,7 +1486,14 @@ def collect_live_discourse(
         "source_counts": source_counts,
         "source_status": source_status,
         "talk_page": talk_metadata,
+        "filtering_funnel": filtering_funnel,
+        "low_human_sample": low_human_sample,
         "hissiyat_profile": profile,
+        "nlp_engine": nlp["nlp_engine"],
+        "gpu_accelerated": nlp["gpu_accelerated"],
+        "model_label_tr": nlp["model_label_tr"],
+        "model_label_en": nlp["model_label_en"],
+        "nlp_telemetry": nlp["nlp_telemetry"],
         "theme_method": theme_data["method"],
         "themes": theme_data["themes"],
         "top_keywords": theme_data["top_keywords"],

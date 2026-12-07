@@ -42,7 +42,7 @@
   "opening": "Loading research…",
   "backResults": "Back to my results",
   "listTitle": "My research results",
-  "listBody": "Results stay in this browser session and server memory for up to 24 hours. Refreshing or opening a new tab uses the same session.",
+  "listBody": "Temporary session runs stay in memory for up to 24 hours; studies you save to local history persist permanently in your local PostgreSQL database.",
   "empty": "This session has no results yet.",
   "requestTitle": "Research result",
   "question": "How did search interest in {term} change during the selected period?",

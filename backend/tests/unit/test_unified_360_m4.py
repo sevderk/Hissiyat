@@ -256,7 +256,7 @@ def test_unified_360_api_endpoint_and_ai_routes(monkeypatch):
 
     monkeypatch.setattr(
         "app.api.v1.research_workspace.run_unified_360",
-        lambda scope, trends_key=None, fixture_transport=None: run_unified_360(
+        lambda scope, trends_key=None, fixture_transport=None, **_kw: run_unified_360(
             scope,
             wiki_runner=lambda _s: {"status": "ok", "data": wiki_data, "error": None, "auto_resolved": True},
             trends_runner=lambda _s: {"status": "ok", "data": trends_data, "error": None},

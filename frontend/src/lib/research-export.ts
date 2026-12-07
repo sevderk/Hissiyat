@@ -1,5 +1,6 @@
 import {formatPeakLagText, type EventAnalystResponse} from './event-analyst.ts';
 import type {DiscourseBriefResponse, LiveDiscourseResult} from './live-discourse.ts';
+import {formatEngineBadgeText, formatNeuralLiftText, type NlpTelemetry} from './nlp-telemetry.ts';
 import type {Run} from './research-workspace.ts';
 import type {PeakLag, SeriesAnomaly, SeriesDivergence} from './series-analysis.ts';
 import {countryLabel, type GlobalAttentionResponse} from './world-geo.ts';
@@ -227,6 +228,25 @@ function extractDateRange(run: Run): string {
   return run.created_at.slice(0, 10);
 }
 
+function formatTelemetryLines(telemetry: NlpTelemetry | undefined, locale: 'tr' | 'en'): string[] {
+  if (!telemetry) return [];
+  const tr = locale === 'tr';
+  const out: string[] = [];
+  out.push(`- **${tr ? 'NLP Motoru' : 'NLP Engine'}:** ${formatEngineBadgeText(telemetry, locale)} (\`${telemetry.engine}\`) · ${scrubExportText(telemetry.device)}`);
+  if (telemetry.model_id) {
+    const q = telemetry.quantization ? ` (${scrubExportText(telemetry.quantization)})` : '';
+    out.push(`- **${tr ? 'Yerel Model' : 'Local Model'}:** \`${scrubExportText(telemetry.model_id)}\`${q}`);
+  }
+  out.push(`- **${tr ? 'Katman Katkısı (Telemetry)' : 'Layer Telemetry'}:** ${formatNeuralLiftText(telemetry, locale)}`);
+  if (telemetry.excluded_neural_news && telemetry.excluded_neural_news > 0) {
+    out.push(`- **${tr ? 'Katman 2 Haber/Bot Ayıklama' : 'Layer 2 Neural News/Bot Gate'}:** ${fmtNum(telemetry.excluded_neural_news, locale)}`);
+  }
+  if (telemetry.fallback_reason) {
+    out.push(`- **${tr ? 'Geri Dönüş Nedeni' : 'Fallback Reason'}:** \`${scrubExportText(telemetry.fallback_reason)}\``);
+  }
+  return out;
+}
+
 function formatLagLine(lag: PeakLag, locale: 'tr' | 'en'): string {
   const prefix = locale === 'tr' ? '**Öncülük / Gecikme:**' : '**Lead / Lag:**';
   return `${prefix} ${formatPeakLagText(lag, locale)}`;
@@ -315,7 +335,11 @@ export function buildMarkdownBriefing(run: Run, locale: 'tr' | 'en', extras?: Ex
       const domName = DIM_LABELS[locale][tl.dominant_dimension.id] ?? tl.dominant_dimension.id;
       lines.push(`- **${tr ? 'Baskın Hissiyat Boyutu' : 'Dominant Hissiyat Dimension'}:** ${domName} (${fmtNum(tl.dominant_dimension.share_percent, locale)}%)`);
     }
-    lines.push(`- **${tr ? 'Aktif NLP Motoru' : 'Active NLP Engine'}:** ${scrubExportText(tr ? tl.model_label_tr : tl.model_label_en)} (\`${tl.nlp_engine}\`)`);
+    if (tl.nlp_telemetry) {
+      lines.push(...formatTelemetryLines(tl.nlp_telemetry, locale));
+    } else {
+      lines.push(`- **${tr ? 'Aktif NLP Motoru' : 'Active NLP Engine'}:** ${scrubExportText(tr ? tl.model_label_tr : tl.model_label_en)} (\`${tl.nlp_engine}\`)`);
+    }
   }
 
   // Anomalies, Divergences & Peak Lag
@@ -404,30 +428,42 @@ export function buildMarkdownBriefing(run: Run, locale: 'tr' | 'en', extras?: Ex
 
   // Live Public Hissiyat & Discourse (strictly aggregate — ZERO raw excerpts)
   const discourse = extractDiscourse(run);
-  if (discourse && discourse.sample_size > 0) {
+  const funnel = discourse?.filtering_funnel;
+  if (discourse && (discourse.sample_size > 0 || (funnel && funnel.raw_fetched > 0))) {
     lines.push('');
     lines.push(tr ? '## Canlı Kamuoyu Hissiyatı ve Temalar (Anonim Toplulaştırma)'
       : '## Live Public Hissiyat & Themes (Anonymized Aggregates)');
     lines.push('');
     lines.push(`- **${tr ? 'Analiz Edilen Örneklem' : 'Analyzed Sample'}:** N = ${fmtNum(discourse.sample_size, locale)}`);
     lines.push(`- **${tr ? 'Aktif Kaynaklar' : 'Active Sources'}:** ${discourse.sources_active.join(', ') || '—'}`);
-    lines.push('');
-    lines.push(`| ${tr ? 'Hissiyat Boyutu' : 'Hissiyat Dimension'} | ${tr ? 'Paylaşım Sayısı' : 'Count'} | ${tr ? 'Oran (%)' : 'Share (%)'} |`);
-    lines.push('| --- | --- | --- |');
-    for (const dim of discourse.hissiyat_profile.dimensions) {
-      const label = DIM_LABELS[locale][dim.id] ?? dim.id;
-      lines.push(`| ${label} | ${fmtNum(dim.count, locale)} | ${fmtNum(dim.share_percent, locale)}% |`);
+    if (funnel && funnel.raw_fetched > 0) {
+      const totalNews = (funnel.excluded_news_bots ?? 0) + (funnel.excluded_neural_news ?? 0);
+      lines.push(
+        tr
+          ? `- **İnsan Söylemi Süzgeci:** ${fmtNum(funnel.raw_fetched, locale)} tarandı · ${fmtNum(totalNews, locale)} haber/bot ayıklandı · ${fmtNum(funnel.excluded_irrelevant, locale)} ilgisiz elendi → N = ${fmtNum(funnel.human_sample_n, locale)} gerçek insan yorumu`
+          : `- **Human-Only Funnel:** ${fmtNum(funnel.raw_fetched, locale)} scanned · ${fmtNum(totalNews, locale)} news/bots filtered · ${fmtNum(funnel.excluded_irrelevant, locale)} off-topic excluded → N = ${fmtNum(funnel.human_sample_n, locale)} authentic human posts`,
+      );
     }
-    const neutralCnt = discourse.hissiyat_profile.neutral_informational_count ?? discourse.hissiyat_profile.unclassified_count;
-    const neutralPct = discourse.hissiyat_profile.neutral_informational_percent ?? 0;
-    lines.push(`| ${DIM_LABELS[locale].neutral_informational} | ${fmtNum(neutralCnt, locale)} | ${fmtNum(neutralPct, locale)}% |`);
-
-    if (discourse.themes.length > 0) {
+    lines.push(...formatTelemetryLines(discourse.nlp_telemetry, locale));
+    if (discourse.sample_size > 0) {
       lines.push('');
-      lines.push(tr ? '### Öne Çıkan Tema Kümeleri' : '### Dominant Theme Clusters');
-      for (const theme of discourse.themes) {
-        const kw = theme.keywords.map(scrubExportText).join(', ');
-        lines.push(`- **${scrubExportText(theme.label)}** (${fmtNum(theme.size, locale)}, ${fmtNum(theme.share_percent, locale)}%)${kw ? ` — ${kw}` : ''}`);
+      lines.push(`| ${tr ? 'Hissiyat Boyutu' : 'Hissiyat Dimension'} | ${tr ? 'Paylaşım Sayısı' : 'Count'} | ${tr ? 'Oran (%)' : 'Share (%)'} |`);
+      lines.push('| --- | --- | --- |');
+      for (const dim of discourse.hissiyat_profile.dimensions) {
+        const label = DIM_LABELS[locale][dim.id] ?? dim.id;
+        lines.push(`| ${label} | ${fmtNum(dim.count, locale)} | ${fmtNum(dim.share_percent, locale)}% |`);
+      }
+      const neutralCnt = discourse.hissiyat_profile.neutral_informational_count ?? discourse.hissiyat_profile.unclassified_count;
+      const neutralPct = discourse.hissiyat_profile.neutral_informational_percent ?? 0;
+      lines.push(`| ${DIM_LABELS[locale].neutral_informational} | ${fmtNum(neutralCnt, locale)} | ${fmtNum(neutralPct, locale)}% |`);
+
+      if (discourse.themes.length > 0) {
+        lines.push('');
+        lines.push(tr ? '### Öne Çıkan Tema Kümeleri' : '### Dominant Theme Clusters');
+        for (const theme of discourse.themes) {
+          const kw = theme.keywords.map(scrubExportText).join(', ');
+          lines.push(`- **${scrubExportText(theme.label)}** (${fmtNum(theme.size, locale)}, ${fmtNum(theme.share_percent, locale)}%)${kw ? ` — ${kw}` : ''}`);
+        }
       }
     }
   }

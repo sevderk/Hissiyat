@@ -36,6 +36,9 @@ TURKISH_STOP_WORDS = frozenset({
     "yarin", "büyük", "buyuk", "küçük", "kucuk", "yeni", "eski", "ilk", "son", "fazla", "etmek",
     "edilen", "olarak", "olup", "üzerinde", "uzerinde", "hakkında", "hakkinda", "tarafından",
     "tarafindan", "göre", "gore", "karşı", "karsi", "içinde", "icinde", "dışında", "disinda",
+    "sonrası", "sonrasi", "sonrasında", "sonrasinda", "ilişkin", "iliskin", "dair", "konusunda",
+    "formasıyla", "formasiyla", "futbolunun", "yılına", "yilina", "takımın", "takimin",
+    "yaptı", "yapti", "açıkladı", "acikladi", "belirtti", "dedi", "söyledi", "soyledi",
     "http", "https", "www", "com", "org", "net", "html", "amp", "utm", "href",
 })
 

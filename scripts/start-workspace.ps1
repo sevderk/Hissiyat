@@ -1,17 +1,27 @@
-param(
+﻿param(
     [ValidateRange(1024, 65535)][int]$WebPort = 3086,
     [ValidateRange(1024, 65535)][int]$ApiPort = 8066,
     [ValidateRange(1024, 65535)][int]$ModelPort = 8091,
     [string]$MiniLmDirectory,
     [string]$CivilEvidencePath,
     [switch]$WithoutModel = $true,
+    [switch]$EnableGpuNlp,
     [switch]$PersistentHistory,
     [switch]$RestartBackend,
     [switch]$NoOpenBrowser
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v13'
+$protocol = 'research-workspace-v14'
+$nlpEngine = if ($EnableGpuNlp) {
+    'hybrid_gpu'
+} elseif ($PSBoundParameters.ContainsKey('WithoutModel') -and $WithoutModel) {
+    'lexical'
+} elseif (!$WithoutModel) {
+    'hybrid_gpu'
+} else {
+    'lexical'
+}
 $buildVersion = $protocol.Split('-')[-1]
 if (@($WebPort, $ApiPort, $ModelPort | Select-Object -Unique).Count -ne 3) {
     throw 'Web, API and model ports must be different.'
@@ -100,6 +110,7 @@ $apiStatus = {
     $status.status -eq $expectedModelStatus -and $status.prompt_version -eq 'research_interpretation_v2' -and
         $workspace.workspace_protocol -eq $protocol -and $workspace.workspace_instance -cmatch '^[a-f0-9]{32}$' -and
         $workspace.durable_history_configured -eq [bool]$PersistentHistory -and
+        ($workspace.nlp.configured_mode -eq $nlpEngine) -and
         (!$MiniLmDirectory -or $workspace.minilm_configured)
 }
 $webStatus = {
@@ -138,7 +149,7 @@ if ($apiListener.Count) {
     if (!(& $apiStatus)) { throw "Port $ApiPort has a different workspace version or configuration. Use -RestartBackend if this launcher owns it, or explicitly select free ports. No process was stopped." }
     Write-Host "Reusing local research backend at $apiOrigin"
 } else {
-    $apiArgs = @('-u','-m','app.local_workspace','--port',$ApiPort,'--model-port',$ModelPort)
+    $apiArgs = @('-u','-m','app.local_workspace','--port',$ApiPort,'--model-port',$ModelPort,'--nlp-engine',$nlpEngine)
     if ($WithoutModel) { $apiArgs += '--without-model' }
     if ($PersistentHistory) { $apiArgs += '--persistent-history' }
     if ($MiniLmDirectory) {
@@ -147,11 +158,14 @@ if ($apiListener.Count) {
     }
     $apiArgs += @('--workspace-root', ('"' + $root + '"'))
     $prevUnbuf = [Environment]::GetEnvironmentVariable('PYTHONUNBUFFERED')
+    $prevNlp = [Environment]::GetEnvironmentVariable('HISSIYAT_NLP_ENGINE')
     try {
         [Environment]::SetEnvironmentVariable('PYTHONUNBUFFERED', '1')
+        [Environment]::SetEnvironmentVariable('HISSIYAT_NLP_ENGINE', $nlpEngine)
         $apiProcess = Start-LocalProcess 'api' $python $apiArgs $backend
     } finally {
         [Environment]::SetEnvironmentVariable('PYTHONUNBUFFERED', $prevUnbuf)
+        [Environment]::SetEnvironmentVariable('HISSIYAT_NLP_ENGINE', $prevNlp)
     }
     Wait-Local 'Research API' $apiStatus $apiProcess
 }
@@ -186,7 +200,13 @@ Write-Host "Hissiyat is ready: $webOrigin/tr"
 $caps = & $getApiWorkspace
 $trendsFlag = if ($caps.trends_api_configured) { 'ready' } else { 'not configured' }
 $geminiFlag = if ($caps.gemini_api_configured) { "ready ($($caps.gemini_model))" } else { 'not configured' }
+$nlpFlag = if ($caps.nlp.active_engine -like 'hybrid_gpu*') {
+    "$($caps.nlp.active_engine) ($($caps.nlp.gpu_name) · $($caps.nlp.model_id))"
+} else {
+    "lexical_v1 (CPU — pass -EnableGpuNlp for local RTX GPU hybrid NLP)"
+}
 Write-Host "Live API status: Google Trends API = $trendsFlag | Gemini AI Event Analyst = $geminiFlag"
+Write-Host "Local NLP engine: $nlpFlag"
 Write-Host 'Wikimedia pageviews & edit bursts, Live Google Trends API (HISSIYAT_GOOGLE_TRENDS_API_KEY), AI Event Analyst (HISSIYAT_GEMINI_API_KEY), Live Public Discourse, Global Attention Map, and Text & Article Pattern Lab are available.'
 if ($PersistentHistory) {
     # Probe an empty, random history owner with a read-only request. The runs

@@ -28,7 +28,7 @@ import unicodedata
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.event_analyst import AnalystError, EventAnalystProvider, sanitize_detail
-from app.core.expression_signals import classify_hissiyat_dimensions, hissiyat_profile
+from app.core.hybrid_nlp import NlpEngineRequest, classify_hissiyat_batch
 from app.core.live_discourse import (
     _sanitize_monolingual_prose,
     detect_language,
@@ -87,7 +87,8 @@ class TextLabInput(BaseModel):
     file_base64: str | None = Field(default=None, max_length=MAX_BASE64_CHARS)
     file_name: str | None = Field(default=None, max_length=200)
     csv_column: str | None = Field(default=None, max_length=120)
-    engine: Literal["lexical", "hybrid_gpu"] = "lexical"
+    engine: Literal["auto", "lexical", "hybrid_gpu"] = "auto"
+    nlp_engine: Literal["auto", "lexical", "hybrid_gpu"] | None = None
 
     @field_validator("title", "file_name", "csv_column")
     @classmethod
@@ -415,26 +416,19 @@ def classify_segments(
     segments: list[str],
     language: Literal["tr", "en"],
     *,
-    engine: Literal["lexical", "hybrid_gpu"] = "lexical",
+    engine: NlpEngineRequest = "auto",
+    configured_mode: NlpEngineRequest | None = None,
+    without_model_mode: bool = False,
 ) -> dict:
-    """Pluggable bilingual Hissiyat segment classifier (M8 GPU-ready abstraction).
-
-    Currently dispatches to `lexical_v1` (zero-dependency hardened TR/EN regex
-    engine). In Milestone 8, `engine="hybrid_gpu"` will seamlessly swap in the
-    local RTX 3060 transformer verifier with the exact same return contract.
-    """
-    _ = language  # Reserved for M8 language-aware transformer adapter
-    _ = engine    # Fallback cleanly to lexical_v1 until M8 local GPU adapter lands
-    per_segment_labels = [classify_hissiyat_dimensions(seg) for seg in segments]
-    profile = hissiyat_profile(segments)
-    return {
-        "nlp_engine": "lexical_v1",
-        "gpu_accelerated": False,
-        "model_label_tr": "Sözlüksel Motor (M8 GPU Hazır)",
-        "model_label_en": "Lexical Engine (M8 GPU-Ready)",
-        "segment_labels": per_segment_labels,
-        "hissiyat_profile": profile,
-    }
+    """Pluggable bilingual Hissiyat segment classifier (Layer 1 Lexical + Layer 2 RTX GPU NLI)."""
+    return classify_hissiyat_batch(
+        segments,
+        language,
+        requested_engine=engine,
+        configured_mode=configured_mode,
+        without_model_mode=without_model_mode,
+        exclude_news_bots=False,
+    )
 
 
 def build_flow_bins(
@@ -510,7 +504,12 @@ def _caveat_for(language: Literal["tr", "en"], n_segments: int, seg_mode: str, n
     )
 
 
-def analyze_text_lab(payload: TextLabInput) -> dict:
+def analyze_text_lab(
+    payload: TextLabInput,
+    *,
+    configured_nlp_mode: NlpEngineRequest | None = None,
+    without_model_mode: bool = False,
+) -> dict:
     """Ingest, scrub PII in RAM, segment, score Hissiyat + progression flow + themes, and return result."""
     has_file = bool(payload.file_base64 and payload.file_base64.strip())
     input_mode = _infer_format(payload.file_name, has_file)
@@ -574,8 +573,16 @@ def analyze_text_lab(payload: TextLabInput) -> dict:
     else:
         title = "Metin & Makale Analizi" if resolved_lang == "tr" else "Text & Article Analysis"
 
-    nlp = classify_segments(segments, resolved_lang, engine=payload.engine)
+    requested_engine: NlpEngineRequest = payload.nlp_engine or payload.engine
+    nlp = classify_segments(
+        segments,
+        resolved_lang,
+        engine=requested_engine,
+        configured_mode=configured_nlp_mode,
+        without_model_mode=without_model_mode,
+    )
     seg_labels: list[list[str]] = nlp["segment_labels"]
+    seg_provenances: list[str] = nlp["segment_provenances"]
     profile: dict = nlp["hissiyat_profile"]
     flow_bins = build_flow_bins(seg_labels)
     theme_data = extract_bilingual_themes(segments, resolved_lang, query="", max_clusters=4)
@@ -588,7 +595,10 @@ def analyze_text_lab(payload: TextLabInput) -> dict:
     # Transient in-RAM scrubbed segments (ALWAYS stripped on PostgreSQL save & export!)
     total_n = len(segments)
     display_segments = []
-    for idx, (seg_text, dims) in enumerate(zip(segments[:MAX_DISPLAY_SEGMENTS], seg_labels[:MAX_DISPLAY_SEGMENTS]), 1):
+    for idx, (seg_text, dims, prov) in enumerate(
+        zip(segments[:MAX_DISPLAY_SEGMENTS], seg_labels[:MAX_DISPLAY_SEGMENTS], seg_provenances[:MAX_DISPLAY_SEGMENTS]),
+        1,
+    ):
         preview = seg_text if len(seg_text) <= SEGMENT_PREVIEW_CHARS else (
             seg_text[:SEGMENT_PREVIEW_CHARS].rsplit(" ", 1)[0].rstrip(".,;:") + "…"
         )
@@ -598,6 +608,7 @@ def analyze_text_lab(payload: TextLabInput) -> dict:
             "index": idx,
             "pos_pct": pos_pct,
             "dimensions": dims,
+            "provenance": prov,
             "text": preview,
         })
 
@@ -613,6 +624,7 @@ def analyze_text_lab(payload: TextLabInput) -> dict:
         "gpu_accelerated": nlp["gpu_accelerated"],
         "model_label_tr": nlp["model_label_tr"],
         "model_label_en": nlp["model_label_en"],
+        "nlp_telemetry": nlp["nlp_telemetry"],
         "segment_count": total_n,
         "word_count": word_count,
         "estimated_reading_minutes": reading_minutes,

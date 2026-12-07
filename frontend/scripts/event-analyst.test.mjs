@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {eventAnalystCopy, formatPeakLagText} from '../src/lib/event-analyst.ts';
+import {eventAnalystCopy, formatPeakLagText, mergeAnomaliesByDate} from '../src/lib/event-analyst.ts';
 
 test('eventAnalystCopy maintains full TR/EN key parity and non-empty copy', () => {
   const trKeys = Object.keys(eventAnalystCopy.tr).sort();
@@ -38,7 +38,7 @@ test('workspace TR/EN message catalogs include Gemini error messages', () => {
 
 test('workspace API proxy uses protocol v10, 50s analyst timeout, and forwards Gemini capabilities', () => {
   const routeSrc = readFileSync(new URL('../src/app/api/research/[...workspace]/route.ts', import.meta.url), 'utf8');
-  assert.ok(routeSrc.includes("workspaceProtocol = 'research-workspace-v13'"));
+  assert.ok(routeSrc.includes("workspaceProtocol = 'research-workspace-v14'"));
   assert.ok(routeSrc.includes('explain-date'));
   assert.ok(routeSrc.includes('ai-brief'));
   assert.ok(routeSrc.includes('discourse-brief'));
@@ -91,4 +91,44 @@ test('formatPeakLagText always displays parenthetical peak dates in chronologica
   };
   assert.ok(formatPeakLagText(zeroLag, 'en').includes('same day'));
   assert.ok(formatPeakLagText(zeroLag, 'tr').includes('aynı gün'));
+});
+
+test('mergeAnomaliesByDate merges same-date Wiki+Trends peaks and keeps major peaks like 8 Kas visible', () => {
+  const raw = [
+    {date: '2026-11-02', value: 120000, baseline: 38700, ratio: 3.1, z_score: 6.4, kind: 'peak', series_label: 'Wikipedia'},
+    {date: '2026-11-02', value: 100, baseline: 50.5, ratio: 1.98, z_score: 4.9, kind: 'peak', series_label: 'Google Trends'},
+    {date: '2026-11-22', value: 94000, baseline: 39100, ratio: 2.4, z_score: 5.1, kind: 'peak', series_label: 'Wikipedia'},
+    {date: '2026-11-22', value: 84, baseline: 48.8, ratio: 1.72, z_score: 4.2, kind: 'peak', series_label: 'Google Trends'},
+    {date: '2026-11-28', value: 82, baseline: 49.7, ratio: 1.65, z_score: 3.9, kind: 'peak', series_label: 'Google Trends'},
+    // Previously pushed off the 5-slot strip when 2 Kas and 22 Kas each occupied 2 slots!
+    {date: '2026-11-08', value: 79, baseline: 49.4, ratio: 1.6, z_score: 3.7, kind: 'peak', series_label: 'Google Trends'},
+    {date: '2026-11-15', value: 64000, baseline: 40000, ratio: 1.6, z_score: 3.1, kind: 'surge', series_label: 'Wikipedia'},
+    {date: '2026-11-05', value: 58000, baseline: 41000, ratio: 1.41, z_score: 2.6, kind: 'surge', series_label: 'Wikipedia'},
+    {date: '2026-11-19', value: 52000, baseline: 40000, ratio: 1.3, z_score: 2.3, kind: 'surge', series_label: 'Wikipedia'},
+  ];
+
+  const merged = mergeAnomaliesByDate(raw, 6);
+  assert.equal(merged.length, 6);
+
+  // Zero duplicate dates
+  const dates = merged.map(m => m.date);
+  assert.equal(new Set(dates).size, 6);
+
+  // 2 Kas and 22 Kas are merged convergent dual-source pills (Wiki + Trends)
+  assert.equal(merged[0].date, '2026-11-02');
+  assert.equal(merged[0].is_convergent, true);
+  assert.equal(merged[0].primary_series_label, undefined);
+  assert.deepEqual(merged[0].entries.map(e => e.short_label), ['Wiki', 'Trends']);
+  assert.deepEqual(merged[0].entries.map(e => e.ratio), [3.1, 1.98]);
+
+  assert.equal(merged[1].date, '2026-11-22');
+  assert.equal(merged[1].is_convergent, true);
+  assert.deepEqual(merged[1].entries.map(e => e.short_label), ['Wiki', 'Trends']);
+
+  // 8 Kas is cleanly preserved right alongside 2 Kas, 22 Kas, and 28 Kas!
+  assert.ok(dates.includes('2026-11-08'), `Expected 2026-11-08 to stay visible, got: ${dates.join(', ')}`);
+  const nov8 = merged.find(m => m.date === '2026-11-08');
+  assert.equal(nov8?.is_convergent, false);
+  assert.equal(nov8?.primary_series_label, 'Google Trends');
+  assert.equal(nov8?.entries[0].short_label, 'Trends');
 });

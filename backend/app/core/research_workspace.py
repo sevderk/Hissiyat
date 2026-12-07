@@ -29,7 +29,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v13"
+WORKSPACE_PROTOCOL = "research-workspace-v14"
 
 
 def valid_question(value):
@@ -185,6 +185,7 @@ class DiscourseScope(Input):
     language: Literal["tr", "en"] = "tr"
     sources: list[DiscourseSourceLiteral] = Field(min_length=1, max_length=5)
     wiki_title: str | None = Field(default=None, min_length=1, max_length=200)
+    nlp_engine: Literal["auto", "hybrid_gpu", "lexical"] = "auto"
     question: str | None = Field(default=None, min_length=1, max_length=240, pattern=r"^[^\x00-\x1f\x7f]+$")
     _validate_question = field_validator("question")(valid_question)
 

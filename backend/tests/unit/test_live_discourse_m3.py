@@ -619,3 +619,376 @@ def test_arda_guler_discourse_hygiene_regressions():
     # Genuine user question MUST still trigger need_question
     real_q = "Sizce Arda Güler bu hafta sonu ilk 11 başlar mı? Fikri olan var mı?"
     assert "need_question" in classify_hissiyat_dimensions(real_q)
+
+    # Press clickbait & bot prompts must NOT trigger need_question or concern_critique
+    for trap in (
+        "Real Madrid'de Arda Güler krizi mi?",
+        "Arda Güler'den eleştirilerine yanıt geldi.",
+        "Arda Güler o soruya net yanıt verdi.",
+        "Mourinho wanted Arda Güler on loan in January. Thoughts?",
+    ):
+        assert "need_question" not in classify_hissiyat_dimensions(trap)
+        assert "concern_critique" not in classify_hissiyat_dimensions(trap)
+
+
+def test_human_only_discourse_funnel_filters_news_bots_tickers_and_unrelated_posts():
+    """Verify Layer 1 Human-Only Discourse Funnel across account heuristics, link cards,
+    strict multi-word relevance, score tickers, Bluesky pagination, and privacy invariant.
+    """
+    from app.core.live_discourse import (
+        _is_bluesky_link_card_news_drop,
+        is_news_or_bot_account,
+        is_news_or_ticker_post,
+        matches_query_relevance,
+    )
+    from app.core.pii_scrub import scrub_pii
+
+    # 1. Account-level news/bot detection (strictly transient in RAM!)
+    for bad in (
+        ("ntvspor.bsky.social", "NTV Spor"),
+        ("haberglobal.bsky.social", "Haber Global"),
+        ("rmcf_updates.bsky.social", "Real Madrid News Bot"),
+        ("sofascore.bsky.social", "SofaScore Live"),
+        ("anadoluajansi.bsky.social", "AA Spor"),
+        ("stargazete.bsky.social", "Star Gazetesi"),
+        ("sports_wire.bsky.social", "Transfer Feed"),
+    ):
+        assert is_news_or_bot_account(*bad) is True
+    assert is_news_or_bot_account("plainuser.bsky.social", "Plain User", is_bot_flag=True) is True
+
+    for human in (
+        ("oliver.bsky.social", "Oliver"),
+        ("roberto_madrid.bsky.social", "Roberto"),
+        ("can_demir.bsky.social", "Can Demir"),
+        ("deniz_k.bsky.social", "Deniz"),
+        # Regular sports fans with spor/futbol/football/official in handle must NOT be dropped!
+        ("can_spor.bsky.social", "Can Spor Sever"),
+        ("futbol_tutkunu.bsky.social", "Futbol Tutkunu"),
+        ("f1_official_fan.bsky.social", "F1 Fan"),
+    ):
+        assert is_news_or_bot_account(*human) is False
+
+    # 2. Strict multi-word phrase relevance
+    assert matches_query_relevance("Arda Güler", "Arda Güler'in bu sezonki performansı inanılmaz.") is True
+    assert matches_query_relevance("Arda Güler", "Watching #ardaguler play today was pure joy!") is True
+    assert matches_query_relevance("Arda Güler", "Güler Özince konuştu, Arda Umurhan da yayındaydı.") is False
+    assert matches_query_relevance("Arda Güler", "Barcelona Villarreal 3-2 maç sonucu.") is False
+
+    # 3. Score tickers, flag translation bots, press wires, and clickbait
+    for noise in (
+        "GOOOOOOOL! 71' Arda Güler (Real Madrid 2-0 Real Sociedad)",
+        "🇹🇷 Arda Güler: Real Madrid ile çok mutluyum, daha çok çalışacağım.",
+        "[RMCF] Real Madrid 3-1 Sociedad | 14' Bellingham, 71' Arda Güler",
+        "Hapoel Beer-Sheva — Real Madrid maçında Arda Güler 8.2 SofaScore puanı aldı.",
+        "Real Madrid'de Arda Güler krizi mi? Daha fazlası: #StarGazete",
+        "Arda Güler'den eleştirilerine yanıt: Her maç elimden geleni yapıyorum. — AA",
+        "Mourinho wanted Arda Güler on loan in January. Thoughts?",
+        "Real Madrid midfielder Arda Güler could start against Sociedad, reports Marca. Read:",
+    ):
+        assert is_news_or_ticker_post(noise, scrub_pii(noise)) is True, f"Should filter: {noise}"
+
+    # 4. Authentic human commentary (TR & EN) MUST survive Layer 1 untouched!
+    for human_post in (
+        "Bu ayrıcalığı henüz tam anlamıyla idrak edebildiğimizi düşünmüyorum, Arda Güler gerçekten özel bir oyuncu.",
+        "canlı İspanya seçimlerini izliyorum bir yandan da Arda Güler bu hafta çok iyi top oynadı diye seviniyorum",
+        "Naaaaahhhh Arda Guler is not of this earth!!",
+        "Arda Guler just gets better and better every single match.",
+        "Arda Güler ripped Anoeta open tonight, unreal composure.",
+        "At one point, I thought Arda Güler could benefit from a loan. An exceptionally gifted midfielder.",
+    ):
+        assert is_news_or_ticker_post(human_post, scrub_pii(human_post)) is False, f"Must keep human: {human_post}"
+
+    # 5. Bluesky external link-card news drops vs. first-person commentary sharing a link
+    news_card_post = {
+        "embed": {"$type": "app.bsky.embed.external#view", "external": {"uri": "https://www.espn.com/soccer/story/123"}},
+    }
+    raw_drop = "Real Madrid star Arda Güler starts on the bench against Valencia"
+    assert _is_bluesky_link_card_news_drop(news_card_post, raw_drop, raw_drop) is True
+    raw_personal = "I watched the highlights and I honestly think Arda Güler deserved to start this game!"
+    assert _is_bluesky_link_card_news_drop(news_card_post, raw_personal, raw_personal) is False
+
+    # 6. End-to-end Bluesky pagination + filtering_funnel + zero handle leakage!
+    clear_discourse_cache()
+    pages_seen = []
+
+    def paginated_bsky(_ep, params):
+        cur = params.get("cursor")
+        pages_seen.append(cur)
+        if cur is None:
+            return {
+                "cursor": "page2",
+                "posts": [
+                    {
+                        "uri": f"at://did:plc:{'a' * 24}/app.bsky.feed.post/bot1",
+                        "author": {"handle": "ntvspor.bsky.social", "displayName": "NTV Spor"},
+                        "record": {
+                            "$type": "app.bsky.feed.post",
+                            "createdAt": "2026-11-28T10:00:00Z",
+                            "text": "Arda Güler için çarpıcı açıklama geldi!",
+                            "langs": ["tr"],
+                        },
+                    },
+                    {
+                        "uri": f"at://did:plc:{'2' * 24}/app.bsky.feed.post/off1",
+                        "author": {"handle": "ali_k.bsky.social", "displayName": "Ali"},
+                        "record": {
+                            "$type": "app.bsky.feed.post",
+                            "createdAt": "2026-11-28T10:01:00Z",
+                            "text": "Güler yüzlü çalışanları olan Arda kafede kahve içtim bugün.",
+                            "langs": ["tr"],
+                        },
+                    },
+                    {
+                        "uri": f"at://did:plc:{'3' * 24}/app.bsky.feed.post/tick1",
+                        "author": {"handle": "can_m.bsky.social", "displayName": "Can"},
+                        "record": {
+                            "$type": "app.bsky.feed.post",
+                            "createdAt": "2026-11-28T10:02:00Z",
+                            "text": "GOOOOOOOL! 71' Arda Güler (Real Madrid 2-0 Sociedad)",
+                            "langs": ["tr"],
+                        },
+                    },
+                ],
+            }
+        return {
+            "posts": [
+                {
+                    "uri": f"at://did:plc:{'4' * 24}/app.bsky.feed.post/h1",
+                    "author": {"handle": "zeynep_secret_handle.bsky.social", "displayName": "Zeynep"},
+                    "record": {
+                        "$type": "app.bsky.feed.post",
+                        "createdAt": "2026-11-28T10:05:00Z",
+                        "text": "Bu ayrıcalığı henüz tam anlamıyla idrak edebildiğimizi düşünmüyorum, Arda Güler bambaşka.",
+                        "langs": ["tr"],
+                    },
+                },
+                {
+                    "uri": f"at://did:plc:{'5' * 24}/app.bsky.feed.post/h2",
+                    "author": {"handle": "mert_secret_handle.bsky.social", "displayName": "Mert"},
+                    "record": {
+                        "$type": "app.bsky.feed.post",
+                        "createdAt": "2026-11-28T10:06:00Z",
+                        "text": "Arda Güler bu hafta çok iyi top oynadı, izlerken gerçekten çok keyif aldım.",
+                        "langs": ["tr"],
+                    },
+                },
+            ]
+        }
+
+    res = collect_live_discourse(
+        "Arda Güler",
+        "tr",
+        ["bluesky"],
+        fetchers={"bluesky": paginated_bsky},
+        nlp_engine="lexical",
+    )
+    assert pages_seen[:2] == [None, "page2"]
+    assert res["sample_size"] == 2
+    funnel = res["filtering_funnel"]
+    assert funnel["raw_fetched"] == 5
+    assert funnel["excluded_news_bots"] == 2
+    assert funnel["excluded_irrelevant"] == 1
+    assert funnel["excluded_neural_news"] == 0
+    assert funnel["human_sample_n"] == 2
+    assert res["low_human_sample"] is True
+
+    # Strict privacy invariant: ZERO author handles (neither blocked bots nor kept humans) in payload!
+    dumped = json.dumps(res, ensure_ascii=False)
+    assert "ntvspor.bsky.social" not in dumped
+    assert "zeynep_secret_handle" not in dumped
+    assert "mert_secret_handle" not in dumped
+
+
+def test_residual_bot_leaks_and_turkish_lang_calibration():
+    """Verify fixes for Kimi Antonelli & Arda Güler live Chrome findings:
+    1. Relative URL paths + UTM query strings stripped in pii_scrub.
+    2. dlvr.it / IFTTT / Zapier cross-posting bots excluded.
+    3. Generalized regional-indicator flag stat bots (🇮🇹 In 2026...) & multi-publisher digests excluded.
+    4. Lemmy visible-head relevance rejects buried off-topic megathreads.
+    5. Turkish Bluesky search stays lang='tr' (including ASCII-folded variant) and keeps ASCII Turkish fan posts.
+    """
+    from app.core.live_discourse import (
+        collect_bluesky_posts,
+        collect_lemmy_posts,
+        is_news_or_ticker_post,
+        is_spam_or_ad_post,
+        matches_study_language,
+    )
+    from app.core.pii_scrub import scrub_pii
+
+    # 1 & 2. Relative URL path + UTM scrub & dlvr.it bot exclusion
+    dlvr_raw = "Kimi Antonelli Qatar preview /other-sports/qatar-gp-2026-preview-1234?utm_source=dlvr.it&utm_medium=mastodon"
+    dlvr_clean = scrub_pii(dlvr_raw)
+    assert "/other-sports/" not in dlvr_clean
+    assert "utm_source" not in dlvr_clean
+    assert "dlvr.it" not in dlvr_clean
+    assert is_spam_or_ad_post(dlvr_raw, dlvr_clean) is True
+
+    # 3. Any regional-indicator flag stat bot (🇮🇹, 🇹🇷 with Turkish apostrophe suffix 'i/'ı) & multi-article digests
+    ita_bot = "🇮🇹 In 2026, Kimi Antonelli became the only driver to finish in the top 5 in his opening three races."
+    assert is_news_or_ticker_post(ita_bot, scrub_pii(ita_bot)) is True
+    tr_flag_apostrophe_1 = "🇹🇷 Mourinho, Arda Güler ve Bellingham’ı şampiyonlar ligi maçında dinlendirecek"
+    tr_flag_apostrophe_2 = "🇹🇷 Marca, Arda Güler’i Türk dehası olarak tanımladı"
+    assert is_news_or_ticker_post(tr_flag_apostrophe_1, scrub_pii(tr_flag_apostrophe_1)) is True
+    assert is_news_or_ticker_post(tr_flag_apostrophe_2, scrub_pii(tr_flag_apostrophe_2)) is True
+    alert_flag_bot = "🚨 🇮🇹 In 2026, Kimi Antonelli became the youngest driver to lead consecutive laps."
+    assert is_news_or_ticker_post(alert_flag_bot, scrub_pii(alert_flag_bot)) is True
+    digest = "Daily Mail: Kimi Antonelli shines in practice - HuffPost UK: Mercedes updates floor package ahead of qualifying"
+    assert is_news_or_ticker_post(digest, scrub_pii(digest)) is True
+
+    # 4. Lemmy visible-head check rejects megathread where query is buried past char 360
+    buried_body = ("General motorsport discussion about circuit weather, tires, and paddock logistics. " * 10) + "Kimi Antonelli mentioned at the very end."
+    lemmy_res = collect_lemmy_posts(
+        "Kimi Antonelli",
+        "en",
+        fetcher=lambda _ep, prm: {
+            "type_": "Comments",
+            "comments": [{
+                "post": {"id": 10, "ap_id": "https://lemmy.world/post/10", "local": False, "nsfw": False, "removed": False, "deleted": False},
+                "community": {"local": False, "nsfw": False, "removed": False, "deleted": False, "hidden": False, "visibility": "Public"},
+                "comment": {
+                    "id": 99, "post_id": 10, "ap_id": "https://lemmy.world/comment/99",
+                    "content": buried_body, "published": "2026-11-28T17:00:00Z",
+                    "local": False, "removed": False, "deleted": False, "nsfw": False,
+                },
+                "creator": {"name": "RaceFan"},
+            }],
+        } if prm["type_"] == "Comments" else {"type_": "Posts", "posts": []},
+    )
+    assert lemmy_res["count"] == 0
+    assert lemmy_res["funnel"]["excluded_irrelevant"] == 1
+
+    # 5. Turkish Bluesky search passes explicit lang="tr" + ASCII Turkish fan comments survive
+    assert matches_study_language("Arda Guler sahada cok iyi oynuyor helal olsun", "tr", "tr") is True
+    seen_params: list[dict] = []
+
+    def tr_bsky_spy(_ep, prm):
+        seen_params.append(dict(prm))
+        if prm.get("q") == "arda guler":
+            return {
+                "posts": [{
+                    "uri": f"at://did:plc:{'b' * 24}/app.bsky.feed.post/trfan1",
+                    "author": {"handle": "can_spor.bsky.social", "displayName": "Can Spor"},
+                    "record": {
+                        "$type": "app.bsky.feed.post",
+                        "createdAt": "2026-11-28T11:00:00Z",
+                        "text": "Arda Guler sahada cok iyi oynuyor, gercekten helal olsun!",
+                        "langs": ["tr"],
+                    },
+                }],
+            }
+        return {"posts": []}
+
+    tr_res = collect_bluesky_posts("Arda Güler", "tr", fetcher=tr_bsky_spy)
+    assert any(p.get("lang") == "tr" and p.get("q") == "Arda Güler" for p in seen_params)
+    assert any(p.get("lang") == "tr" and p.get("q") == "arda guler" for p in seen_params)
+    assert tr_res["count"] == 1
+
+    # 6. English lang=en Bluesky enforcement, Vietnamese/Spanish rejection, W88 spam, youtu.be scrub & press-quote bots
+    en_seen: list[dict] = []
+    collect_bluesky_posts("Arda Güler", "en", fetcher=lambda _ep, prm: (en_seen.append(dict(prm)), {"posts": []})[1])
+    assert any(p.get("lang") == "en" for p in en_seen)
+
+    assert matches_study_language("Con Vinícius Júnior y Arda Güler en el campo, en ingles le decimos masterclass pero muy bien todo", "en", "en") is False
+    assert matches_study_language("Arda Guler bứt phá đẳng cấp tại Real Madrid | W88 DARK", "en", "en") is False
+    assert is_spam_or_ad_post("Arda Guler Co The Vuon Tam | W88 DARK", "Arda Guler Co The Vuon Tam | W88 DARK") is True
+    assert "youtu.be" not in scrub_pii("Great goal by Arda Güler youtu.be/abc123XYZ")
+
+    for bot_post in (
+        '1/2 🚨 🇹🇷 José Mourinho: "Arda is a special player with incredible quality."',
+        '🚨 Fede Valverde: "We all trust Arda Güler completely."',
+        '🤍 🌟 Arda Güler: "I am very happy at Real Madrid."',
+        '🤍 🐢 Kylian Mbappé on Arda Güler signing new contract: "He deserves everything."',
+        'Asked Lewis Hamilton about his recent trip to Egypt and the Rafah border: "There are certain countries that should take more responsibility... We need a huge humanitarian rescue mission [in Gaza]..."',
+        'I spoke to Lewis Hamilton about Ferrari upgrades ahead of qualifying: "We are pushing hard."',
+        "Arda Güler reaches 15 G/A in his last four UEFA Champions League games: 🅰️🅰️ vs PSV",
+        "Güler Stuns Sevilla With A Rocket as Elche 2-3 Real Madrid",
+        "Real Madrid vs City matchups that decide it, ranked",
+        "Arda Güler's left foot deserves its own highlight reel",
+        "Arda Güler, 2032’ye kadar Real Madrid’de!",
+        "İspanya LaLiga'nın resmi hesabından Arda Güler ve Mbappé paylaşımı.",
+    ):
+        assert is_news_or_ticker_post(bot_post, scrub_pii(bot_post)) is True, f"Should exclude bot/wire: {bot_post}"
+
+    # 7. Passing-analogy rejection & strict visible-excerpt (280-char) alignment for HN / Lemmy
+    from app.core.live_discourse import EXCERPT_MAX_CHARS, collect_hackernews_posts, matches_query_relevance
+
+    assert matches_query_relevance(
+        "Lewis Hamilton",
+        "Unpopular take: Even with perfect FSD (say having the robotic equivalent of a Lewis Hamilton in every car), crashes still happen.",
+    ) is False
+    assert matches_query_relevance(
+        "Lewis Hamilton",
+        "Lewis Hamilton putting that Ferrari on the front row in the rain was an absolute masterclass.",
+    ) is True
+
+    # HN comment where "Lewis Hamilton" only appears past char 280 (between 290 and 350) MUST be rejected!
+    hn_offscreen = (
+        "Keyboards have had functions that let them play music for decades. >actual artists who use AI "
+        "are just leveraging modern synthesizer tools across studios and digital audio workstations to "
+        "expand creative expression in countless unexpected directions every single year. "
+        "Lewis Hamilton also plays piano."
+    )
+    assert len(hn_offscreen) > EXCERPT_MAX_CHARS
+    hn_res = collect_hackernews_posts(
+        "Lewis Hamilton",
+        "en",
+        fetcher=lambda _ep, prm: {
+            "hits": [
+                {
+                    "objectID": "hn-offscreen-1",
+                    "author": "synthfan",
+                    "comment_text": hn_offscreen,
+                    "created_at": "2026-11-28T14:00:00Z",
+                },
+                {
+                    "objectID": "hn-visible-2",
+                    "author": "f1reader",
+                    "comment_text": (
+                        "Lewis Hamilton said something like that too I think. "
+                        + ("Here is some neutral background about regulations and telemetry systems. " * 4)
+                        + "This hidden tail beyond 280 chars has terrible awful disaster blunder words!"
+                    ),
+                    "created_at": "2026-11-28T15:00:00Z",
+                },
+            ]
+        } if prm.get("tags") == "comment" else {"hits": []},
+    )
+    assert hn_res["count"] == 1
+    assert hn_res["funnel"]["excluded_irrelevant"] == 1
+    assert len(hn_res["items"][0]["text"]) <= EXCERPT_MAX_CHARS + 1
+    assert "terrible" not in hn_res["items"][0]["text"]
+    assert "disaster" not in hn_res["items"][0]["text"]
+
+    # 8. Markdown image scrubbing, residual aggregator/press-conference/YouTube bots & pet-namesake anecdotes
+    md_dirty = "Lewis Hamilton podium celebration ![Image 2](https://lemmy.world/pictrs/image/abc.webp) ![alt]( ![] ( check [this](https://example.com/a) trailing ]("
+    md_clean = scrub_pii(md_dirty)
+    assert "![" not in md_clean
+    assert "](" not in md_clean
+    assert "Image 2" not in md_clean
+    assert "https://" not in md_clean
+    assert "Lewis Hamilton podium celebration" in md_clean
+
+    for residual_bot in (
+        "Developing · Lewis Hamilton arrives at the Ferrari garage ahead of FP1",
+        "Lewis Hamilton calls for calm — Reported by Reuters and 6 more outlets",
+        "Live map: Lewis Hamilton parade route through Maranello",
+        "FIA DRIVERS PRESS CONFERENCE: Lewis Hamilton answers questions in Las Vegas",
+        "Pre-Race Press Conference with Lewis Hamilton and Charles Leclerc",
+        "YouTube video by Formula 1: Lewis Hamilton Best Overtakes",
+        "Referring to the Beyond The Grid Podcast, Lewis Hamilton discussed Ferrari.",
+        "🗣️ Lewis Hamilton reflects on a tough weekend and remains confident for Qatar",
+        "Lewis Hamilton on proving his doubters wrong ahead of the 2026 campaign",
+    ):
+        assert is_news_or_ticker_post(residual_bot, scrub_pii(residual_bot)) is True, f"Missed aggregator/press bot: {residual_bot}"
+
+    for namesake in (
+        "My neighbor has a dog called Lewis Hamilton that barks at every delivery truck.",
+        "We named our cat Lewis Hamilton because he zooms around the living room.",
+        "Our puppy is named after the musical, not Lewis Hamilton.",
+        "My cousin's hamster is named after Lewis Hamilton.",
+    ):
+        assert matches_query_relevance("Lewis Hamilton", namesake) is False, f"Missed pet/namesake: {namesake}"
+
+
+

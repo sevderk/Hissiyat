@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {researchMethods, isResearchMethod} from '../src/lib/research-journey-scope.ts';
-import {formatTrendsGeography, liveTrendsMonthError, validLiveTrendsTerm} from '../src/lib/trends-live.ts';
+import {isExploreCountry} from '../src/lib/explore-geography.ts';
+import {allTrendsGeographies, formatTrendsGeography, liveTrendsMonthError, validLiveTrendsTerm} from '../src/lib/trends-live.ts';
 
 test('live Google Trends API and Wikipedia + Live Trends are first-class journey methods', () => {
   assert.ok(researchMethods.includes('trends-live'));
@@ -29,4 +30,20 @@ test('live Trends validation supports flexible geographies and up to 60 months i
   assert.ok(!validLiveTrendsTerm('a'));
   assert.equal(formatTrendsGeography('worldwide', 'tr'), 'Dünya geneli');
   assert.equal(formatTrendsGeography('worldwide', 'en'), 'Worldwide');
+});
+
+test('Trends region list excludes CQ and guarantees deterministic SSR/client TR+EN labels', () => {
+  assert.equal(isExploreCountry('CQ'), false);
+  assert.ok(!allTrendsGeographies.includes('CQ'));
+  // Even if an external or saved scope references CQ directly, TR and EN render identically.
+  assert.equal(formatTrendsGeography('CQ', 'tr'), 'Sark');
+  assert.equal(formatTrendsGeography('CQ', 'en'), 'Sark');
+  // Every <option> code in allTrendsGeographies must resolve to a non-code label in both TR and EN.
+  for (const code of allTrendsGeographies) {
+    if (code === 'worldwide') continue;
+    const trLabel = formatTrendsGeography(code, 'tr');
+    const enLabel = formatTrendsGeography(code, 'en');
+    assert.ok(trLabel && trLabel !== code, `TR ICU drift / raw fallback for ${code}: ${trLabel}`);
+    assert.ok(enLabel && enLabel !== code, `EN ICU drift / raw fallback for ${code}: ${enLabel}`);
+  }
 });

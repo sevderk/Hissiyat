@@ -20,6 +20,7 @@ from app.core.event_analyst import (
     AnalystError, GeminiEventAnalystProvider, explain_run_date, generate_run_brief, get_cached_gemini_model,
 )
 from app.core.global_attention import build_global_attention_map, extract_geo_map_params_from_run
+from app.core.hybrid_nlp import get_nlp_capabilities
 from app.core.live_discourse import collect_live_discourse, generate_discourse_brief
 from app.core.local_interpretation import InterpretationError, MODEL_ALIAS, PROMPT_VERSION, generate_interpretation, require_v2_plan
 from app.core.research import ResearchError, run_research
@@ -427,22 +428,31 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
                       "collected_at": timestamp(time())}}
             evidence = []
         elif isinstance(scope, DiscourseScope):
+            nlp_cfg = request.app.state.settings.nlp_engine
+            nlp_off = nlp_cfg == "lexical"
             discourse_data = await run_in_threadpool(
                 lambda: collect_live_discourse(
                     scope.query,
                     scope.language,
                     list(scope.sources),
                     wiki_title=scope.wiki_title,
+                    nlp_engine=scope.nlp_engine,
+                    configured_nlp_mode=nlp_cfg,
+                    without_model_mode=nlp_off,
                 )
             )
             result = {"kind": "discourse", "data": discourse_data}
             evidence = []
         elif isinstance(scope, Unified360Scope):
+            nlp_cfg = request.app.state.settings.nlp_engine
+            nlp_off = nlp_cfg == "lexical"
             unified_data = await run_in_threadpool(
                 lambda: run_unified_360(
                     scope,
                     trends_key=key,
                     fixture_transport=workspace.fixture_transport,
+                    configured_nlp_mode=nlp_cfg,
+                    without_model_mode=nlp_off,
                 )
             )
             result = {"kind": "unified_360", "data": unified_data}
@@ -647,15 +657,19 @@ async def start_unified_360_run(request: Request):
     workspace = request.app.state.research_workspace
     key = configured_trends_key(request)
     try:
+        nlp_cfg = request.app.state.settings.nlp_engine
+        nlp_off = nlp_cfg == "lexical"
         data = await asyncio.wait_for(
             run_in_threadpool(
                 lambda: run_unified_360(
                     scope,
                     trends_key=key,
                     fixture_transport=workspace.fixture_transport,
+                    configured_nlp_mode=nlp_cfg,
+                    without_model_mode=nlp_off,
                 )
             ),
-            timeout=26.0,
+            timeout=50.0,
         )
     except TimeoutError:
         return problem(504, "upstream_timeout")
@@ -703,10 +717,18 @@ async def start_text_lab_run(request: Request):
     if session is None or len(session.runs) >= MAX_RUNS:
         return problem(429, "result_limit")
     workspace = request.app.state.research_workspace
+    nlp_cfg = request.app.state.settings.nlp_engine
+    nlp_off = nlp_cfg == "lexical"
     try:
         data = await asyncio.wait_for(
-            run_in_threadpool(lambda: analyze_text_lab(payload)),
-            timeout=26.0,
+            run_in_threadpool(
+                lambda: analyze_text_lab(
+                    payload,
+                    configured_nlp_mode=nlp_cfg,
+                    without_model_mode=nlp_off,
+                )
+            ),
+            timeout=50.0,
         )
     except TimeoutError:
         return problem(504, "upstream_timeout")
@@ -1421,12 +1443,17 @@ async def capabilities(request: Request):
     gemini_key = configured_gemini_key(request)
     configured_model = request.app.state.settings.gemini_model
     active_model = get_cached_gemini_model(gemini_key, configured_model) or configured_model
+    nlp_cfg = request.app.state.settings.nlp_engine
+    nlp_caps = await run_in_threadpool(
+        lambda: get_nlp_capabilities(configured_mode=nlp_cfg, without_model_mode=(nlp_cfg == "lexical"))
+    )
     return reply(200, {
         "minilm_configured": request.app.state.settings.local_analysis_model_dir is not None,
         "durable_history_configured": request.app.state.settings.workspace_persistence,
         "trends_api_configured": configured_trends_key(request) is not None,
         "gemini_api_configured": gemini_key is not None,
         "gemini_model": active_model,
+        "nlp": nlp_caps,
         "workspace_protocol": WORKSPACE_PROTOCOL,
         "workspace_instance": request.app.state.workspace_instance,
     })

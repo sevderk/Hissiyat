@@ -9,6 +9,7 @@ import type {CrossResult, CrossScope} from './cross-study';
 import type {ExploreReferenceKind} from './trends-csv';
 import type {LiveTrendsResult, LiveTrendsScope, WikiTrendsResult, WikiTrendsScope} from './trends-live';
 import type {DiscourseScope, HissiyatProfile, LiveDiscourseResult} from './live-discourse';
+import type {NlpTelemetry} from './nlp-telemetry';
 import type {TextLabResult, TextLabScope} from './text-lab';
 import type {Unified360Result, Unified360Scope} from './unified-360';
 import type {PeakLag} from './series-analysis';
@@ -41,6 +42,7 @@ export type CompareSummary = {
   peak_lag: PeakLag | null;
   discourse_sample: number | null;
   hissiyat_profile: HissiyatProfile | null;
+  nlp_telemetry?: NlpTelemetry | null;
   top_themes: {label: string; size: number; share_percent: number; keywords: string[]}[];
 };
 export type ExploreDraft = {source: 'explore'; url: string | null; term: string; start: string; end: string; regions: string[]; sha256: string;

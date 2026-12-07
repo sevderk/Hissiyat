@@ -241,7 +241,7 @@ def test_geo_map_fastapi_endpoints_standalone_and_run_attached(monkeypatch):
         # 1. Capabilities advertises protocol v12
         caps = local.get(ROOT + "/capabilities", headers=LOCAL)
         assert caps.status_code == 200
-        assert caps.json()["workspace_protocol"] == "research-workspace-v13"
+        assert caps.json()["workspace_protocol"] == "research-workspace-v14"
 
         # 2. Standalone POST /geo-map
         res = local.post(

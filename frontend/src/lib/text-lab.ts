@@ -1,4 +1,5 @@
 import type {DiscourseTheme, HissiyatDimensionId, HissiyatProfile} from './live-discourse.ts';
+import type {NlpTelemetry, SegmentProvenance} from './nlp-telemetry.ts';
 
 export type TextLabFormat = 'paste' | 'txt' | 'md' | 'csv' | 'pdf';
 export type TextLabSegmentation = 'article' | 'corpus';
@@ -42,6 +43,7 @@ export type TextLabSegment = {
   index: number;
   pos_pct: number;
   dimensions: HissiyatDimensionId[];
+  provenance?: SegmentProvenance;
   text: string;
 };
 
@@ -57,6 +59,7 @@ export type TextLabResult = {
   gpu_accelerated: boolean;
   model_label_tr: string;
   model_label_en: string;
+  nlp_telemetry?: NlpTelemetry;
   segment_count: number;
   word_count: number;
   estimated_reading_minutes: number;

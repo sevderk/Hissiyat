@@ -220,6 +220,111 @@ export const eventAnalystCopy = {
   },
 } as const;
 
+export type MergedAnomalyEntry = {
+  series_label: string;
+  short_label: string;
+  ratio: number | null;
+  kind: 'peak' | 'surge' | 'drop';
+  z_score: number;
+  value: number;
+};
+
+export type MergedAnomaly = {
+  date: string;
+  kind: 'peak' | 'surge' | 'drop';
+  is_sustained_plateau: boolean;
+  is_convergent: boolean;
+  combined_score: number;
+  primary_series_label?: string;
+  entries: MergedAnomalyEntry[];
+};
+
+function shortSeriesTag(label: string): string {
+  const cleaned = label.trim();
+  if (!cleaned) return '';
+  const low = cleaned.toLowerCase();
+  if (low === 'wikipedia' || low.startsWith('wikipedia ')) return 'Wiki';
+  if (low === 'google trends' || low.startsWith('google trends') || low === 'trends') return 'Trends';
+  return cleaned;
+}
+
+function anomalyProminence(item: SeriesAnomaly): number {
+  const ratio = typeof item.ratio === 'number' && Number.isFinite(item.ratio) && item.ratio > 0 ? item.ratio : 1;
+  const fold = ratio >= 1 ? ratio : 1 / ratio;
+  const weight = Math.max(1, Math.log2(fold + 1));
+  return Math.abs(Number(item.z_score) || 0) * weight;
+}
+
+/**
+ * Merge same-date anomalies across Wikipedia and Google Trends into unified peak pills,
+ * ranked by combined prominence across up to `maxDates` distinct calendar dates (default 6).
+ */
+export function mergeAnomaliesByDate(anomalies: SeriesAnomaly[], maxDates = 6): MergedAnomaly[] {
+  const byDate = new Map<string, SeriesAnomaly[]>();
+  for (const item of anomalies) {
+    if (!item || typeof item.date !== 'string') continue;
+    const iso = item.date.slice(0, 10);
+    if (!iso) continue;
+    const list = byDate.get(iso);
+    if (list) list.push(item);
+    else byDate.set(iso, [item]);
+  }
+
+  const merged: MergedAnomaly[] = [];
+  for (const [iso, rawGroup] of byDate.entries()) {
+    // Deduplicate by normalized series_label, keeping highest-prominence record per series on that date.
+    const perSeries = new Map<string, SeriesAnomaly>();
+    for (const item of rawGroup) {
+      const key = (item.series_label || '').trim().toLowerCase();
+      const prev = perSeries.get(key);
+      if (!prev || anomalyProminence(item) > anomalyProminence(prev)) {
+        perSeries.set(key, item);
+      }
+    }
+    const members = [...perSeries.values()].sort((a, b) => {
+      const aShort = shortSeriesTag(a.series_label || '');
+      const bShort = shortSeriesTag(b.series_label || '');
+      // Place Wiki before Trends cleanly when both converge on the same date.
+      if (aShort === 'Wiki' && bShort === 'Trends') return -1;
+      if (aShort === 'Trends' && bShort === 'Wiki') return 1;
+      return anomalyProminence(b) - anomalyProminence(a);
+    });
+
+    const combinedScore = members.reduce((acc, item) => acc + anomalyProminence(item), 0);
+    const kind: 'peak' | 'surge' | 'drop' = members.some(m => m.kind === 'peak')
+      ? 'peak'
+      : members.some(m => m.kind === 'surge')
+        ? 'surge'
+        : 'drop';
+    const isSustainedPlateau = members.length > 0 && members.every(m => Boolean(m.is_sustained_plateau));
+    const entries: MergedAnomalyEntry[] = members.map(m => ({
+      series_label: m.series_label || '',
+      short_label: shortSeriesTag(m.series_label || ''),
+      ratio: m.ratio ?? null,
+      kind: m.kind,
+      z_score: m.z_score,
+      value: m.value,
+    }));
+
+    merged.push({
+      date: iso,
+      kind,
+      is_sustained_plateau: isSustainedPlateau,
+      is_convergent: entries.length >= 2,
+      combined_score: combinedScore,
+      primary_series_label: entries.length === 1 && entries[0].series_label ? entries[0].series_label : undefined,
+      entries,
+    });
+  }
+
+  merged.sort((a, b) => {
+    if (b.combined_score !== a.combined_score) return b.combined_score - a.combined_score;
+    return b.date.localeCompare(a.date);
+  });
+
+  return merged.slice(0, Math.max(1, maxDates));
+}
+
 export function formatPeakLagText(lag: PeakLag, locale: 'tr' | 'en'): string {
   const copy = eventAnalystCopy[locale];
   const fullFmt = new Intl.DateTimeFormat(locale, {dateStyle: 'medium', timeZone: 'UTC'});

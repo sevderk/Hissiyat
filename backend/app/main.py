@@ -31,6 +31,15 @@ def create_app(settings: Settings | None = None, *, trends_preview: dict | None 
         # Creating an engine is lazy: startup does not require PostgreSQL to be online.
         database = Database(configuration) if configuration.database_is_configured else None
         application.state.database = database
+        # Pre-load local RTX GPU Qwen2.5 weights asynchronously on startup so Run 1 has zero cold-start timeout.
+        if (
+            configuration.environment == "development"
+            and configuration.local_research == "1"
+            and configuration.nlp_engine in ("hybrid_gpu", "auto")
+        ):
+            from app.core.hybrid_nlp import start_background_gpu_warmup
+
+            start_background_gpu_warmup(configuration.hybrid_model_id)
         try:
             yield
         finally:
