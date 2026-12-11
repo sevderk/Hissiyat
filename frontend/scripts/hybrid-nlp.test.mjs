@@ -197,10 +197,10 @@ test('M8 UX polish: 2-option selector, collapsible technical details, zero Georg
   const wsTr = JSON.parse(readFileSync(resolve(import.meta.dirname, '../messages/workspace-tr.json'), 'utf8'));
   const wsEn = JSON.parse(readFileSync(resolve(import.meta.dirname, '../messages/workspace-en.json'), 'utf8'));
 
-  assert.ok(ps1.includes("protocol = 'research-workspace-v14'"));
+  assert.ok(ps1.includes("protocol = 'research-workspace-v15'"));
   assert.ok(ps1.includes('[switch]$EnableGpuNlp'));
-  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v14'"));
-  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v14"'));
+  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v15'"));
+  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v15"'));
 
   // Exactly 2 <option> elements in NlpEngineSelector + collapsible technical details disclosure
   assert.equal((selector.match(/<option\s+value=/g) || []).length, 2);

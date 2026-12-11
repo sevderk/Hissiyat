@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
+import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {crossCopy, type CrossResult, type CrossScope} from '@/lib/cross-study';
@@ -9,6 +9,7 @@ import {decodeTrendsCsv, inspectTrendsCsv, maxTrendsCsvBytes, resolveExploreImpo
 import {firstWikiDay, lastWikiDay, matchesWikiResult, normalizeWikiTitle, validWikiTitle, wikiCopy, wikiSelectedArticles, wikiWindowError,
   type WikiPageviewScope, type WikiPreview, type WikiSelection} from '@/lib/wiki-pageviews';
 import {isExploreCountry} from '@/lib/explore-geography';
+import {formatTrendsGeography} from '@/lib/trends-live';
 import type {JourneyScope} from '@/lib/research-journey-scope';
 import {ResearchResultLayout, ResultMetrics} from './research-result-layout';
 import {ExploreReferenceDetails} from './trends-csv-results';
@@ -43,8 +44,7 @@ export function CrossStudyForm({initial, journey, active = true}: {initial?: Dra
   const running = useRef<AbortController | null>(null);
   const fileVersion = useRef(0);
   const latest = lastWikiDay();
-  const names = useMemo(() => new Intl.DisplayNames(language, {type: 'region'}), [language]);
-  const regionLabel = (code: string) => code === 'worldwide' ? names.of('001') : names.of(code);
+  const regionLabel = (code: string) => formatTrendsGeography(code, language);
   const question = (journey?.question ?? form.question).trim();
   const start = journey?.start ?? form.start;
   const end = journey?.end ?? form.end;
@@ -268,8 +268,7 @@ export function CrossStudyResult({runId, scope, data}: {runId: string; scope: Cr
     },
   ];
   const csvRegion = scope.explore.regions[0];
-  const geography = csvRegion === 'worldwide' ? (language === 'tr' ? 'Dünya geneli' : 'Worldwide')
-    : new Intl.DisplayNames(language, {type: 'region'}).of(csvRegion.split('-')[0]) + (csvRegion.includes('-') ? ' (' + csvRegion + ')' : '');
+  const geography = formatTrendsGeography(csvRegion, language);
   const bothDirections = data.directions[0] === 'rising'
     ? language === 'tr' ? 'Her iki ölçümün son hafta ortalaması ilk haftadan yüksekti.' : 'Both measures averaged higher in the last week than in the first.'
     : data.directions[0] === 'falling'

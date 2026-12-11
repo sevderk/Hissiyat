@@ -9,14 +9,15 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v14';
+const workspaceProtocol = 'research-workspace-v15';
+const sessionCreatePaths = new Set(['drafts', 'runs/unified-360', 'runs/text-lab', 'runs/compare-live']);
 const ownerCookie = 'hissiyat_research_history';
 const ownerPattern = /^[a-f0-9]{64}$/;
 const id = '[a-f0-9]{32}';
 const historyQueryKeys = new Set(['q', 'kind', 'language', 'pinned_only']);
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^(runs|history|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
-  POST: new RegExp(`^(trends-review|geo-map|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/unified-360|runs/text-lab|runs/${id}/(save|cancel|explain-date|ai-brief|discourse-brief|text-brief|geo-map|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
+  POST: new RegExp(`^(trends-review|geo-map|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/unified-360|runs/compare-live|runs/text-lab|runs/${id}/(save|cancel|explain-date|ai-brief|discourse-brief|text-brief|compare-brief|geo-map|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
   PATCH: new RegExp(`^(drafts/${id}|history/${id})$`),
   DELETE: new RegExp(`^(runs/${id}|history/${id})$`),
 };
@@ -211,10 +212,11 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
     const upstream = await fetch(`${localApi}/workspace/${path}${forwardSearch}`, {
       method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(path.endsWith('/interpretation') || path.endsWith('/series-interpretation') ? 160000
+        : path === 'runs/compare-live' ? 125000
         : path === 'runs/unified-360' ? 75000
         : path === 'runs/text-lab' || (path === 'runs' && method === 'POST') ? 60000
         : path === 'geo-map' || path.endsWith('/geo-map') ? 32000
-        : path.endsWith('/explain-date') || path.endsWith('/ai-brief') || path.endsWith('/discourse-brief') || path.endsWith('/text-brief') ? 50000
+        : path.endsWith('/explain-date') || path.endsWith('/ai-brief') || path.endsWith('/discourse-brief') || path.endsWith('/text-brief') || path.endsWith('/compare-brief') ? 50000
         : path.endsWith('/wiki-preview') ? 52000 : path.endsWith('/text-preview') ? 20000 : 12000),
     });
     const value = await upstream.json().catch(() => undefined);
@@ -247,7 +249,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
       response.cookies.set(ownerCookie, historyToken, {httpOnly: true, sameSite: 'strict', path: '/', maxAge: 31 * 86400});
     }
     const token = upstream.headers.get(sessionHeader);
-    if (upstream.status === 201 && (path === 'drafts' || path === 'runs/unified-360' || path === 'runs/text-lab') && token && token !== incoming && new RegExp(`^${id}$`).test(token)) {
+    if (upstream.status === 201 && sessionCreatePaths.has(path) && token && token !== incoming && new RegExp(`^${id}$`).test(token)) {
       response.cookies.set(sessionCookie, token, {httpOnly: true, sameSite: 'strict', path: '/', maxAge: 86400});
     }
     return response;

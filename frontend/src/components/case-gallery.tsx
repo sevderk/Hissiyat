@@ -8,6 +8,7 @@ import {
   CASE_GALLERY,
   caseGalleryCopy,
   caseLive360Href,
+  casePrefillForLocale,
   filterCaseGallery,
   type CaseCategoryId,
   type CaseStudyItem,
@@ -57,6 +58,7 @@ function CaseCard({
 }) {
   const copy = caseGalleryCopy[locale];
   const category = CASE_CATEGORIES.find(c => c.id === item.category);
+  const pref = casePrefillForLocale(item, locale);
 
   return (
     <article
@@ -77,7 +79,7 @@ function CaseCard({
       <div className="case-card-visual">
         <Sparkline values={item.sparkline} highlightIndex={item.highlightIndex} accent="#38BDF8" />
         <span className="case-scope-chip">
-          {item.prefill.language.toUpperCase()} · {item.prefill.geo === 'worldwide' ? 'GLOBAL' : item.prefill.geo} · {item.prefill.window}
+          {pref.language.toUpperCase()} · {pref.geo === 'worldwide' ? 'GLOBAL' : pref.geo} · {pref.window}
         </span>
       </div>
 
@@ -105,8 +107,8 @@ function CaseCard({
       )}
 
       <div className="case-card-actions">
-        <Link className="case-run-cta" href={caseLive360Href(item)}>
-          {copy.runLive} →
+        <Link className={item.mode === 'compare' ? 'case-run-cta is-compare' : 'case-run-cta'} href={caseLive360Href(item, locale)}>
+          {item.mode === 'compare' ? copy.runCompare : copy.runLive} →
         </Link>
         <button
           type="button"

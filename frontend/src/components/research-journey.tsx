@@ -5,11 +5,13 @@ import {useLocale} from 'next-intl';
 import {Link} from '@/i18n/navigation';
 import {CrossStudyForm} from './cross-study';
 import {ExploreStudyForm} from './explore-study-form';
+import {LiveCompareForm} from './live-compare';
 import {LiveDiscourseForm, type DiscoursePrefill} from './live-discourse';
 import {LiveTrendsForm, WikiTrendsForm} from './trends-live';
 import {Unified360Form, type Unified360Prefill} from './unified-360';
 import {WikiPageviewsForm} from './wiki-pageviews';
 import {StandaloneGlobalMapForm} from './world-map';
+import type {LiveComparePrefill} from '@/lib/live-compare';
 import {
   isResearchMethod,
   primaryResearchMethods,
@@ -31,6 +33,7 @@ const copy = {
     textLabLink: 'Metin Örüntü Labı',
     methods: {
       'unified-360': '★ 360° Konu Analizi',
+      compare: '⚖ Canlı Karşılaştır (2–4 Konu)',
       'trends-live': 'Canlı Google Trends',
       pageviews: 'Wikipedia',
       'wiki-trends': 'Wiki + Trends',
@@ -42,6 +45,7 @@ const copy = {
     },
     notes: {
       'unified-360': 'Google Trends, Wikipedia + düzenleme patlamaları, AI Olay Dedektifi ve 4 boyutlu Hissiyat tek ekranda.',
+      compare: '2, 3 veya 4 konuyu aynı tarih penceresinde paralel 360° motorla çalıştırıp çok çizgili grafik, Hissiyat farkı ve ortak/özgün temalarla karşılaştırın.',
       'trends-live': 'Resmî Google Trends Research API üzerinden canlı arama ilgisi grafiği.',
       pageviews: 'Tek bir Wikipedia makalesinin günlük görüntülemeleri ve düzenleme patlamaları.',
       'wiki-trends': 'Wikipedia okumaları ile canlı Google Trends ilgisini aynı takvimde eşleştirin.',
@@ -63,6 +67,7 @@ const copy = {
     textLabLink: 'Text Pattern Lab',
     methods: {
       'unified-360': '★ 360° Topic Study',
+      compare: '⚖ Compare Live (2–4 Topics)',
       'trends-live': 'Live Google Trends',
       pageviews: 'Wikipedia',
       'wiki-trends': 'Wiki + Trends',
@@ -74,6 +79,7 @@ const copy = {
     },
     notes: {
       'unified-360': 'Live Google Trends, Wikipedia views + edit bursts, AI Event Detective, and 4-dimension Hissiyat in one view.',
+      compare: 'Run 2, 3, or 4 topics side-by-side with multi-line attention curves, 4-dimension Hissiyat face-offs, and shared vs. unique themes.',
       'trends-live': 'Live search-interest graph for one or two terms via the official Google Trends Research API.',
       pageviews: 'Daily pageviews and revision bursts for one Wikipedia article.',
       'wiki-trends': 'Align Wikipedia pageviews with live Google Trends interest on a shared calendar.',
@@ -110,10 +116,12 @@ export function ResearchJourney({
   preset,
   discoursePrefill,
   unified360Prefill,
+  comparePrefill,
 }: {
   preset?: ResearchMethod;
   discoursePrefill?: DiscoursePrefill;
   unified360Prefill?: Unified360Prefill;
+  comparePrefill?: LiveComparePrefill;
 }) {
   const language = useLocale() === 'tr' ? 'tr' : 'en';
   const text = copy[language];
@@ -141,12 +149,17 @@ export function ResearchJourney({
     const url = new URL(window.location.href);
     url.searchParams.set('preset', value);
     url.searchParams.delete('question');
-    if (value !== 'discourse' && value !== 'unified-360') {
+    if (value !== 'discourse' && value !== 'unified-360' && value !== 'compare') {
       url.searchParams.delete('topic');
+      url.searchParams.delete('topicA');
+      url.searchParams.delete('topicB');
+      url.searchParams.delete('wikiA');
+      url.searchParams.delete('wikiB');
       url.searchParams.delete('lang');
       url.searchParams.delete('wiki');
       url.searchParams.delete('geo');
       url.searchParams.delete('window');
+      url.searchParams.delete('days');
     }
     url.hash = '';
     window.history.replaceState(null, '', url.pathname + url.search);
@@ -219,6 +232,11 @@ export function ResearchJourney({
       {visited.includes('unified-360') && (
         <div hidden={method !== 'unified-360'}>
           <Unified360Form journey={journey} active={method === 'unified-360'} prefill={unified360Prefill} />
+        </div>
+      )}
+      {visited.includes('compare') && (
+        <div hidden={method !== 'compare'}>
+          <LiveCompareForm journey={journey} active={method === 'compare'} prefill={comparePrefill} />
         </div>
       )}
       {hasWiki && (

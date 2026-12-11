@@ -354,7 +354,7 @@ export const geoMapCopy = {
     legendHigh: 'Sıcak nokta',
     empty: 'Bu konu için küresel harita verisi alınamadı.',
     retry: 'Tekrar Dene',
-    standalonePlaceholder: 'Örn. Arda Güler, Formula 1, ChatGPT, İstanbul',
+    standalonePlaceholder: 'Örn. COP31, GTA VI, Spotify Wrapped, Bitcoin',
     standaloneButton: 'Küresel Haritayı Oluştur',
   },
   en: {
@@ -389,7 +389,7 @@ export const geoMapCopy = {
     legendHigh: 'Hotspot',
     empty: 'Global attention data could not be collected for this topic.',
     retry: 'Retry',
-    standalonePlaceholder: 'E.g. Arda Güler, Formula 1, ChatGPT, Istanbul',
+    standalonePlaceholder: 'E.g. GTA VI, COP31, Spotify Wrapped, EU AI Act',
     standaloneButton: 'Explore Global Map',
   },
 } as const;

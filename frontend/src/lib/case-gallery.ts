@@ -1,8 +1,20 @@
-export type CaseCategoryId = 'sport' | 'news_disaster' | 'tech_ai' | 'culture_city' | 'science_econ';
+export type CaseCategoryId =
+  | 'climate_policy'
+  | 'tech_ai'
+  | 'gaming_culture'
+  | 'cinema_media'
+  | 'economy_markets'
+  | 'city_weather_sport';
+
+export type CaseStudyMode = 'unified_360' | 'compare';
 
 export type CasePrefill = {
   topic: string;
   wiki_article: string;
+  topics?: string[];
+  wiki_articles?: (string | undefined)[];
+  topic_b?: string;
+  wiki_article_b?: string;
   language: 'tr' | 'en';
   geo: string;
   window: '30d' | '60d' | '90d';
@@ -15,6 +27,7 @@ export type BilingualText = {
 
 export type CaseStudyItem = {
   id: string;
+  mode: CaseStudyMode;
   category: CaseCategoryId;
   accent: string;
   title: BilingualText;
@@ -27,6 +40,7 @@ export type CaseStudyItem = {
   sparkline: number[];
   highlightIndex: number;
   prefill: CasePrefill;
+  prefillByLocale?: {tr?: CasePrefill; en?: CasePrefill};
 };
 
 export const CASE_CATEGORIES: {
@@ -34,87 +48,517 @@ export const CASE_CATEGORIES: {
   accent: string;
   label: BilingualText;
 }[] = [
-  {id: 'sport', accent: '#2563EB', label: {tr: 'Spor', en: 'Sports'}},
-  {id: 'news_disaster', accent: '#F43F5E', label: {tr: 'Gündem & Afet', en: 'News & Disasters'}},
-  {id: 'tech_ai', accent: '#4338CA', label: {tr: 'Teknoloji & AI', en: 'Tech & AI'}},
-  {id: 'culture_city', accent: '#0D9488', label: {tr: 'Kültür & Şehir', en: 'Culture & Cities'}},
-  {id: 'science_econ', accent: '#EA580C', label: {tr: 'Bilim & Ekonomi', en: 'Science & Economy'}},
+  {id: 'climate_policy', accent: '#10B981', label: {tr: 'İklim & Politika', en: 'Climate & Policy'}},
+  {id: 'tech_ai', accent: '#6366F1', label: {tr: 'Teknoloji & Yapay Zeka', en: 'Tech & AI'}},
+  {id: 'gaming_culture', accent: '#38BDF8', label: {tr: 'Oyun & Kültür', en: 'Gaming & Culture'}},
+  {id: 'cinema_media', accent: '#EC4899', label: {tr: 'Sinema & Medya', en: 'Cinema & Media'}},
+  {id: 'economy_markets', accent: '#F59E0B', label: {tr: 'Ekonomi & Piyasalar', en: 'Economy & Markets'}},
+  {id: 'city_weather_sport', accent: '#FB7185', label: {tr: 'Kent, Hava & Spor', en: 'City, Weather & Sports'}},
 ];
 
+// First 4 items power the Home showcase (4 distinct domains, ZERO F1 dominance:
+// Climate & Policy, Gaming & Culture, Tech & AI, Economy & Markets).
 export const CASE_GALLERY: CaseStudyItem[] = [
+  // 1. Home #1 — Climate & Policy (360°, TR/TR)
   {
-    id: 'kimi-antonelli-f1',
-    category: 'sport',
-    accent: '#2563EB',
+    id: 'cop31-antalya',
+    mode: 'unified_360',
+    category: 'climate_policy',
+    accent: '#10B981',
     title: {
-      tr: 'Kimi Antonelli & Formula 1',
-      en: 'Kimi Antonelli & Formula 1',
+      tr: 'COP31 (Antalya İklim Zirvesi)',
+      en: 'COP31 (Antalya Climate Summit)',
     },
     hook: {
-      tr: '2026 yarış hafta sonu zirvesi ile Google aramalarından Wikipedia okumalarına uzanan 1 günlük gecikmeyi inceleyin.',
-      en: 'Track the 2026 race-weekend spike and the classic 1-day lead from live Google searches to Wikipedia reading.',
+      tr: 'Antalya’daki küresel iklim zirvesinin Türkiye aramaları, çok dilli Wikipedia okumaları ve canlı kamuoyu tepkilerine yansımasını inceleyin.',
+      en: 'Track how the Antalya climate summit translates into live Turkish search spikes, Wikipedia edits, and public policy discourse.',
     },
     angleBadge: {
-      tr: 'Öncül-Ardıl Gecikme',
-      en: 'Lead-Lag Timing',
+      tr: '360° Küresel → Yerel',
+      en: '360° Global → Local',
     },
     whyItMatters: {
-      tr: 'Canlı spor olaylarında anlık merak önce arama motorlarında patlar; derinlemesine biyografi ve istatistik okuması ertesi gün Wikipedia’da zirve yapar.',
-      en: 'During live sports milestones, breaking curiosity peaks first in search engines while deeper biographical reading follows a day later on Wikipedia.',
+      tr: 'Uluslararası iklim zirveleri diplomasi manşetleriyle ani dikkat zirveleri üretir; AI Olay Dedektifi bu kırılmaları tarihli açık kaynaklarla doğrular.',
+      en: 'Global climate summits trigger sharp diplomatic attention bursts that the AI Event Detective grounds in dated open sources.',
     },
     patternToWatch: {
-      tr: 'Google Trends zirvesi ile Wikipedia sayfa görüntüleme zirvesi arasındaki 1 günlük kayma ve eş zamanlı Vikipedi düzenleme patlaması.',
-      en: 'A 1-day offset between the Google Trends peak and Wikipedia pageviews, accompanied by an immediate Wikipedia edit burst.',
+      tr: 'Zirve günlerindeki eş zamanlı Google Trends + Wikipedia zirveleri, küresel yayılım haritası ve Endişe & Eleştiri / Bilgi Arayışı dengesi.',
+      en: 'Convergent Google Trends + Wikipedia spikes on summit dates, global spread across editions, and Concern vs. Question balance.',
     },
     suggestedComparison: {
-      tr: 'Aynı dönemdeki Lewis Hamilton 360° çalışmasıyla karşılaştırarak nesil ve taraftar söylemi farkını görün.',
-      en: 'Compare side-by-side in /results against Lewis Hamilton over the same window to contrast attention and fan discourse.',
+      tr: 'COP31 vs. El Niño canlı karşılaştırmasıyla iklim politikası ve küresel hava olayı söylemini yan yana kıyaslayın.',
+      en: 'Launch COP31 vs. El Niño in Compare Live to contrast climate policy debate against weather-event discourse.',
     },
     tags: {
-      tr: ['formula 1', 'motorsporları', 'gecikme', 'şampiyonluk', 'spor'],
-      en: ['formula 1', 'motorsport', 'lead-lag', 'championship', 'sports'],
+      tr: ['cop31', 'antalya', 'iklim', 'zirve', 'politika', 'türkiye'],
+      en: ['cop31', 'antalya', 'climate', 'summit', 'policy', 'turkey'],
     },
-    sparkline: [14, 18, 16, 22, 19, 25, 31, 96, 74, 48, 34, 29, 24, 21],
-    highlightIndex: 7,
+    sparkline: [14, 18, 22, 27, 45, 76, 95, 88, 61, 44, 33, 25, 21, 19],
+    highlightIndex: 6,
     prefill: {
-      topic: 'Kimi Antonelli',
-      wiki_article: 'Kimi Antonelli',
+      topic: 'COP31',
+      wiki_article: 'COP31',
       language: 'tr',
       geo: 'TR',
       window: '30d',
     },
   },
+  // 2. Home #2 — Gaming & Culture (360°, EN/Global)
   {
-    id: 'istanbul-flood-vs-plateau',
-    category: 'news_disaster',
-    accent: '#F43F5E',
+    id: 'gta-vi-launch',
+    mode: 'unified_360',
+    category: 'gaming_culture',
+    accent: '#38BDF8',
     title: {
-      tr: 'İstanbul Şiddetli Yağış & Sel vs. Trafik Platosu',
-      en: 'Istanbul Heavy Rain & Flood vs. Traffic Plateau',
+      tr: 'GTA VI',
+      en: 'GTA VI',
     },
     hook: {
-      tr: 'Tek günlük keskin sel/hava olayı zirvesini, çok günlük haber dışı trafik platosundan nasıl ayırdığımızı görün.',
-      en: 'See how Hissiyat separates a sharp single-day flood spike from a multi-day non-news referral traffic plateau.',
+      tr: 'Küresel oyun kültürünün en büyük gündemindeki fragman/çıkış dalgalarını, Wikipedia düzenleme patlamalarını ve oyuncu hissiyatını görün.',
+      en: 'Inspect global hype waves, Wikipedia edit bursts, and real player excitement vs. delay frustration around GTA VI.',
+    },
+    angleBadge: {
+      tr: '360° Küresel Kültür',
+      en: '360° Global Culture',
+    },
+    whyItMatters: {
+      tr: 'Büyük eğlence ve oyun lansmanları birkaç saat içinde onlarca dilde eş zamanlı arama ve açık platform tartışması yaratır.',
+      en: 'Blockbuster game announcements trigger synchronized multilingual readership spikes and vibrant fan discourse within hours.',
+    },
+    patternToWatch: {
+      tr: 'Duyuru günlerindeki keskin dikey sıçrama, Olumlu & Destek ile fiyat/erteleme odaklı Endişe & Eleştiri dengesi.',
+      en: 'Sharp vertical spikes on announcement days alongside Positive & Support excitement vs. pricing/delay critique.',
+    },
+    suggestedComparison: {
+      tr: 'Nintendo Switch 2 vs. PlayStation 5 karşılaştırmasıyla yazılım heyecanını donanım rekabetiyle kıyaslayın.',
+      en: 'Pair with Nintendo Switch 2 vs. PlayStation 5 to contrast software hype against console hardware rivalry.',
+    },
+    tags: {
+      tr: ['gta vi', 'oyun', 'rockstar', 'kültür', 'küresel'],
+      en: ['gta vi', 'gaming', 'rockstar', 'culture', 'global'],
+    },
+    sparkline: [32, 35, 39, 44, 41, 89, 98, 76, 63, 54, 49, 52, 47, 45],
+    highlightIndex: 6,
+    prefill: {
+      topic: 'GTA VI',
+      wiki_article: 'Grand Theft Auto VI',
+      language: 'en',
+      geo: 'worldwide',
+      window: '30d',
+    },
+  },
+  // 3. Home #3 — Tech & AI (3-Way Compare Live, EN/Global)
+  {
+    id: 'chatgpt-gemini-claude',
+    mode: 'compare',
+    category: 'tech_ai',
+    accent: '#6366F1',
+    title: {
+      tr: 'ChatGPT vs. Gemini vs. Claude',
+      en: 'ChatGPT vs. Gemini vs. Claude',
+    },
+    hook: {
+      tr: 'Üç öncü yapay zekâ asistanının küresel ilgi ölçeğini, geliştirici deneyimi paylaşımlarını ve ortak/özgün tartışma temalarını tek ekranda canlı kıyaslayın.',
+      en: 'Compare three frontier AI assistants live—multi-line attention curves, developer experience vs. critique face-offs, and shared vs. unique themes.',
+    },
+    angleBadge: {
+      tr: '3’lü Canlı Karşılaştırma',
+      en: '3-Way Live Compare',
+    },
+    whyItMatters: {
+      tr: 'Yeni model sürümleri ve fiyat/limit değişiklikleri, üç büyük ekosistem arasındaki kullanıcı tercihlerini ve eleştiri odaklarını hızla ayrıştırır.',
+      en: 'Rapid model launches and pricing changes separate everyday workflow praise from reliability or limit critique across all three ecosystems.',
+    },
+    patternToWatch: {
+      tr: '3 çizgili Trends/Wiki grafiği, Deneyim & Gözlem lideri ve Ortak Temalar ile her modele özgü tartışma sütunları.',
+      en: '3-line Trends/Wiki trajectories, Experience & Observation leader, and Shared vs. model-unique theme columns.',
+    },
+    suggestedComparison: {
+      tr: 'AB Yapay Zekâ Yasası 360° vakasıyla birlikte inceleyerek ürün rekabetini düzenleyici gündemle birleştirin.',
+      en: 'Review alongside the EU AI Act 360° case to link consumer model rivalry with regulatory debate.',
+    },
+    tags: {
+      tr: ['chatgpt', 'gemini', 'claude', 'yapay zeka', 'karşılaştırma'],
+      en: ['chatgpt', 'gemini', 'claude', 'ai', 'comparison'],
+    },
+    sparkline: [52, 56, 59, 64, 71, 86, 78, 72, 68, 75, 92, 83, 77, 74],
+    highlightIndex: 10,
+    prefill: {
+      topic: 'ChatGPT',
+      wiki_article: 'ChatGPT',
+      topics: ['ChatGPT', 'Gemini', 'Claude'],
+      wiki_articles: ['ChatGPT', 'Google Gemini', 'Claude (AI)'],
+      topic_b: 'Gemini',
+      wiki_article_b: 'Google Gemini',
+      language: 'en',
+      geo: 'worldwide',
+      window: '30d',
+    },
+  },
+  // 4. Home #4 — Economy & Markets (Compare Live A vs. B — localized TR: Bitcoin vs. Altın / EN: Bitcoin vs. Gold)
+  {
+    id: 'bitcoin-vs-gold',
+    mode: 'compare',
+    category: 'economy_markets',
+    accent: '#F59E0B',
+    title: {
+      tr: 'Bitcoin vs. Altın',
+      en: 'Bitcoin vs. Gold',
+    },
+    hook: {
+      tr: 'Dijital varlık ve geleneksel güvenli limanın arama dalgalarını, makro kaygı söylemini ve yatırımcı hissiyatını yan yana ölçün.',
+      en: 'Contrast digital vs. traditional safe-haven attention curves, macro-risk concern deltas, and investor themes side by side.',
+    },
+    angleBadge: {
+      tr: 'Canlı A vs. B',
+      en: 'Live A vs. B',
+    },
+    whyItMatters: {
+      tr: 'Piyasa oynaklığı dönemlerinde Bitcoin ve altın aramaları farklı günlerde zirve yapabilir; kamuoyu söylemi risk algısındaki ayrışmayı gösterir.',
+      en: 'During macro volatility, crypto and gold often peak on different catalysts while public discourse reveals diverging risk perceptions.',
+    },
+    patternToWatch: {
+      tr: 'Zirve zamanlaması farkı, Endişe & Eleştiri ile İhtiyaç & Soru oranları ve ortak makroekonomi temaları.',
+      en: 'Peak-timing divergence, Concern & Critique vs. Need & Question deltas, and overlapping macroeconomic themes.',
+    },
+    suggestedComparison: {
+      tr: 'Türkiye Enflasyon 360° çalışmasıyla varlık ilgisini yerel ekonomik gündemle ilişkilendirin.',
+      en: 'Pair with the Turkish Inflation 360° study to connect global asset interest with local cost-of-living discourse.',
+    },
+    tags: {
+      tr: ['bitcoin', 'altın', 'ekonomi', 'piyasalar', 'karşılaştırma'],
+      en: ['bitcoin', 'gold', 'economy', 'markets', 'crypto', 'comparison'],
+    },
+    sparkline: [44, 49, 53, 68, 74, 62, 58, 83, 94, 79, 69, 64, 71, 67],
+    highlightIndex: 8,
+    prefill: {
+      topic: 'Bitcoin',
+      wiki_article: 'Bitcoin',
+      topics: ['Bitcoin', 'Gold'],
+      wiki_articles: ['Bitcoin', 'Gold'],
+      topic_b: 'Gold',
+      wiki_article_b: 'Gold',
+      language: 'en',
+      geo: 'worldwide',
+      window: '30d',
+    },
+    prefillByLocale: {
+      tr: {
+        topic: 'Bitcoin',
+        wiki_article: 'Bitcoin',
+        topics: ['Bitcoin', 'Altın'],
+        wiki_articles: ['Bitcoin', 'Altın'],
+        topic_b: 'Altın',
+        wiki_article_b: 'Altın',
+        language: 'tr',
+        geo: 'TR',
+        window: '30d',
+      },
+    },
+  },
+  // 5. Climate & Policy — Compare Live A vs. B (EN/Global)
+  {
+    id: 'cop31-vs-el-nino',
+    mode: 'compare',
+    category: 'climate_policy',
+    accent: '#10B981',
+    title: {
+      tr: 'COP31 vs. El Niño',
+      en: 'COP31 vs. El Niño',
+    },
+    hook: {
+      tr: 'İklim diplomasisi zirvesi ile küresel meteoroloji döngüsü arasındaki dikkat ritmi ve kamusal kaygı farkını canlı karşılaştırın.',
+      en: 'Contrast climate-policy summit attention against global El Niño weather-cycle curiosity and public concern.',
+    },
+    angleBadge: {
+      tr: 'Canlı A vs. B',
+      en: 'Live A vs. B',
+    },
+    whyItMatters: {
+      tr: 'Politika odaklı iklim gündemleri kurumsal eleştiri üretirken, doğa olayları daha çok bilgi arayışı ve yerel deneyim anlatıları doğurur.',
+      en: 'Policy summits tend to drive governance critique, whereas meteorological phenomena elicit information-seeking and lived weather observations.',
+    },
+    patternToWatch: {
+      tr: 'İhtiyaç & Bilgi Arayışı ile Endişe & Eleştiri arasındaki puan farkı ve ortak iklim/sıcaklık kavramları.',
+      en: 'Delta between Need & Question and Concern & Critique alongside shared climate and temperature themes.',
+    },
+    suggestedComparison: {
+      tr: 'COP31 Türkiye 360° çalışmasını açarak yerel Türkçe gündemi küresel İngilizce tartışmayla kıyaslayın.',
+      en: 'Open the Turkish COP31 360° case to compare local Turkish debate against global English coverage.',
+    },
+    tags: {
+      tr: ['cop31', 'el nino', 'iklim', 'hava', 'politika', 'karşılaştırma'],
+      en: ['cop31', 'el nino', 'climate', 'weather', 'policy', 'comparison'],
+    },
+    sparkline: [21, 25, 31, 46, 72, 91, 84, 62, 48, 43, 39, 36, 31, 28],
+    highlightIndex: 5,
+    prefill: {
+      topic: 'COP31',
+      wiki_article: '2026 United Nations Climate Change Conference',
+      topic_b: 'El Niño',
+      wiki_article_b: 'El Niño',
+      language: 'en',
+      geo: 'worldwide',
+      window: '30d',
+    },
+  },
+  // 6. Tech & AI — 360° (EN/Global)
+  {
+    id: 'eu-ai-act',
+    mode: 'unified_360',
+    category: 'tech_ai',
+    accent: '#6366F1',
+    title: {
+      tr: 'AB Yapay Zekâ Yasası (EU AI Act)',
+      en: 'EU AI Act',
+    },
+    hook: {
+      tr: 'Avrupa yapay zekâ regülasyonu etrafındaki uygulama dönüm noktalarını, çok dilli ilgiyi ve hukuk/teknoloji söylemini inceleyin.',
+      en: 'Inspect compliance milestones, multilingual readership, and legal vs. developer discourse around the EU AI Act.',
+    },
+    angleBadge: {
+      tr: '360° Regülasyon',
+      en: '360° Regulation',
+    },
+    whyItMatters: {
+      tr: 'Teknoloji düzenlemeleri yalnızca politika uzmanlarını değil geliştiricileri, şirketleri ve son kullanıcıları da doğrudan etkiler.',
+      en: 'Landmark AI legislation engages regulators, software engineers, and everyday users with sharply distinct questions and concerns.',
+    },
+    patternToWatch: {
+      tr: 'Yürürlük/uyum tarihlerindeki Wikipedia okuma artışları, Küresel Harita’da AB ülke yoğunluğu ve İhtiyaç & Soru payı.',
+      en: 'Wikipedia spikes around enforcement deadlines, EU country concentration on the Global Map, and Need & Question share.',
+    },
+    suggestedComparison: {
+      tr: 'ChatGPT vs. Gemini vs. Claude 3’lü karşılaştırmasıyla regülasyon gündemini doğrudan model rekabetiyle kıyaslayın.',
+      en: 'Compare alongside ChatGPT vs. Gemini vs. Claude to contrast regulatory scrutiny with product adoption.',
+    },
+    tags: {
+      tr: ['eu ai act', 'yapay zeka', 'regülasyon', 'avrupa', 'hukuk'],
+      en: ['eu ai act', 'ai', 'regulation', 'europe', 'policy'],
+    },
+    sparkline: [19, 23, 28, 34, 62, 84, 71, 52, 41, 38, 44, 49, 36, 32],
+    highlightIndex: 5,
+    prefill: {
+      topic: 'EU AI Act',
+      wiki_article: 'Artificial Intelligence Act',
+      language: 'en',
+      geo: 'worldwide',
+      window: '30d',
+    },
+  },
+  // 7. Gaming & Culture — Compare Live A vs. B (EN/Global)
+  {
+    id: 'switch2-vs-ps5',
+    mode: 'compare',
+    category: 'gaming_culture',
+    accent: '#38BDF8',
+    title: {
+      tr: 'Nintendo Switch 2 vs. PlayStation 5',
+      en: 'Nintendo Switch 2 vs. PlayStation 5',
+    },
+    hook: {
+      tr: 'Yeni nesil hibrit konsol ile yerleşik liderin arama ivmesini, oyuncu deneyimlerini ve fiyat/kütüphane tartışmalarını canlı karşılaştırın.',
+      en: 'Pit Nintendo Switch 2 against PlayStation 5—compare attention momentum, hands-on player experiences, and pricing/library themes.',
+    },
+    angleBadge: {
+      tr: 'Canlı A vs. B',
+      en: 'Live A vs. B',
+    },
+    whyItMatters: {
+      tr: 'Yeni donanım döngüleri yüksek merak ve soru üretirken, yerleşik platformlarda uzun vadeli kullanıcı deneyimi ve oyun kataloğu öne çıkar.',
+      en: 'New hardware cycles generate intense specification questions while mature consoles center on lived gameplay and ecosystem value.',
+    },
+    patternToWatch: {
+      tr: 'Çift çizgili Trends eğrisi, Deneyim & Gözlem farkı ve ortak (oyunlar, fiyat, özel yapımlar) ile özgün konsol temaları.',
+      en: 'Dual-line Trends trajectory, Experience & Observation gap, and Shared vs. console-specific themes.',
+    },
+    suggestedComparison: {
+      tr: 'GTA VI 360° vakasıyla birlikte inceleyerek yıl sonu oyun piyasasının tamamını görün.',
+      en: 'Explore alongside GTA VI 360° to map the broader year-end gaming landscape.',
+    },
+    tags: {
+      tr: ['nintendo switch 2', 'playstation 5', 'konsol', 'oyun', 'karşılaştırma'],
+      en: ['nintendo switch 2', 'playstation 5', 'console', 'gaming', 'comparison'],
+    },
+    sparkline: [38, 42, 47, 55, 69, 88, 79, 64, 58, 61, 74, 82, 71, 66],
+    highlightIndex: 5,
+    prefill: {
+      topic: 'Nintendo Switch 2',
+      wiki_article: 'Nintendo Switch 2',
+      topic_b: 'PlayStation 5',
+      wiki_article_b: 'PlayStation 5',
+      language: 'en',
+      geo: 'worldwide',
+      window: '30d',
+    },
+  },
+  // 8. Cinema & Media — 360° (EN/Global)
+  {
+    id: 'spotify-wrapped',
+    mode: 'unified_360',
+    category: 'cinema_media',
+    accent: '#EC4899',
+    title: {
+      tr: 'Spotify Wrapped',
+      en: 'Spotify Wrapped',
+    },
+    hook: {
+      tr: 'Aralık ayının en belirgin mevsimsel dijital kültür patlamasını, kullanıcı paylaşımlarını ve tasarım/AI özet tepkilerini canlı yakalayın.',
+      en: 'Capture December’s signature seasonal cultural spike alongside firsthand user reactions and feature critiques.',
+    },
+    angleBadge: {
+      tr: '360° Mevsimsel Zirve',
+      en: '360° Seasonal Spike',
+    },
+    whyItMatters: {
+      tr: 'Spotify Wrapped her Aralık’ta neredeyse sıfırdan dikey bir küresel zirve oluşturur; kişisel deneyim ve ürün eleştirisi için benzersiz bir test vakasıdır.',
+      en: 'Every December Spotify Wrapped creates a near-vertical global spike—an ideal showcase for firsthand Experience vs. Critique NLP.',
+    },
+    patternToWatch: {
+      tr: 'Dikey anomali zirvesi, yüksek Deneyim & Gözlem payı ve Bluesky/Mastodon’da gerçek kullanıcı yorumları.',
+      en: 'Near-vertical anomaly spike, elevated Experience & Observation share, and rich first-person social posts.',
+    },
+    suggestedComparison: {
+      tr: 'Avengers: Doomsday vs. Dune: Part Three ile müzik/platform kültürünü sinema gündemiyle kıyaslayın.',
+      en: 'Compare with Avengers: Doomsday vs. Dune: Part Three to contrast seasonal music culture with cinema anticipation.',
+    },
+    tags: {
+      tr: ['spotify wrapped', 'müzik', 'medya', 'aralık', 'kültür'],
+      en: ['spotify wrapped', 'music', 'media', 'december', 'culture'],
+    },
+    sparkline: [6, 7, 8, 9, 12, 18, 98, 91, 64, 39, 25, 19, 15, 12],
+    highlightIndex: 6,
+    prefill: {
+      topic: 'Spotify Wrapped',
+      wiki_article: 'Spotify Wrapped',
+      language: 'en',
+      geo: 'worldwide',
+      window: '30d',
+    },
+  },
+  // 9. Cinema & Media — Compare Live A vs. B (EN/Global)
+  {
+    id: 'avengers-vs-dune',
+    mode: 'compare',
+    category: 'cinema_media',
+    accent: '#EC4899',
+    title: {
+      tr: 'Avengers: Doomsday vs. Dune: Part Three',
+      en: 'Avengers: Doomsday vs. Dune: Part Three',
+    },
+    hook: {
+      tr: 'Aralık 2026 gişe rekabetinin iki dev yapımını dikkat eğrileri, hayran beklentisi ve eleştirel söylem açısından yan yana karşılaştırın.',
+      en: 'Compare December 2026’s marquee box-office showdown across attention curves, fan anticipation, and critical themes.',
+    },
+    angleBadge: {
+      tr: 'Canlı A vs. B',
+      en: 'Live A vs. B',
+    },
+    whyItMatters: {
+      tr: 'Aynı dönemdeki iki dev sinema olayı farklı izleyici kitlelerini ve çok farklı destek/şüphe dinamiklerini harekete geçirir.',
+      en: 'Two competing tentpole releases mobilize distinct fandoms and sharply different excitement vs. skepticism profiles.',
+    },
+    patternToWatch: {
+      tr: 'Wikipedia okuma vs. Google Trends karşılaştırması, Olumlu & Destek farkı ve ortak gişe/fragman temaları.',
+      en: 'Wikipedia vs. Google Trends trajectories, Positive & Support deltas, and shared trailer/cast themes.',
+    },
+    suggestedComparison: {
+      tr: 'Spotify Wrapped 360° vakasıyla Aralık ayı eğlence gündemini bütüncül olarak inceleyin.',
+      en: 'Pair with Spotify Wrapped 360° for a complete December entertainment pulse.',
+    },
+    tags: {
+      tr: ['avengers', 'dune', 'sinema', 'film', 'gişe', 'karşılaştırma'],
+      en: ['avengers', 'dune', 'cinema', 'movies', 'box office', 'comparison'],
+    },
+    sparkline: [28, 34, 39, 45, 58, 74, 86, 79, 82, 95, 89, 77, 72, 68],
+    highlightIndex: 9,
+    prefill: {
+      topic: 'Avengers: Doomsday',
+      wiki_article: 'Avengers: Doomsday',
+      topic_b: 'Dune: Part Three',
+      wiki_article_b: 'Dune: Part Three',
+      language: 'en',
+      geo: 'worldwide',
+      window: '30d',
+    },
+  },
+  // 10. Economy & Markets — 360° (TR/TR)
+  {
+    id: 'enflasyon-tr',
+    mode: 'unified_360',
+    category: 'economy_markets',
+    accent: '#F59E0B',
+    title: {
+      tr: 'Enflasyon (Türkiye Gündemi)',
+      en: 'Inflation (Turkey Economic Pulse)',
+    },
+    hook: {
+      tr: 'Aylık TÜİK veri günlerindeki arama zirvelerini, AI Olay Dedektifi haber doğrulamasını ve gündelik yaşam maliyeti söylemini izleyin.',
+      en: 'Track monthly inflation-release spikes in Turkey, AI Event Detective news grounding, and everyday cost-of-living discourse.',
+    },
+    angleBadge: {
+      tr: '360° Makro Gündem',
+      en: '360° Macro Pulse',
+    },
+    whyItMatters: {
+      tr: 'Resmî makroekonomi açıklamaları düzenli takvim zirveleri oluşturur; Hissiyat boyutları fiyat kaygısı ve beklenti sorularını ayrıştırır.',
+      en: 'Scheduled macroeconomic releases create crisp calendar spikes while Hissiyat separates cost anxiety from policy questions.',
+    },
+    patternToWatch: {
+      tr: 'Veri açıklanma günlerindeki keskin Trends sıçramaları, Endişe & Eleştiri payı ve Türkçe tema kümeleri.',
+      en: 'Sharp Trends jumps on release days, Concern & Critique share, and Turkish economic theme clusters.',
+    },
+    suggestedComparison: {
+      tr: 'Bitcoin vs. Altın canlı karşılaştırmasıyla yerel enflasyon ilgisini alternatif varlık arayışıyla kıyaslayın.',
+      en: 'Contrast with Bitcoin vs. Gold to connect domestic inflation focus with global store-of-value interest.',
+    },
+    tags: {
+      tr: ['enflasyon', 'ekonomi', 'türkiye', 'tüik', 'fiyat', 'piyasa'],
+      en: ['inflation', 'economy', 'turkey', 'prices', 'macro'],
+    },
+    sparkline: [31, 33, 88, 62, 41, 35, 34, 37, 39, 44, 42, 38, 36, 40],
+    highlightIndex: 2,
+    prefill: {
+      topic: 'Enflasyon',
+      wiki_article: 'Enflasyon',
+      language: 'tr',
+      geo: 'TR',
+      window: '30d',
+    },
+  },
+  // 11. City, Weather & Sports — 360° Methodological Plateau Case (TR/TR)
+  {
+    id: 'istanbul-yagis-plato',
+    mode: 'unified_360',
+    category: 'city_weather_sport',
+    accent: '#FB7185',
+    title: {
+      tr: 'İstanbul Yağış & Soğuk Hava (Plato vs. Olay)',
+      en: 'Istanbul Rain & Cold Snap (Plateau vs. Event)',
+    },
+    hook: {
+      tr: 'Tek günlük keskin hava olayı zirvesini çok günlük haber dışı trafik platosundan nasıl ayırdığımızı canlı metodoloji vakasında görün.',
+      en: 'See our signature methodological case separating a sharp weather spike from a multi-day non-news traffic plateau.',
     },
     angleBadge: {
       tr: 'Plato vs. Olay',
       en: 'Plateau vs. Event',
     },
     whyItMatters: {
-      tr: 'Ham görüntüleme grafiklerindeki her yükseliş gerçek bir haber değildir; düzenleme hareketliliği düşük çok günlük düz platolar çoğu zaman platform yönlendirmesi veya önbellek etkisidir.',
-      en: 'Not every jump in raw views is breaking news: multi-day flat plateaus with near-zero article edits often signal platform referrals or app prefetching.',
+      tr: 'Ham trafikteki her yükseliş gerçek bir haber değildir; düzenleme hareketliliği düşük düz platolar çoğu zaman yönlendirme veya önbellek etkisidir.',
+      en: 'Not every jump in raw views is breaking news: multi-day flat plateaus with low article edits often signal platform referrals.',
     },
     patternToWatch: {
-      tr: 'Anomali dedektöründeki “Plato” rozetleri, eş zamanlı Vikipedi düzenleme sayısı ve canlı söylemdeki Endişe & Eleştiri paylaşımları.',
-      en: 'Look for “Plateau” chips in the anomaly detector, low concurrent edit counts, and localized Concern & Critique signals in discourse.',
+      tr: 'Anomali dedektöründeki “Plato” rozeti, eş zamanlı Vikipedi düzenlemeleri ve yerel söylemdeki hava/ulaşım deneyimleri.',
+      en: '“Plateau” badges in the anomaly strip, concurrent Wikipedia edits, and localized weather/commute experiences.',
     },
     suggestedComparison: {
-      tr: 'Deprem Erken Uyarı vakasıyla karşılaştırarak afet odaklı bilgi arayışı ve yerel eleştiri dengesini kıyaslayın.',
-      en: 'Compare against the Earthquake Early Warning case to contrast acute hazard information-seeking against everyday urban critique.',
+      tr: 'COP31 (Antalya) 360° çalışmasıyla yerel kent hava gündemini ulusal iklim gündemiyle kıyaslayın.',
+      en: 'Compare with COP31 (Antalya) 360° to contrast localized weather events with national climate discourse.',
     },
     tags: {
-      tr: ['istanbul', 'sel', 'yağış', 'plato', 'şehir', 'afet'],
-      en: ['istanbul', 'flood', 'rain', 'plateau', 'urban', 'weather'],
+      tr: ['istanbul', 'yağış', 'soğuk hava', 'plato', 'şehir', 'metodoloji'],
+      en: ['istanbul', 'rain', 'weather', 'plateau', 'city', 'methodology'],
     },
     sparkline: [22, 24, 23, 62, 63, 61, 62, 26, 25, 29, 94, 45, 28, 25],
     highlightIndex: 10,
@@ -126,255 +570,49 @@ export const CASE_GALLERY: CaseStudyItem[] = [
       window: '30d',
     },
   },
+  // 12. City, Weather & Sports — Compare Live A vs. B (EN/Global — 1 balanced sports card, NOT on Home)
   {
-    id: 'ai-chatgpt-competition',
-    category: 'tech_ai',
-    accent: '#4338CA',
+    id: 'hamilton-vs-verstappen',
+    mode: 'compare',
+    category: 'city_weather_sport',
+    accent: '#FB7185',
     title: {
-      tr: 'Yapay Zeka & ChatGPT Rekabeti',
-      en: 'AI & ChatGPT Model Competition',
+      tr: 'Lewis Hamilton vs. Max Verstappen',
+      en: 'Lewis Hamilton vs. Max Verstappen',
     },
     hook: {
-      tr: 'Sürekli yüksek seyreden teknoloji ilgisini, kamusal söylemdeki somut ürün deneyimi ve eleştiri temalarıyla buluşturun.',
-      en: 'Pair persistently elevated search curiosity with concrete user experiences, questions, and critiques in live public discourse.',
+      tr: 'Formula 1’in iki küresel ikonu arasındaki yarış haftası zirvelerini, taraftar desteği ve eleştiri ayrışmasını canlı karşılaştırın.',
+      en: 'Compare two Formula 1 icons live—race-weekend attention peaks, supporter vs. critic deltas, and distinctive fan themes.',
     },
     angleBadge: {
-      tr: '360° Söylem',
-      en: '360° Discourse',
+      tr: 'Canlı A vs. B',
+      en: 'Live A vs. B',
     },
     whyItMatters: {
-      tr: 'Yeni model duyuruları yalnızca arama zirvesi üretmez; kullanıcıların iş akışı deneyimleri, gizlilik soruları ve fiyat/kalite eleştirileri açık platformlarda hızla kümelenir.',
-      en: 'Major AI model launches generate more than search spikes—workflow experiences, privacy questions, and pricing critiques rapidly cluster across open platforms.',
+      tr: 'Aynı spor ekosistemindeki iki figür, yarış hafta sonlarında eş zamanlı zirve yaparken bambaşka hayran/eleştiri profilleri sergileyebilir.',
+      en: 'Two rivals in the same sport often peak on identical race dates while generating sharply different praise vs. critique ratios.',
     },
     patternToWatch: {
-      tr: '4 boyutlu Hissiyat profilinde Deneyim & Gözlem ile İhtiyaç & Bilgi Arayışı payı ve TF-IDF/NMF tema kümeleri.',
-      en: 'Watch the balance of Experience & Observation vs. Need & Question in the 4-dimension Hissiyat profile alongside TF-IDF/NMF clusters.',
+      tr: 'Yarış hafta sonlarındaki çakışan zirveler, Olumlu & Destek / Endişe & Eleştiri farkı ve özgün takım temaları.',
+      en: 'Convergent race-weekend spikes, Positive vs. Concern deltas, and team-specific theme clusters.',
     },
     suggestedComparison: {
-      tr: 'Elektrikli Araçlar & Togg çalışmasıyla karşılaştırarak iki farklı teknoloji dönüşümünde kamuoyu hissiyatını kıyaslayın.',
-      en: 'Compare with Electric Vehicles & Togg to contrast adoption questions across software AI vs. consumer hardware.',
+      tr: 'Sonuç ekranındaki “360° Detayını Aç” bağlantılarıyla iki sürücünün AI Olay Dedektifi kanıtlarını ayrı ayrı inceleyin.',
+      en: 'Use the “Open Full 360°” links inside the result to inspect each driver’s AI Event Detective evidence.',
     },
     tags: {
-      tr: ['yapay zeka', 'chatgpt', 'teknoloji', 'llm', 'söylem'],
-      en: ['artificial intelligence', 'chatgpt', 'technology', 'llm', 'discourse'],
+      tr: ['lewis hamilton', 'max verstappen', 'formula 1', 'spor', 'karşılaştırma'],
+      en: ['lewis hamilton', 'max verstappen', 'formula 1', 'sports', 'comparison'],
     },
-    sparkline: [42, 46, 51, 48, 55, 68, 61, 59, 64, 88, 79, 71, 66, 69],
-    highlightIndex: 9,
-    prefill: {
-      topic: 'ChatGPT',
-      wiki_article: 'ChatGPT',
-      language: 'tr',
-      geo: 'TR',
-      window: '30d',
-    },
-  },
-  {
-    id: 'hamilton-vs-antonelli',
-    category: 'sport',
-    accent: '#2563EB',
-    title: {
-      tr: 'Lewis Hamilton vs. Kimi Antonelli',
-      en: 'Lewis Hamilton vs. Kimi Antonelli',
-    },
-    hook: {
-      tr: 'Köklü şampiyon ile yükselen çaylak arasındaki küresel ilgi ölçeğini ve taraftar hissiyatı kontrastını keşfedin.',
-      en: 'Contrast global attention scale and fan sentiment between an established champion and a breakout rookie.',
-    },
-    angleBadge: {
-      tr: 'Karşılaştırmalı Söylem',
-      en: 'Cross-Subject Contrast',
-    },
-    whyItMatters: {
-      tr: 'Aynı spor ekosistemindeki iki figür, çok farklı taban okuma hacmine ve farklı olumlu/eleştirel söylem dağılımlarına sahip olabilir.',
-      en: 'Two figures inside the exact same sport often exhibit sharply different baseline readership and distinct support-vs-critique profiles.',
-    },
-    patternToWatch: {
-      tr: 'Lewis Hamilton’ın sürekli yüksek taban ilgisi, İngilizce küresel söylemdeki Olumlu & Destek oranı ve /results yan yana karşılaştırma görünümü.',
-      en: 'Hamilton’s high global baseline, English-language Positive & Support vs. Critique shares, and side-by-side /results comparison.',
-    },
-    suggestedComparison: {
-      tr: 'Bu çalışmayı ve Kimi Antonelli vakasını yerel geçmişe kaydedip /results ekranında yan yana karşılaştırın.',
-      en: 'Save both this study and Kimi Antonelli to PostgreSQL history, then select both in /results for side-by-side comparison.',
-    },
-    tags: {
-      tr: ['lewis hamilton', 'kimi antonelli', 'formula 1', 'karşılaştırma', 'spor'],
-      en: ['lewis hamilton', 'kimi antonelli', 'formula 1', 'comparison', 'sports'],
-    },
-    sparkline: [48, 52, 50, 56, 61, 58, 72, 91, 82, 65, 59, 55, 53, 57],
+    sparkline: [46, 51, 48, 54, 63, 59, 88, 94, 79, 64, 58, 72, 85, 69],
     highlightIndex: 7,
     prefill: {
       topic: 'Lewis Hamilton',
       wiki_article: 'Lewis Hamilton',
+      topic_b: 'Max Verstappen',
+      wiki_article_b: 'Max Verstappen',
       language: 'en',
       geo: 'worldwide',
-      window: '30d',
-    },
-  },
-  {
-    id: 'cop31-climate-cities',
-    category: 'news_disaster',
-    accent: '#F43F5E',
-    title: {
-      tr: 'COP31 İklim Zirvesi & Kentler',
-      en: 'COP31 Climate Summit & Cities',
-    },
-    hook: {
-      tr: 'Küresel iklim gündemi manşetlerinin yerel bilgi arayışı ve kentsel politika tartışmalarına nasıl yansıdığını inceleyin.',
-      en: 'Inspect how global climate-summit headlines translate into local search interest and urban policy discussion.',
-    },
-    angleBadge: {
-      tr: 'Küresel → Yerel Etki',
-      en: 'Global-to-Local Echo',
-    },
-    whyItMatters: {
-      tr: 'Uluslararası zirveler diplomasi haberleriyle kısa zirveler yaratır; AI Olay Dedektifi bu zirveleri tarihli haber kaynaklarıyla doğrular.',
-      en: 'International summits trigger concentrated diplomatic news spikes that the AI Event Detective grounds in dated reporting.',
-    },
-    patternToWatch: {
-      tr: 'Zirve günlerindeki kaynak doğrulanmış haber kartları, Vikipedi düzenlemeleri ve politika tartışmalarındaki Endişe & Eleştiri sinyali.',
-      en: 'Verified news cards around summit dates, Wikipedia edits, and Concern & Critique vs. Need & Question balance.',
-    },
-    suggestedComparison: {
-      tr: 'TR ve Dünya Geneli coğrafyalarında iki ayrı 360° çalıştırarak yerel vs. küresel ilgi farkını ölçün.',
-      en: 'Run two 360° studies (TR vs. Worldwide) and compare regional vs. global attention patterns.',
-    },
-    tags: {
-      tr: ['iklim', 'cop31', 'kentler', 'çevre', 'politika', 'gündem'],
-      en: ['climate', 'cop31', 'cities', 'environment', 'policy', 'summit'],
-    },
-    sparkline: [12, 15, 19, 24, 38, 64, 89, 82, 57, 41, 30, 22, 18, 16],
-    highlightIndex: 6,
-    prefill: {
-      topic: 'İklim değişikliği',
-      wiki_article: 'İklim değişikliği',
-      language: 'tr',
-      geo: 'TR',
-      window: '60d',
-    },
-  },
-  {
-    id: 'ev-togg-discourse',
-    category: 'tech_ai',
-    accent: '#4338CA',
-    title: {
-      tr: 'Elektrikli Araçlar & Togg',
-      en: 'Electric Vehicles & Togg',
-    },
-    hook: {
-      tr: 'Tüketici soruları, gerçek sürüş/şarj deneyimleri ve fiyat-altyapı eleştirilerini tek bir 360° görünümde analiz edin.',
-      en: 'Analyze consumer questions, real-world charging/driving experiences, and pricing or infrastructure critiques in one 360° view.',
-    },
-    angleBadge: {
-      tr: 'Tüketici Hissiyatı',
-      en: 'Consumer Hissiyat',
-    },
-    whyItMatters: {
-      tr: 'Otomotiv ve enerji dönüşümü gibi somut konularda 4 boyutlu Hissiyat modeli tek boyutlu duygu puanından çok daha zengin içgörü üretir.',
-      en: 'On tangible adoption topics like EVs, the 4-dimension Hissiyat lens reveals actionable questions and lived experiences that a single sentiment score hides.',
-    },
-    patternToWatch: {
-      tr: 'İhtiyaç & Bilgi Arayışı (menzil, şarj, fiyat soruları), Deneyim & Gözlem ve güncel model/kampanya haberlerinin arama zirveleri.',
-      en: 'Need & Question clusters (range, charging, pricing), Experience narratives, and search spikes tied to announcements.',
-    },
-    suggestedComparison: {
-      tr: 'Yapay Zeka & ChatGPT vakasıyla karşılaştırarak tüketici donanımı vs. yazılım ilgisini inceleyin.',
-      en: 'Compare against AI & ChatGPT to contrast consumer mobility adoption with generative AI curiosity.',
-    },
-    tags: {
-      tr: ['togg', 'elektrikli araç', 'otomotiv', 'şarj', 'teknoloji'],
-      en: ['togg', 'electric vehicle', 'ev', 'charging', 'automotive', 'technology'],
-    },
-    sparkline: [30, 34, 33, 41, 52, 47, 45, 76, 84, 62, 49, 44, 39, 42],
-    highlightIndex: 8,
-    prefill: {
-      topic: 'Togg',
-      wiki_article: 'Togg',
-      language: 'tr',
-      geo: 'TR',
-      window: '60d',
-    },
-  },
-  {
-    id: 'cappadocia-cultural-tourism',
-    category: 'culture_city',
-    accent: '#0D9488',
-    title: {
-      tr: 'Kapadokya & Kültür Turizmi',
-      en: 'Cappadocia & Cultural Tourism',
-    },
-    hook: {
-      tr: 'Mevsimsel seyahat aramaları ile ansiklopedik kültürel okuma arasındaki ritmi ve gezgin deneyimlerini inceleyin.',
-      en: 'Explore seasonal travel attention across Google search and encyclopedic reading alongside traveler discourse.',
-    },
-    angleBadge: {
-      tr: 'Mevsimsel Ritim',
-      en: 'Seasonal Rhythm',
-    },
-    whyItMatters: {
-      tr: 'Kültür ve turizm konuları kriz zirvelerinden farklı olarak hafta sonu ve tatil döngüleriyle dalgalanan düzenli örüntüler sergiler.',
-      en: 'Unlike breaking crises, cultural tourism exhibits rhythmic weekend and holiday cycles with strong Positive & Experience discourse.',
-    },
-    patternToWatch: {
-      tr: 'Haftalık periyodik dalgalanma, düşük düzenleme patlaması ve söylemde Olumlu & Destek ile Deneyim & Gözlem baskınlığı.',
-      en: 'Weekly cyclical rhythm, low Wikipedia revision volatility, and strong Positive & Support plus Experience shares.',
-    },
-    suggestedComparison: {
-      tr: 'İstanbul vakasıyla karşılaştırarak turizm odaklı kararlı ilgi ile haber odaklı ani zirveler arasındaki farkı görün.',
-      en: 'Compare with Istanbul to contrast steady cultural travel interest against sudden breaking-news spikes.',
-    },
-    tags: {
-      tr: ['kapadokya', 'turizm', 'kültür', 'seyahat', 'şehir'],
-      en: ['cappadocia', 'tourism', 'culture', 'travel', 'heritage'],
-    },
-    sparkline: [36, 44, 58, 52, 40, 38, 49, 64, 60, 46, 42, 54, 71, 65],
-    highlightIndex: 12,
-    prefill: {
-      topic: 'Kapadokya',
-      wiki_article: 'Kapadokya',
-      language: 'tr',
-      geo: 'TR',
-      window: '60d',
-    },
-  },
-  {
-    id: 'earthquake-early-warning',
-    category: 'science_econ',
-    accent: '#EA580C',
-    title: {
-      tr: 'Deprem Erken Uyarı & Kentsel Direnç',
-      en: 'Earthquake Early Warning & Urban Resilience',
-    },
-    hook: {
-      tr: 'Sismik olayların tetiklediği keskin bilgi arayışı patlamalarını ve kamuoyundaki güvenlik endişesi sinyallerini inceleyin.',
-      en: 'Examine crisis-driven attention bursts triggered by seismic activity alongside public safety and preparedness concerns.',
-    },
-    angleBadge: {
-      tr: 'Kriz Bilgi Arayışı',
-      en: 'Crisis Information-Seeking',
-    },
-    whyItMatters: {
-      tr: 'Afet bilimi ve kentsel direnç konularında sarsıntı anları arama ilgisini saniyeler içinde zirveye taşır; söylemde hem hazırlık soruları hem yapısal eleştiriler belirginleşir.',
-      en: 'Seismic events trigger near-instantaneous surges in public attention while discourse combines preparedness questions with structural critiques.',
-    },
-    patternToWatch: {
-      tr: 'Keskin 1–2 günlük Z-skoru sıçramaları, kaynak doğrulanmış haber eşleşmesi ve Endişe & Eleştiri / İhtiyaç & Bilgi Arayışı yoğunluğu.',
-      en: 'Sharp 1–2 day high Z-score spikes, dated news corroboration, and elevated Concern & Critique plus Need & Question ratios.',
-    },
-    suggestedComparison: {
-      tr: 'COP31 İklim Zirvesi vakasıyla kıyaslayarak ani kriz ilgisi ile planlı politika zirvelerinin farkını görün.',
-      en: 'Compare with COP31 Climate Summit to contrast sudden crisis spikes against scheduled policy events.',
-    },
-    tags: {
-      tr: ['deprem', 'erken uyarı', 'direnç', 'bilim', 'afet', 'ekonomi'],
-      en: ['earthquake', 'early warning', 'resilience', 'science', 'seismic', 'preparedness'],
-    },
-    sparkline: [18, 17, 20, 19, 95, 58, 34, 25, 22, 21, 24, 20, 19, 18],
-    highlightIndex: 4,
-    prefill: {
-      topic: 'Deprem',
-      wiki_article: 'Deprem',
-      language: 'tr',
-      geo: 'TR',
       window: '30d',
     },
   },
@@ -390,6 +628,10 @@ export function normalizeTurkishSearch(text: string): string {
     .replace(/ı/g, 'i')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function casePrefillForLocale(item: CaseStudyItem, locale: 'tr' | 'en' = 'en'): CasePrefill {
+  return item.prefillByLocale?.[locale] ?? item.prefill;
 }
 
 export function filterCaseGallery(
@@ -410,6 +652,10 @@ export function filterCaseGallery(
       item.angleBadge.en,
       item.prefill.topic,
       item.prefill.wiki_article,
+      ...(item.prefill.topics ?? []),
+      ...(item.prefillByLocale?.tr?.topics ?? []),
+      item.prefill.topic_b ?? '',
+      item.prefill.wiki_article_b ?? '',
       ...item.tags.tr,
       ...item.tags.en,
     ].join(' '));
@@ -417,31 +663,71 @@ export function filterCaseGallery(
   });
 }
 
-export function caseLive360Href(item: CaseStudyItem): string {
+export function caseLive360Href(item: CaseStudyItem, locale: 'tr' | 'en' = 'en'): string {
+  const pref = casePrefillForLocale(item, locale);
+  if (item.mode === 'compare') {
+    const topicList = pref.topics && pref.topics.length >= 2
+      ? pref.topics.slice(0, 4)
+      : [pref.topic, pref.topic_b ?? ''].filter(Boolean);
+    if (topicList.length > 2) {
+      const params = new URLSearchParams({
+        preset: 'compare',
+        topics: topicList.join(','),
+        lang: pref.language,
+        geo: pref.geo,
+        days: pref.window,
+      });
+      if (pref.wiki_articles?.some(Boolean)) {
+        params.set('wikis', topicList.map((_, i) => pref.wiki_articles?.[i] ?? '').join('|'));
+      }
+      return `/research?${params.toString()}`;
+    }
+    if (topicList.length === 2) {
+      const params = new URLSearchParams({
+        preset: 'compare',
+        topicA: topicList[0],
+        topicB: topicList[1],
+        lang: pref.language,
+        geo: pref.geo,
+        days: pref.window,
+      });
+      const wA = pref.wiki_articles?.[0] ?? pref.wiki_article;
+      const wB = pref.wiki_articles?.[1] ?? pref.wiki_article_b;
+      if (wA) params.set('wikiA', wA);
+      if (wB) params.set('wikiB', wB);
+      return `/research?${params.toString()}`;
+    }
+  }
   const params = new URLSearchParams({
     preset: 'unified-360',
-    topic: item.prefill.topic,
-    wiki: item.prefill.wiki_article,
-    lang: item.prefill.language,
-    geo: item.prefill.geo,
-    window: item.prefill.window,
+    topic: pref.topic,
+    wiki: pref.wiki_article,
+    lang: pref.language,
+    geo: pref.geo,
+    window: pref.window,
   });
   return `/research?${params.toString()}`;
 }
 
+export const QUICK_PICK_TOPICS: Record<'tr' | 'en', readonly string[]> = {
+  tr: ['COP31', 'GTA VI', 'Spotify Wrapped', 'İstanbul yağış', 'Bitcoin', 'Altın'],
+  en: ['GTA VI', 'Spotify Wrapped', 'COP31', 'EU AI Act', 'Avengers: Doomsday', 'Bitcoin'],
+};
+
 export const caseGalleryCopy = {
   tr: {
-    eyebrow: 'Küratörlü Araştırma Arşivi',
-    title: 'Vaka Galerisi',
-    subtitle: 'Gerçek dikkat örüntülerini, öncül-ardıl gecikmeleri ve 4 boyutlu Hissiyat dinamiklerini tek tıkla canlı 360° analiz olarak çalıştırın.',
-    searchPlaceholder: 'Vaka, konu veya etiket ara… (örn. İstanbul, Formula 1, Togg, deprem)',
+    eyebrow: 'Küratörlü Çok-Alanlı Araştırma Arşivi',
+    title: 'Vaka Galerisi (12 Vaka)',
+    subtitle: 'İklim, yapay zekâ, oyun, sinema, ekonomi ve kent gündeminden 6 tekil 360° çalışma ile 6 canlı çoklu karşılaştırmayı tek tıkla başlatın.',
+    searchPlaceholder: 'Vaka, konu veya etiket ara… (örn. COP31, GTA VI, ChatGPT, Bitcoin, Altın, İstanbul)',
     allCategories: 'Tümü',
     runLive: '360° Canlı Analiz Et',
+    runCompare: 'Canlı Karşılaştır',
     previewOpen: 'Vaka Rehberi',
     previewClose: 'Rehberi Gizle',
     whyItMatters: 'Neden önemli?',
     patternToWatch: 'Hangi örüntüye bakmalı?',
-    suggestedComparison: 'Önerilen karşılaştırma',
+    suggestedComparison: 'Önerilen devam adımı',
     noMatches: 'Aramanızla eşleşen vaka bulunamadı. Filtreleri temizleyip tekrar deneyin.',
     clearFilters: 'Filtreleri temizle',
     resultCount: '{count} vaka gösteriliyor',
@@ -449,17 +735,18 @@ export const caseGalleryCopy = {
     archiveIntro: 'Sabit tarihsel doğrulama vakalarını incelemek isterseniz doğrudan açabilirsiniz.',
   },
   en: {
-    eyebrow: 'Curated Discovery Archive',
-    title: 'Case Study Gallery',
-    subtitle: 'Explore real attention dynamics, lead-lag timing, and 4-dimension Hissiyat patterns—launch any case directly as a live 360° study.',
-    searchPlaceholder: 'Search cases, topics, or tags… (e.g. Istanbul, Formula 1, Togg, earthquake)',
+    eyebrow: 'Curated Multi-Domain Research Archive',
+    title: 'Case Study Gallery (12 Cases)',
+    subtitle: 'Launch 6 single-topic 360° studies and 6 live multi-topic comparisons across climate, AI, gaming, cinema, markets, and urban life in 1 click.',
+    searchPlaceholder: 'Search cases, topics, or tags… (e.g. COP31, GTA VI, ChatGPT, Bitcoin, Istanbul)',
     allCategories: 'All',
     runLive: 'Run Live 360°',
+    runCompare: 'Compare Live',
     previewOpen: 'Case Guide',
     previewClose: 'Hide Guide',
     whyItMatters: 'Why it matters',
     patternToWatch: 'What pattern to look for',
-    suggestedComparison: 'Suggested comparison',
+    suggestedComparison: 'Suggested next step',
     noMatches: 'No curated cases match your search. Try clearing the filters.',
     clearFilters: 'Clear filters',
     resultCount: 'Showing {count} cases',

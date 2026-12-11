@@ -14,6 +14,7 @@ import {researchCopy} from '@/lib/research-copy';
 import {workspaceCopy} from '@/lib/research-workspace';
 import {loadCivilArchive} from '@/lib/civil-archive-server';
 import {crossCopy} from '@/lib/cross-study';
+import {liveCompareCopy, normalizeWindowParam, parseCompareTopicsParam, parseCompareWikisParam} from '@/lib/live-compare';
 import {liveDiscourseCopy} from '@/lib/live-discourse';
 import {textLabCopy} from '@/lib/text-lab';
 import {unified360Copy} from '@/lib/unified-360';
@@ -27,16 +28,23 @@ export default async function ResearchPage({params, searchParams}: {
     collection?: string | string[];
     mode?: string | string[];
     topic?: string | string[];
+    topics?: string | string[];
+    wikis?: string | string[];
+    topicA?: string | string[];
+    topicB?: string | string[];
+    wikiA?: string | string[];
+    wikiB?: string | string[];
     lang?: string | string[];
     wiki?: string | string[];
     geo?: string | string[];
     window?: string | string[];
+    days?: string | string[];
   }>;
 }) {
   const {locale} = await params;
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
-  const {question, preset, collection, topic, lang, wiki, geo, window: win} = await searchParams;
+  const {question, preset, collection, topic, topics, wikis, topicA, topicB, wikiA, wikiB, lang, wiki, geo, window: win, days} = await searchParams;
   const copy = researchCopy[locale];
   const requestHeaders = await headers();
   if (isResearchMethod(preset) || preset === 'trends' || preset === 'text') {
@@ -52,7 +60,20 @@ export default async function ResearchPage({params, searchParams}: {
       wiki_article: typeof wiki === 'string' ? wiki.slice(0, 200) : undefined,
       language: (lang === 'tr' ? 'tr' : lang === 'en' ? 'en' : undefined) as 'tr' | 'en' | undefined,
       geo: typeof geo === 'string' && /^(?:worldwide|[A-Z]{2}(?:-[A-Z0-9]{1,3})?)$/.test(geo) ? geo : undefined,
-      window: (win === '30d' || win === '60d' || win === '90d' ? win : undefined) as '30d' | '60d' | '90d' | undefined,
+      window: normalizeWindowParam(win ?? days),
+    } : undefined;
+    const parsedTopics = parseCompareTopicsParam(topics);
+    const parsedWikis = parseCompareWikisParam(wikis);
+    const comparePrefill = preset === 'compare' && (parsedTopics || typeof topicA === 'string' || typeof topicB === 'string') ? {
+      topics: parsedTopics,
+      wiki_articles: parsedWikis,
+      topic_a: parsedTopics?.[0] ?? (typeof topicA === 'string' ? topicA.slice(0, 120) : undefined),
+      topic_b: parsedTopics?.[1] ?? (typeof topicB === 'string' ? topicB.slice(0, 120) : undefined),
+      wiki_article_a: parsedWikis?.[0] ?? (typeof wikiA === 'string' ? wikiA.slice(0, 200) : undefined),
+      wiki_article_b: parsedWikis?.[1] ?? (typeof wikiB === 'string' ? wikiB.slice(0, 200) : undefined),
+      language: (lang === 'tr' ? 'tr' : lang === 'en' ? 'en' : undefined) as 'tr' | 'en' | undefined,
+      geo: typeof geo === 'string' && /^(?:worldwide|[A-Z]{2}(?:-[A-Z0-9]{1,3})?)$/.test(geo) ? geo : undefined,
+      window: normalizeWindowParam(days ?? win),
     } : undefined;
     const isModernTextLab = preset === 'text' && collection !== 'civil';
     return <main id="main-content" tabIndex={-1} className="product-shell entry-page">
@@ -65,6 +86,7 @@ export default async function ResearchPage({params, searchParams}: {
             preset={preset}
             discoursePrefill={discoursePrefill}
             unified360Prefill={unified360Prefill}
+            comparePrefill={comparePrefill}
           />
         ) : isModernTextLab ? (
           <TextLabForm />
@@ -72,6 +94,7 @@ export default async function ResearchPage({params, searchParams}: {
           <ResearchWorkspaceForm source={preset} copy={workspaceCopy[locale]} preparedCivil={preset === 'text' && collection === 'civil'} />
         )}
       </NextIntlClientProvider> : <header className="entry-title"><h1>{preset === 'unified-360' ? unified360Copy[locale].title
+        : preset === 'compare' ? liveCompareCopy[locale].title
         : preset === 'geo-map' ? (locale === 'tr' ? 'Küresel İlgi Haritası' : 'Global Attention Map')
         : preset === 'text' ? textLabCopy[locale].title
         : preset === 'cross' ? crossCopy[locale].title

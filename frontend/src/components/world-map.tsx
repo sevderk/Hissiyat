@@ -15,6 +15,7 @@ import {
   type GeoMapPanelState,
   type GlobalAttentionResponse,
 } from '@/lib/world-geo';
+import {QUICK_PICK_TOPICS} from '@/lib/case-gallery';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError} from '@/lib/research-workspace';
 import {useRegisterGeoMap} from './export-toolbar';
 
@@ -420,6 +421,18 @@ export function StandaloneGlobalMapForm({
                 <option value="90d">90d</option>
               </select>
             </label>
+          </div>
+          <div className="quick-pick-row" role="group" aria-label={locale === 'tr' ? 'Hızlı konu seçimi' : 'Quick-pick topics'}>
+            {QUICK_PICK_TOPICS[language].map(chip => (
+              <button
+                key={chip}
+                type="button"
+                className={topic === chip ? 'quick-pick-chip is-active' : 'quick-pick-chip'}
+                onClick={() => {setTopic(chip); setError(null);}}
+              >
+                {chip}
+              </button>
+            ))}
           </div>
           <div className="studio-form-footer">
             <button type="submit" className="entry-action">{copy.standaloneButton}</button>

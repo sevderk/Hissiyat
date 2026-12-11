@@ -21,6 +21,7 @@ from app.core.event_analyst import (
 )
 from app.core.global_attention import build_global_attention_map, extract_geo_map_params_from_run
 from app.core.hybrid_nlp import get_nlp_capabilities
+from app.core.live_compare import LiveCompareScope, generate_compare_brief, run_live_compare_study
 from app.core.live_discourse import collect_live_discourse, generate_discourse_brief
 from app.core.local_interpretation import InterpretationError, MODEL_ALIAS, PROMPT_VERSION, generate_interpretation, require_v2_plan
 from app.core.research import ResearchError, run_research
@@ -28,10 +29,10 @@ from app.core.research_evidence import EvidencePackage, build_evidence
 from app.core.research_insights import analyze_export, prioritize_insights
 from app.core.research_robustness import analyze_robustness, model_result, synthesize
 from app.core.research_workspace import (
-    MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, AiBriefInput, CivilPilotClaim, CrossScope,
-    DiscourseBriefInput, DiscourseScope, ExplainDateInput, ExploreScope, GeoMapInput, HistoryMetaPatch, OfficialScope,
-    PreviewText, SimulationScope, StartDraft, StartRun, TextBriefInput, Unified360Scope, UpdateDraft, WikiPreview,
-    WikiTrendsScope, retire_run, timestamp,
+    MAX_DRAFTS, MAX_RESULT_BYTES, MAX_RUNS, WORKSPACE_PROTOCOL, AiBriefInput, CivilPilotClaim, CompareBriefInput,
+    CrossScope, DiscourseBriefInput, DiscourseScope, ExplainDateInput, ExploreScope, GeoMapInput, HistoryMetaPatch,
+    OfficialScope, PreviewText, SimulationScope, StartDraft, StartRun, TextBriefInput, Unified360Scope, UpdateDraft,
+    WikiPreview, WikiTrendsScope, retire_run, timestamp,
 )
 from app.core.text_lab import TextLabError, TextLabInput, analyze_text_lab, generate_text_lab_brief
 from app.core.text_study import CIVIL_PILOT_REFERENCE, MAX_UPLOAD_BODY, TextScope, TextStudyError, analyze_text_study, decode_upload, prepare_text
@@ -770,8 +771,134 @@ async def start_text_lab_run(request: Request):
     return response
 
 
+@router.post("/runs/compare-live")
+async def start_compare_live_run(request: Request):
+    """Single-call Live Multi-Topic Comparison (2 to 4 topics) with child 360° registration."""
+    access(request)
+    try:
+        scope = await read_input(request, LiveCompareScope, 8192)
+    except ValueError as error:
+        return invalid(error)
+    token, session = access(request, create=True)
+    if session is None or len(session.runs) >= MAX_RUNS:
+        return problem(429, "result_limit")
+    workspace = request.app.state.research_workspace
+    trends_key = configured_trends_key(request)
+    nlp_cfg = request.app.state.settings.nlp_engine
+    nlp_off = nlp_cfg == "lexical"
+    gpu_active = (not nlp_off) and scope.nlp_engine != "lexical" and (nlp_cfg in ("hybrid_gpu", "auto") or scope.nlp_engine == "hybrid_gpu")
+    outer_timeout = 115.0 if gpu_active else 50.0
+    try:
+        data = await asyncio.wait_for(
+            run_in_threadpool(
+                lambda: run_live_compare_study(
+                    scope,
+                    trends_key=trends_key,
+                    fixture_transport=workspace.fixture_transport,
+                    configured_nlp_mode=nlp_cfg,
+                    without_model_mode=nlp_off,
+                )
+            ),
+            timeout=outer_timeout,
+        )
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
+    if workspace.lookup(token) is not session:
+        return problem(409, "session_expired")
+
+    now_iso = timestamp(time())
+    exp_iso = timestamp(session.expires_at)
+
+    # Register all 2–4 child 360° runs in the session so users can open any topic's full 360° view in 1 click!
+    child_studies = data.pop("_child_studies", None)
+    if not isinstance(child_studies, list) or len(child_studies) < 2:
+        child_studies = [data.get("side_a"), data.get("side_b")]
+    child_scopes = scope.child_scopes()
+    sides = data.get("sides") if isinstance(data.get("sides"), list) else []
+    child_ids: list[str] = []
+    child_run_ids_map: dict[str, str | None] = {}
+
+    for idx, child_scope in enumerate(child_scopes):
+        slot = sides[idx]["slot"] if idx < len(sides) and isinstance(sides[idx], dict) else ("A", "B", "C", "D")[idx]
+        study_data = child_studies[idx] if idx < len(child_studies) and isinstance(child_studies[idx], dict) else None
+        if study_data is None or len(session.runs) + 1 >= MAX_RUNS:
+            child_ids.append("")
+            child_run_ids_map[slot] = None
+            if idx < len(sides) and isinstance(sides[idx], dict):
+                sides[idx]["child_run_id"] = None
+            continue
+        cid = uuid4().hex
+        child_run = {
+            "id": cid,
+            "draft_id": uuid4().hex,
+            "version": 1,
+            "source": "unified_360",
+            "scope": child_scope.model_dump(),
+            "permission": "owner_confirmed",
+            "status": "completed",
+            "created_at": now_iso,
+            "expires_at": exp_iso,
+            "result": {"kind": "unified_360", "data": study_data},
+            "evidence": [],
+        }
+        if workspace.fixture_transport is not None:
+            child_run["fictional"] = True
+        session.runs[cid] = await run_in_threadpool(ensure_series_signals, child_run)
+        child_ids.append(cid)
+        child_run_ids_map[slot] = cid
+        if idx < len(sides) and isinstance(sides[idx], dict):
+            sides[idx]["child_run_id"] = cid
+
+    data["child_run_ids"] = child_run_ids_map
+    data["run_id_a"] = child_ids[0] if len(child_ids) > 0 and child_ids[0] else None
+    data["run_id_b"] = child_ids[1] if len(child_ids) > 1 and child_ids[1] else None
+
+    run_id = uuid4().hex
+    run = {
+        "id": run_id,
+        "draft_id": uuid4().hex,
+        "version": 1,
+        "source": "compare_live",
+        "scope": scope.model_dump(),
+        "permission": "owner_confirmed",
+        "status": "completed",
+        "created_at": now_iso,
+        "expires_at": exp_iso,
+        "result": {"kind": "compare_live", "data": data},
+        "evidence": [],
+    }
+    if workspace.fixture_transport is not None:
+        run["fictional"] = True
+    session.runs[run_id] = run
+    total_bytes = await run_in_threadpool(session.completed_bytes)
+    if total_bytes > MAX_RESULT_BYTES:
+        # Try freeing child runs first before rejecting on session byte cap.
+        for cid in child_ids:
+            if cid:
+                session.runs.pop(cid, None)
+        for side in sides:
+            if isinstance(side, dict):
+                side["child_run_id"] = None
+        data["child_run_ids"] = {slot: None for slot in child_run_ids_map}
+        data["run_id_a"] = None
+        data["run_id_b"] = None
+        if await run_in_threadpool(session.completed_bytes) > MAX_RESULT_BYTES:
+            session.runs.pop(run_id, None)
+            return problem(429, "result_limit")
+    response = reply(201, run)
+    response.headers[SESSION_HEADER] = token
+    return response
+
+
 def run_title(run):
     scope = run["scope"]
+    if run["source"] == "compare_live":
+        if scope.get("question"):
+            return scope["question"]
+        topics = scope.get("topics")
+        if isinstance(topics, list) and len(topics) >= 2:
+            return " vs. ".join(str(t) for t in topics)
+        return f"{scope['topic_a']} vs. {scope['topic_b']}"
     if run["source"] == "unified_360":
         return scope.get("question") or scope["topic"]
     if run["source"] == "text_lab":
@@ -1346,6 +1473,49 @@ async def text_lab_brief(request: Request, run_id: str):
             kwargs["provider_error"] = provider_error
         result = await asyncio.wait_for(
             run_in_threadpool(lambda: generate_text_lab_brief(run, payload.language, **kwargs)),
+            timeout=44.0,
+        )
+    except TimeoutError:
+        return problem(504, "gemini_timeout")
+    except AnalystError as error:
+        return problem(error.status, error.code)
+    if session is not None and result.get("ai_status") == "verified":
+        session.event_analyses.setdefault(run_id, {})[cache_key] = result
+    return reply(200, {**result, "cached": False})
+
+
+@router.post("/runs/{run_id}/compare-brief")
+async def compare_live_brief(request: Request, run_id: str):
+    """Generate journalistic Gemini comparative synthesis for a completed compare_live run."""
+    _, session = access(request)
+    if not IDENTIFIER.fullmatch(run_id):
+        return problem(404, "not_found")
+    try:
+        payload = await read_input(request, CompareBriefInput, 512)
+    except ValueError as error:
+        return invalid(error)
+    run = session.runs.get(run_id) if session else None
+    if run is None and history_owner(request) and request.app.state.settings.workspace_persistence:
+        try:
+            run = await stored(request, "read", run_id)
+        except HistoryError as error:
+            return history_problem(error)
+    if run is None:
+        return problem(404, "not_found")
+    if run.get("status") != "completed" or run.get("source") != "compare_live" or not run.get("result"):
+        return problem(422, "interpretation_not_supported")
+    provider, provider_error = event_analyst_provider(request)
+    cache_key = ("compare_brief", payload.language, provider.model if provider else "no_key")
+    if session is not None and provider_error is None:
+        cached = session.event_analyses.get(run_id, {}).get(cache_key)
+        if cached is not None:
+            return reply(200, {**cached, "cached": True})
+    try:
+        kwargs = {"provider": provider}
+        if provider_error is not None:
+            kwargs["provider_error"] = provider_error
+        result = await asyncio.wait_for(
+            run_in_threadpool(lambda: generate_compare_brief(run, payload.language, **kwargs)),
             timeout=44.0,
         )
     except TimeoutError:

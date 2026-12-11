@@ -116,19 +116,42 @@ class Unified360Scope(BaseModel):
         return self
 
 
+def _is_disambiguation_or_stub(candidate: dict) -> bool:
+    title_fold = str(candidate.get("title", "")).casefold()
+    desc_fold = str(candidate.get("description", "")).casefold()
+    if any(tag in title_fold for tag in ("(surname)", "(soyadı)", "(disambiguation)", "(anlam ayrımı)")):
+        return True
+    if any(tag in desc_fold for tag in ("disambiguation page", "wikimedia disambiguation", "anlam ayrımı")):
+        return True
+    return False
+
+
+def _candidate_matches_query(candidate: dict, query: str) -> bool:
+    q_fold = unicodedata.normalize("NFC", query).replace("İ", "i").replace("I", "ı").casefold().strip()
+    if not q_fold:
+        return False
+    hay = unicodedata.normalize(
+        "NFC",
+        f"{candidate.get('title', '')} {candidate.get('description', '')}",
+    ).replace("İ", "i").replace("I", "ı").casefold()
+    if q_fold in hay:
+        return True
+    tokens = [tok for tok in q_fold.split() if len(tok) >= 3]
+    if not tokens:
+        return q_fold in hay
+    return any(tok in hay for tok in tokens)
+
+
 def _pick_best_candidate(candidates: list[dict], query: str) -> dict | None:
     if not candidates:
         return None
     q_fold = query.casefold().strip()
-    exact = next((c for c in candidates if str(c.get("title", "")).casefold() == q_fold), None)
+    non_stub = [c for c in candidates if not _is_disambiguation_or_stub(c)]
+    exact = next((c for c in non_stub if str(c.get("title", "")).casefold() == q_fold), None)
     if exact is not None:
         return exact
-    # Respect Wikipedia's own search relevance order (#1 first), skipping surname/disambiguation stubs if better exist.
-    non_stub = [
-        c for c in candidates
-        if not any(tag in str(c.get("title", "")).casefold() for tag in ("(surname)", "(soyadı)", "(disambiguation)", "(anlam ayrımı)"))
-    ]
-    return non_stub[0] if non_stub else candidates[0]
+    relevant = [c for c in non_stub if _candidate_matches_query(c, query)]
+    return relevant[0] if relevant else None
 
 
 def _default_wiki_runner(scope: Unified360Scope) -> dict:
@@ -143,7 +166,7 @@ def _default_wiki_runner(scope: Unified360Scope) -> dict:
             end=scope.end,
         )
     except Exception:
-        return {"status": "not_found", "data": None, "error": "invalid_article_title", "auto_resolved": auto_resolved}
+        return {"status": "no_article", "data": None, "error": "invalid_article_title", "auto_resolved": auto_resolved}
 
     try:
         choices = resolve_wiki_choices(wiki_scope)
@@ -155,7 +178,7 @@ def _default_wiki_runner(scope: Unified360Scope) -> dict:
             best = _pick_best_candidate(candidates, requested)
             if best is None:
                 return {
-                    "status": "not_found",
+                    "status": "no_article",
                     "data": None,
                     "error": slot.get("reason") or "wiki_article_missing",
                     "auto_resolved": auto_resolved,
@@ -171,7 +194,7 @@ def _default_wiki_runner(scope: Unified360Scope) -> dict:
             "resolved_at": confirmed["resolved_at"],
         }
     except ResearchError as err:
-        status = "not_found" if err.code in ("wiki_article_missing", "wiki_no_data", "wiki_disambiguation") else "unavailable"
+        status = "no_article" if err.code in ("wiki_article_missing", "wiki_no_data", "wiki_disambiguation") else "unavailable"
         return {"status": status, "data": None, "error": err.code, "auto_resolved": auto_resolved}
     except Exception:
         return {"status": "unavailable", "data": None, "error": "wiki_provider_unavailable", "auto_resolved": auto_resolved}
@@ -211,6 +234,7 @@ def _default_discourse_runner(
     deadline_seconds: float = 14.0,
     configured_nlp_mode: NlpEngineRequest | None = None,
     without_model_mode: bool = False,
+    max_neural_segments: int | None = None,
 ) -> dict:
     try:
         data = collect_live_discourse(
@@ -222,6 +246,7 @@ def _default_discourse_runner(
             nlp_engine=scope.nlp_engine,
             configured_nlp_mode=configured_nlp_mode,
             without_model_mode=without_model_mode,
+            max_neural_segments=max_neural_segments,
         )
         status = "ok" if int(data.get("sample_size") or 0) > 0 else "empty"
         return {"status": status, "data": data, "error": None}
@@ -307,6 +332,7 @@ def run_unified_360(
     deadline_seconds: float | None = None,
     configured_nlp_mode: NlpEngineRequest | None = None,
     without_model_mode: bool = False,
+    max_neural_segments: int | None = None,
 ) -> dict:
     """Execute Wikipedia, Live Google Trends, and Live Discourse in parallel with strict wall-clock deadline."""
     if deadline_seconds is None:
@@ -328,6 +354,7 @@ def run_unified_360(
             deadline_seconds=sub_discourse_budget,
             configured_nlp_mode=configured_nlp_mode,
             without_model_mode=without_model_mode,
+            max_neural_segments=max_neural_segments,
         )
     )
 

@@ -7,6 +7,7 @@ import {decodeTrendsCsv, inspectTrendsCsv, maxTrendsCsvBytes, resolveExploreImpo
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type Draft, type Run} from '@/lib/research-workspace';
 import type {JourneyScope} from '@/lib/research-journey-scope';
 import {isExploreCountry} from '@/lib/explore-geography';
+import {formatTrendsGeography} from '@/lib/trends-live';
 
 const text = {
   tr: {
@@ -90,8 +91,7 @@ export function ExploreStudyForm({initial, journey, active = true}: {initial?: D
   const [referenceKind, setReferenceKind] = useState<ReferenceKind | null>(null);
   const selection = useRef(0);
   const running = useRef<AbortController | null>(null);
-  const regionNames = new Intl.DisplayNames(locale, {type: 'region'});
-  const displayRegion = (code: string) => code === 'worldwide' ? csvText('worldwide') : isExploreCountry(code) ? regionNames.of(code) : code;
+  const displayRegion = (code: string) => code === 'worldwide' ? csvText('worldwide') : isExploreCountry(code) ? formatTrendsGeography(code, locale) : code;
   const needsGeography = Boolean(file && !file.metadata.regions);
   const country = region === 'other' ? other.trim().toUpperCase() : region;
   const question = (journey?.question ?? localQuestion).trim();

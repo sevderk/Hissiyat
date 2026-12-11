@@ -3,6 +3,7 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
+import {QUICK_PICK_TOPICS} from '@/lib/case-gallery';
 import {
   allTrendsGeographies, featuredGeographies, formatTrendsGeography, liveTrendsCopy,
 } from '@/lib/trends-live';
@@ -164,6 +165,18 @@ export function Unified360Form({
             value={topic}
             onChange={event => {setTopic(event.target.value); setError('');}}
           />
+          <div className="quick-pick-row" role="group" aria-label={uiLocale === 'tr' ? 'Hızlı konu seçimi' : 'Quick-pick topics'}>
+            {QUICK_PICK_TOPICS[language].map(chip => (
+              <button
+                key={chip}
+                type="button"
+                className={topic === chip ? 'quick-pick-chip is-active' : 'quick-pick-chip'}
+                onClick={() => {setTopic(chip); setWikiArticle(''); setError('');}}
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
 
           <div className="study-months">
             <label htmlFor="u360-language">
@@ -648,7 +661,7 @@ export function Unified360ResultView({
         {data.sub_status.trends.status === 'unavailable' && (
           <p className="entry-note">{copy.sectionA.trendsUnavailable}</p>
         )}
-        {data.sub_status.wiki.status === 'not_found' && (
+        {(data.sub_status.wiki.status === 'no_article' || data.sub_status.wiki.status === 'not_found') && (
           <p className="entry-note">{copy.sectionA.wikiNotFound}</p>
         )}
         {data.sub_status.wiki.status === 'unavailable' && (

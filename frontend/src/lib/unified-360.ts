@@ -20,7 +20,7 @@ export type Unified360Scope = {
 };
 
 export type Unified360SubStatus = {
-  status: 'ok' | 'not_configured' | 'not_found' | 'empty' | 'unavailable';
+  status: 'ok' | 'not_configured' | 'no_article' | 'not_found' | 'empty' | 'unavailable';
   error: string | null;
 };
 
@@ -117,7 +117,7 @@ export const unified360Copy = {
       investigateHint: 'Herhangi bir grafik zirve iğnesine tıklayarak doğrudan AI Olay Dedektifi sekmesine geçebilirsiniz.',
     },
     topicLabel: 'Konu veya kavram',
-    topicPlaceholder: 'Örn. Kimi Antonelli, İstanbul, Yapay Zekâ, Formula 1',
+    topicPlaceholder: 'Örn. COP31, GTA VI, Spotify Wrapped, Bitcoin, İstanbul yağış',
     languageLabel: 'Çalışma dili (Wikipedia & Söylem)',
     geoLabel: 'Google Trends bölgesi',
     windowLabel: 'Tarih aralığı',
@@ -174,6 +174,7 @@ export const unified360Copy = {
     subStatusLabels: {
       ok: 'Aktif',
       not_configured: 'Anahtar yok',
+      no_article: 'Makale yok',
       not_found: 'Makale yok',
       empty: 'Kayıt yok',
       unavailable: 'Geçici hata',
@@ -203,7 +204,7 @@ export const unified360Copy = {
       investigateHint: 'Click any spike pin on the chart to jump straight into AI Event Detective.',
     },
     topicLabel: 'Topic or subject',
-    topicPlaceholder: 'E.g. Kimi Antonelli, Istanbul, Artificial Intelligence, Formula 1',
+    topicPlaceholder: 'E.g. GTA VI, Spotify Wrapped, COP31, EU AI Act, Bitcoin',
     languageLabel: 'Study language (Wikipedia & Discourse)',
     geoLabel: 'Google Trends region',
     windowLabel: 'Date window',
@@ -260,7 +261,8 @@ export const unified360Copy = {
     subStatusLabels: {
       ok: 'Active',
       not_configured: 'Key missing',
-      not_found: 'Not found',
+      no_article: 'No article',
+      not_found: 'No article',
       empty: 'Empty',
       unavailable: 'Unavailable',
     },

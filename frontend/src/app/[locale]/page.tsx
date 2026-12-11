@@ -19,8 +19,8 @@ const homeCopy = {
     enginesHeading: 'Araştırma Motorları',
     enginesSub: 'Herhangi bir konu için gerçek zamanlı ölçüm, küresel yayılım veya yerel metin örüntüsü başlatın.',
     featuredHeading: 'Seçili Vakalar',
-    featuredSub: 'Gerçek dikkat örüntülerini, plato ayrımını ve öncül-ardıl gecikmeleri tek tıkla canlı çalıştırın.',
-    allCases: 'Tüm 8 Vakayı Gör →',
+    featuredSub: 'İklim, oyun, yapay zekâ ve piyasa gündeminden 4 farklı alandaki gerçek örüntüyü tek tıkla canlı çalıştırın.',
+    allCases: 'Tüm 12 Vakayı Gör →',
     engines: [
       {
         href: '/research?preset=unified-360',
@@ -64,8 +64,8 @@ const homeCopy = {
     enginesHeading: 'Research Engines',
     enginesSub: 'Start a live multi-source study, explore global attention spread, or analyze your own local texts.',
     featuredHeading: 'Featured Cases',
-    featuredSub: 'Real attention spikes, plateau vs. news separation, and lead-lag patterns—ready to run live in 1 click.',
-    allCases: 'Browse All 8 Cases →',
+    featuredSub: 'Run live studies across four distinct domains—climate, gaming, AI, and markets—in one click.',
+    allCases: 'View All 12 Cases →',
     engines: [
       {
         href: '/research?preset=unified-360',

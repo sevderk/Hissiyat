@@ -1243,6 +1243,7 @@ def collect_live_discourse(
     nlp_engine: NlpEngineRequest = "auto",
     configured_nlp_mode: NlpEngineRequest | None = None,
     without_model_mode: bool = False,
+    max_neural_segments: int | None = None,
 ) -> dict:
     """Collect transient live public discourse across open platforms with separated Wikipedia Editorial Talk."""
     ordered_sources = tuple(src for src in DISCOURSE_SOURCES if src in sources)
@@ -1394,14 +1395,19 @@ def collect_live_discourse(
     candidate_pool = public_items if public_items else editorial_items
 
     candidate_texts = [item["text"] for item in candidate_pool]
+    classify_kwargs: dict = {
+        "topic": query,
+        "requested_engine": nlp_engine,
+        "configured_mode": effective_cfg,
+        "without_model_mode": without_model_mode,
+        "exclude_news_bots": bool(public_items),
+    }
+    if max_neural_segments is not None:
+        classify_kwargs["max_neural_segments"] = max(1, int(max_neural_segments))
     nlp = classify_hissiyat_batch(
         candidate_texts,
         language,
-        topic=query,
-        requested_engine=nlp_engine,
-        configured_mode=effective_cfg,
-        without_model_mode=without_model_mode,
-        exclude_news_bots=bool(public_items),
+        **classify_kwargs,
     )
 
     raw_kept = nlp.get("kept_indices")

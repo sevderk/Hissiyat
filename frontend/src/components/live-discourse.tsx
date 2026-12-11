@@ -3,6 +3,7 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
+import {QUICK_PICK_TOPICS} from '@/lib/case-gallery';
 import {
   liveDiscourseCopy, validDiscourseQuery,
   type DiscourseBriefResponse, type DiscourseFilteringFunnel, type DiscourseScope, type DiscourseSourceId, type HissiyatDimensionId, type LiveDiscourseResult,
@@ -200,6 +201,18 @@ export function LiveDiscourseForm({
             value={query}
             onChange={event => {setQuery(event.target.value); setError('');}}
           />
+          <div className="quick-pick-row" role="group" aria-label={uiLocale === 'tr' ? 'Hızlı konu seçimi' : 'Quick-pick topics'}>
+            {QUICK_PICK_TOPICS[language].map(chip => (
+              <button
+                key={chip}
+                type="button"
+                className={query === chip ? 'quick-pick-chip is-active' : 'quick-pick-chip'}
+                onClick={() => {setQuery(chip); setError('');}}
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
 
           <label htmlFor="discourse-language">{copy.languageLabel}</label>
           <select id="discourse-language" value={language} onChange={event => setLanguage(event.target.value as 'tr' | 'en')}>

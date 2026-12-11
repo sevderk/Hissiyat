@@ -10,6 +10,18 @@ NEGATIONS = frozenset({
 TURKISH_NEGATIONS = frozenset({
     "değil", "degil", "yok", "hiç", "hic", "asla", "olmaz", "olmadı", "olmadi",
 })
+ENGLISH_FILLER_STOP_WORDS = frozenset({
+    "people", "not", "said", "just", "like", "think", "know", "would", "could", "should",
+    "really", "actually", "thing", "things", "going", "also", "even", "still", "much", "well",
+    "good", "make", "want", "back", "look", "right", "time", "says", "told", "one", "get",
+    "got", "see", "way", "been", "more", "most", "some", "very", "dont", "didnt", "cant",
+    "wont", "doesnt", "isnt", "arent", "thats", "hes", "shes", "theyre", "youre", "ive",
+    "lot", "pretty", "kind", "sort", "maybe", "probably", "definitely", "literally", "basically",
+    "ever", "every", "always", "never", "still", "already", "yet", "now", "today", "year", "years",
+    "day", "days", "week", "weeks", "month", "months", "post", "posts", "comment", "comments",
+    "use", "using", "used", "ask", "asked", "new", "don", "don't", "better", "need", "needed", "work", "lol",
+    "http", "https", "www", "com", "org", "net", "html", "amp", "utm", "href",
+})
 TURKISH_STOP_WORDS = frozenset({
     "acaba", "ama", "ancak", "artık", "artik", "aslında", "aslinda", "az", "bana", "bazı", "bazi",
     "belki", "ben", "bende", "benden", "beni", "benim", "beri", "beş", "bile", "bin", "bir", "biraz",
@@ -46,7 +58,11 @@ TURKISH_STOP_WORDS = frozenset({
 def combined_stop_words() -> list[str]:
     from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
-    return sorted((ENGLISH_STOP_WORDS - NEGATIONS) | (TURKISH_STOP_WORDS - TURKISH_NEGATIONS))
+    return sorted(
+        (ENGLISH_STOP_WORDS - NEGATIONS)
+        | ENGLISH_FILLER_STOP_WORDS
+        | (TURKISH_STOP_WORDS - TURKISH_NEGATIONS)
+    )
 
 
 def fit_tfidf(texts, *, max_features=None, ngram_range=(1, 1), bilingual=True):

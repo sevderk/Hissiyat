@@ -29,11 +29,14 @@ KINDS = {
     "discourse": {"discourse"},
     "unified_360": {"unified_360"},
     "text_lab": {"text_lab"},
+    "compare_live": {"compare_live"},
 }
 KIND_ALIASES = {
     "all": None,
     "360": {"unified_360"},
     "unified_360": {"unified_360"},
+    "compare_live": {"compare_live"},
+    "compare": {"compare_live"},
     "trends": {"trends"},
     "wiki": {"wiki_pageviews"},
     "wiki_pageviews": {"wiki_pageviews"},
@@ -133,6 +136,31 @@ def _strip_text_lab_segments(lab_data: dict) -> dict:
     return safe_data
 
 
+def _strip_compare_live_excerpts(compare_data: dict) -> dict:
+    # Strict privacy boundary: NEVER persist raw third-party excerpts from ANY compared topic (A..D).
+    safe = {k: v for k, v in compare_data.items() if k != "_child_studies"}
+    for side_key in ("side_a", "side_b"):
+        side = safe.get(side_key)
+        if isinstance(side, dict):
+            disc = side.get("discourse")
+            if isinstance(disc, dict):
+                safe[side_key] = {**side, "discourse": _strip_discourse_excerpts(disc)}
+    raw_sides = safe.get("sides")
+    if isinstance(raw_sides, list):
+        cleaned_sides = []
+        for entry in raw_sides:
+            if isinstance(entry, dict):
+                cleaned_entry = {k: v for k, v in entry.items() if k not in ("excerpts", "editorial_excerpts")}
+                cleaned_entry["excerpts"] = []
+                cleaned_entry["excerpts_stripped_on_save"] = True
+                cleaned_sides.append(cleaned_entry)
+            else:
+                cleaned_sides.append(entry)
+        safe["sides"] = cleaned_sides
+    safe["excerpts_stripped_on_save"] = True
+    return safe
+
+
 def _sanitized_result_for_history(run):
     result = run["result"]
     source = run["source"]
@@ -144,6 +172,9 @@ def _sanitized_result_for_history(run):
         discourse = data.get("discourse")
         if isinstance(discourse, dict):
             return {**result, "data": {**data, "discourse": _strip_discourse_excerpts(discourse)}}
+    if source == "compare_live":
+        data = result.get("data") or {}
+        return {**result, "data": _strip_compare_live_excerpts(data)}
     if source == "text_lab":
         data = result.get("data") or {}
         return {**result, "data": _strip_text_lab_segments(data)}
@@ -179,7 +210,7 @@ def unpack(row):
 def extract_run_language(run: dict) -> str | None:
     source = run.get("source")
     scope = run.get("scope") or {}
-    if source in ("unified_360", "discourse"):
+    if source in ("unified_360", "discourse", "compare_live"):
         lang = scope.get("language")
         return lang if lang in ("tr", "en") else None
     if source == "text_lab":
@@ -353,6 +384,42 @@ def summarize_run_for_compare(run: dict) -> dict:
         collected = data.get("collected_at")
         if isinstance(collected, str) and len(collected) >= 10:
             date_start = date_end = collected[:10]
+    elif kind == "compare_live":
+        date_start = data.get("start") or scope.get("start")
+        date_end = data.get("end") or scope.get("end")
+        geo = data.get("geo") or scope.get("geo")
+        matrix = data.get("kpi_matrix") if isinstance(data.get("kpi_matrix"), dict) else {}
+        by_slot = matrix.get("by_slot") if isinstance(matrix.get("by_slot"), dict) else None
+        slot_kpis = list(by_slot.values()) if by_slot else [
+            matrix.get("a") if isinstance(matrix.get("a"), dict) else {},
+            matrix.get("b") if isinstance(matrix.get("b"), dict) else {},
+        ]
+        ka = slot_kpis[0] if len(slot_kpis) > 0 and isinstance(slot_kpis[0], dict) else {}
+        kb = slot_kpis[1] if len(slot_kpis) > 1 and isinstance(slot_kpis[1], dict) else {}
+        topics_list = data.get("topics") if isinstance(data.get("topics"), list) else []
+        ta = (topics_list[0] if len(topics_list) > 0 else None) or data.get("topic_a") or scope.get("topic_a") or "A"
+        tb = (topics_list[1] if len(topics_list) > 1 else None) or data.get("topic_b") or scope.get("topic_b") or "B"
+        wp_a = ka.get("wiki_peak") if isinstance(ka.get("wiki_peak"), dict) else None
+        tp_a = ka.get("trends_peak") if isinstance(ka.get("trends_peak"), dict) else None
+        wp_b = kb.get("wiki_peak") if isinstance(kb.get("wiki_peak"), dict) else None
+        tp_b = kb.get("trends_peak") if isinstance(kb.get("trends_peak"), dict) else None
+        if wp_a:
+            primary_peak = {"label": f"{ta} (Wiki)", "value": wp_a.get("value"), "date": wp_a.get("date"), "unit": "pageviews"}
+        elif tp_a:
+            primary_peak = {"label": f"{ta} (Trends)", "value": tp_a.get("value"), "date": tp_a.get("date"), "unit": "trends_api_index"}
+        if wp_b:
+            secondary_peak = {"label": f"{tb} (Wiki)", "value": wp_b.get("value"), "date": wp_b.get("date"), "unit": "pageviews"}
+        elif tp_b:
+            secondary_peak = {"label": f"{tb} (Trends)", "value": tp_b.get("value"), "date": tp_b.get("date"), "unit": "trends_api_index"}
+        sample_sum = sum(int(k.get("discourse_sample") or 0) for k in slot_kpis if isinstance(k, dict))
+        first_tel = next((k.get("nlp_telemetry") for k in slot_kpis if isinstance(k, dict) and k.get("nlp_telemetry")), None)
+        discourse_block = {
+            "sample_size": sample_sum,
+            "hissiyat_profile": None,
+            "themes": [],
+            "nlp_telemetry": first_tel,
+        }
+        anomalies = []
     elif kind == "text_lab":
         discourse_block = {
             "sample_size": int(data.get("segment_count") or 0),

@@ -211,6 +211,19 @@ def is_hybrid_model_loaded() -> bool:
     return _LOADED_MODEL is not None
 
 
+def release_cuda_cache() -> bool:
+    """Release unused CUDA allocator cache cleanly after multi-topic batches."""
+    try:
+        import torch  # type: ignore[import-not-found]
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def get_nlp_capabilities(*, configured_mode: NlpEngineRequest | None = None, without_model_mode: bool = False) -> dict:
     """Build the `/capabilities` `nlp` metadata block."""
     mode = configured_mode or configured_nlp_engine_mode()

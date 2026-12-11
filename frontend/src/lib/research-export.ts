@@ -1,4 +1,5 @@
 import {formatPeakLagText, type EventAnalystResponse} from './event-analyst.ts';
+import {resolveCompareSides} from './live-compare.ts';
 import type {DiscourseBriefResponse, LiveDiscourseResult} from './live-discourse.ts';
 import {formatEngineBadgeText, formatNeuralLiftText, type NlpTelemetry} from './nlp-telemetry.ts';
 import type {Run} from './research-workspace.ts';
@@ -51,6 +52,7 @@ const DIM_LABELS = {
 const SOURCE_TITLES = {
   tr: {
     unified_360: '360° Konu Analizi',
+    compare_live: 'Canlı Çoklu Karşılaştırma',
     wiki_trends: 'Wikipedia + Canlı Google Trends API',
     trends: 'Canlı Google Trends API',
     wiki_pageviews: 'Wikipedia Sayfa Görüntülemeleri',
@@ -66,6 +68,7 @@ const SOURCE_TITLES = {
   },
   en: {
     unified_360: '360° Topic Study',
+    compare_live: 'Live Multi-Topic Comparison',
     wiki_trends: 'Wikipedia + Live Google Trends API',
     trends: 'Live Google Trends API',
     wiki_pageviews: 'Wikipedia Pageviews',
@@ -129,6 +132,10 @@ function runDisplayTitle(run: Run): string {
   const scope = run.scope as Record<string, unknown>;
   if (typeof scope.question === 'string' && scope.question.trim()) return scrubExportText(scope.question);
   if (run.result?.kind === 'unified_360') return scrubExportText(run.result.data.topic);
+  if (run.result?.kind === 'compare_live') {
+    const topics = run.result.data.topics?.length ? run.result.data.topics : [run.result.data.topic_a, run.result.data.topic_b];
+    return scrubExportText(topics.join(' vs. '));
+  }
   if (run.result?.kind === 'wiki_trends') return scrubExportText(`${run.result.data.wiki.title} / ${run.result.data.trends.term}`);
   if (run.result?.kind === 'wiki_explore') return scrubExportText(`${run.result.data.wiki.title} / ${String((scope.explore as Record<string, unknown>)?.term ?? '')}`);
   if (run.result?.kind === 'wiki_pageviews') return scrubExportText(run.result.data.title);
@@ -507,6 +514,61 @@ export function buildMarkdownBriefing(run: Run, locale: 'tr' | 'en', extras?: Ex
     if (tl.top_keywords.length > 0) {
       lines.push('');
       lines.push(`**${tr ? 'Öne Çıkan Anahtar Sözcükler' : 'Top Keywords'}:** ${tl.top_keywords.map(k => `${scrubExportText(k.term)} (${k.doc_count})`).join(', ')}`);
+    }
+  }
+
+  // Live Multi-Topic Comparison (2–4 Topics — strictly anonymized aggregates, ZERO raw excerpts)
+  if (run.result?.kind === 'compare_live') {
+    const cmp = run.result.data;
+    const sides = resolveCompareSides(cmp);
+    const topicNames = sides.map(s => scrubExportText(s.topic));
+    const sep = sides.map(() => '---').join(' | ');
+
+    lines.push('');
+    lines.push(tr ? '## Yan Yana KPI Karşılaştırması' : '## Side-by-Side KPI Matrix');
+    lines.push('');
+    lines.push(`| ${tr ? 'Metrik' : 'Metric'} | ${topicNames.join(' | ')} |`);
+    lines.push(`| --- | ${sep} |`);
+    lines.push(`| ${tr ? 'Wikipedia Zirvesi' : 'Wikipedia Peak'} | ${sides.map(s => s.kpi.wiki_peak ? `${fmtNum(s.kpi.wiki_peak.value, locale)} (${s.kpi.wiki_peak.date})` : '—').join(' | ')} |`);
+    lines.push(`| ${tr ? 'Google Trends Zirvesi' : 'Google Trends Peak'} | ${sides.map(s => s.kpi.trends_peak ? `${fmtNum(s.kpi.trends_peak.value, locale)} (${s.kpi.trends_peak.date})` : '—').join(' | ')} |`);
+    lines.push(`| ${tr ? 'Wikipedia Düzenleme' : 'Wikipedia Edits'} | ${sides.map(s => s.kpi.wiki_edits ? fmtNum(s.kpi.wiki_edits.total_edits, locale) : '—').join(' | ')} |`);
+    lines.push(`| ${tr ? 'Birleştirilmiş Zirve Günü' : 'Distinct Peak Dates'} | ${sides.map(s => fmtNum(s.kpi.merged_anomaly_dates, locale)).join(' | ')} |`);
+    lines.push(`| ${tr ? 'İnsan Söylem Örneklemi' : 'Human Discourse Sample'} | ${sides.map(s => `N=${fmtNum(s.kpi.discourse_sample, locale)}`).join(' | ')} |`);
+
+    if (cmp.hissiyat_diff.length > 0) {
+      lines.push('');
+      lines.push(tr ? '## 4 Boyutlu Hissiyat Karşılaşması' : '## 4-Dimension Hissiyat Face-Off');
+      lines.push('');
+      lines.push(`| ${tr ? 'Boyut' : 'Dimension'} | ${topicNames.join(' | ')} | ${tr ? 'Lider / Fark' : 'Leader / Spread'} |`);
+      lines.push(`| --- | ${sep} | --- |`);
+      for (const row of cmp.hissiyat_diff) {
+        const label = DIM_LABELS[locale][row.id] ?? row.id;
+        const cells = sides.map(s => {
+          const cell = row.by_slot?.[s.slot] ?? (s.slot === 'A' ? {pct: row.pct_a, count: row.count_a} : {pct: row.pct_b, count: row.count_b});
+          return `${fmtNum(cell.pct, locale)}% (${cell.count})`;
+        });
+        const spread = row.spread ?? Math.abs(row.delta_pct);
+        const leader = row.leader_slot ?? (row.leader === 'a' ? 'A' : row.leader === 'b' ? 'B' : 'tie');
+        const leadText = leader === 'tie' ? (tr ? 'Dengeli' : 'Balanced') : `${leader} (+${fmtNum(spread, locale)})`;
+        lines.push(`| ${label} | ${cells.join(' | ')} | ${leadText} |`);
+      }
+    }
+
+    lines.push('');
+    lines.push(tr ? '## Ortak ve Özgün Temalar' : '## Shared vs. Unique Themes');
+    lines.push('');
+    const sharedStr = cmp.theme_diff.shared_themes
+      .map(t => {
+        const slotTag = t.slots?.length ? ` (${t.slots.join('·')})` : '';
+        return `${scrubExportText(t.term)}${slotTag}`;
+      })
+      .join(', ') || '—';
+    lines.push(`- **${tr ? 'Ortak Temalar' : 'Shared Themes'}:** ${sharedStr}`);
+    for (const side of sides) {
+      const list = cmp.theme_diff.unique_by_slot?.[side.slot]
+        ?? (side.slot === 'A' ? cmp.theme_diff.unique_a_themes : side.slot === 'B' ? cmp.theme_diff.unique_b_themes : []);
+      const joined = list.map(t => scrubExportText(t.term)).join(', ') || '—';
+      lines.push(`- **${tr ? `Yalnızca ${scrubExportText(side.topic)}` : `Only ${scrubExportText(side.topic)}`}:** ${joined}`);
     }
   }
 

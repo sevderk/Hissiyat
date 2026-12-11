@@ -20,6 +20,7 @@ from app.core.trends_capabilities import MAX_MONTH_SPAN, PROPERTY, valid_term
 from app.core.trends_research import SummaryContract
 from app.core.trends_related import RelatedScope
 from app.core.trends_study import TrendsSimulationScope
+from app.core.live_compare import LiveCompareScope
 from app.core.unified_study import Unified360Scope
 from app.core.wiki_pageviews import WikiPageviewScope
 
@@ -29,7 +30,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v14"
+WORKSPACE_PROTOCOL = "research-workspace-v15"
 
 
 def valid_question(value):
@@ -342,6 +343,10 @@ class DiscourseBriefInput(Input):
 
 
 class TextBriefInput(Input):
+    language: Literal["tr", "en"] = "tr"
+
+
+class CompareBriefInput(Input):
     language: Literal["tr", "en"] = "tr"
 
 

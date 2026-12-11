@@ -8,6 +8,7 @@ import type {SeriesAnalysis, SeriesDecision} from './series-analysis';
 import type {CrossResult, CrossScope} from './cross-study';
 import type {ExploreReferenceKind} from './trends-csv';
 import type {LiveTrendsResult, LiveTrendsScope, WikiTrendsResult, WikiTrendsScope} from './trends-live';
+import type {LiveCompareResult, LiveCompareScope} from './live-compare';
 import type {DiscourseScope, HissiyatProfile, LiveDiscourseResult} from './live-discourse';
 import type {NlpTelemetry} from './nlp-telemetry';
 import type {TextLabResult, TextLabScope} from './text-lab';
@@ -53,7 +54,7 @@ export type RelatedDraft = {source: 'trends_related'; term: string};
 export type SimulationDraft = {source: 'simulation'; term: string; content: 'mixed' | 'posts' | 'comments'; mode: 'topic' | 'event'};
 export type DraftScope =
   | ExploreDraft | TrendsDraft | WikiTrendsDraft | SimulationDraft | TextScope | TextLabScope
-  | TrendsStudyScope | RelatedDraft | WikiPageviewScope | CrossScope | DiscourseScope | Unified360Scope;
+  | TrendsStudyScope | RelatedDraft | WikiPageviewScope | CrossScope | DiscourseScope | Unified360Scope | LiveCompareScope;
 export type Draft = {id: string; source: WorkspaceSource; version: number; scope: DraftScope | null; expires_at: string; access: string; fictional: boolean};
 export type RunState = keyof WorkspaceCopy['states'];
 export type RunItem = {
@@ -89,6 +90,7 @@ type RunResult = {kind: 'explore'; data: Omit<TrendsExport, 'source' | 'measurem
   | {kind: 'discourse'; data: LiveDiscourseResult}
   | {kind: 'text_lab'; data: TextLabResult}
   | {kind: 'unified_360'; data: Unified360Result}
+  | {kind: 'compare_live'; data: LiveCompareResult}
   | {kind: 'trends'; profile: string; data: LiveTrendsResult | LegacyTrendsResultData};
 export type Run = Omit<RunItem, 'term'> & {draft_id: string; version: number; scope: DraftScope; code?: string; result?: RunResult;
   evidence?: unknown[]; analysis?: SeriesAnalysis; series_interpretation?: SeriesDecision; history_error?: string};

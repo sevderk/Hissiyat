@@ -8,11 +8,12 @@
     [switch]$EnableGpuNlp,
     [switch]$PersistentHistory,
     [switch]$RestartBackend,
+    [switch]$RestartWeb,
     [switch]$NoOpenBrowser
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v14'
+$protocol = 'research-workspace-v15'
 $nlpEngine = if ($EnableGpuNlp) {
     'hybrid_gpu'
 } elseif ($PSBoundParameters.ContainsKey('WithoutModel') -and $WithoutModel) {
@@ -78,6 +79,27 @@ $apiOrigin = "http://127.0.0.1:$ApiPort"
 $webOrigin = "http://127.0.0.1:$WebPort"
 $apiListener = @(Get-LocalListener $ApiPort)
 $webListener = @(Get-LocalListener $WebPort)
+if ($webListener.Count -and $RestartWeb) {
+    $webOwners = @($webListener.OwningProcess | Sort-Object -Unique)
+    if ($webOwners.Count -ne 1) { throw 'Cannot verify the owner of the requested web port.' }
+    $webOwner = Get-Process -Id $webOwners[0] -ErrorAction Stop
+    $webDetails = Get-CimInstance Win32_Process -Filter "ProcessId=$($webOwner.Id)"
+    $escapedFrontend = [regex]::Escape($frontend)
+    if ($webDetails.Name -ne 'node.exe' -or $webDetails.CommandLine -notmatch ($escapedFrontend + '\\node_modules\\next\\dist\\')) {
+        throw 'The web listener was not started by this checkout launcher. No process was stopped.'
+    }
+    $parentId = $webDetails.ParentProcessId
+    Stop-Process -InputObject $webOwner -Force -ErrorAction Stop
+    $webOwner.WaitForExit(6000) | Out-Null
+    if ($parentId) {
+        $parentDetails = Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
+        if ($parentDetails -and $parentDetails.Name -eq 'node.exe' -and $parentDetails.CommandLine -match ($escapedFrontend + '\\node_modules\\next\\dist\\bin\\next')) {
+            Stop-Process -Id $parentId -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $webListener = @(Get-LocalListener $WebPort)
+    if ($webListener.Count) { throw 'The web port is still occupied after the requested restart.' }
+}
 if ($webListener.Count) {
     $web = Get-LocalJson "$webOrigin/api/research/launcher"
     if ($web.build_version -ne $buildVersion -or $web.api_port -ne $ApiPort -or $web.web_port -ne $WebPort -or
@@ -174,6 +196,12 @@ if ($webListener.Count) {
     if (!(& $webStatus)) { throw "Port $WebPort is in use without a working workspace. Choose a free -WebPort." }
     Write-Host "Reusing local workspace at $webOrigin"
 } else {
+    # Clear any leftover stale Turbopack dev cache for this port/version before starting next dev
+    # so Next.js 16 never restores an out-of-sync HMR graph that causes full-page reload loops.
+    $workspaceDistDir = Join-Path $frontend (".next-workspaces\$WebPort-$buildVersion")
+    if (Test-Path -LiteralPath $workspaceDistDir) {
+        Remove-Item -LiteralPath $workspaceDistDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
     $webEnvironment = @{
         NEXT_TELEMETRY_DISABLED = '1'; HISSIYAT_WORKSPACE_DEV = '1'; HISSIYAT_WORKSPACE_WEB_PORT = "$WebPort"
         HISSIYAT_WORKSPACE_BUILD_VERSION = $buildVersion

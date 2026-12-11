@@ -743,3 +743,115 @@ def test_saved_history_m7_text_lab_privacy_filter_and_compare(connection):
     assert deleted.json()["deleted"] is True
 
 
+
+
+def test_saved_history_m9_compare_live_privacy_and_kind_filter(connection, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.core.config import Settings
+    from app.core.live_compare import run_live_compare_study
+    from app.main import create_app
+    import app.api.v1.research_workspace as rw_mod
+
+    class TestConnection:
+        begin = staticmethod(connection.begin_nested)
+        execute = staticmethod(connection.execute)
+
+    class IsolatedStore:
+        @contextmanager
+        def connection(self):
+            yield TestConnection()
+
+    def _side(topic: str, secret_txt: str) -> dict:
+        return {
+            "topic": topic, "language": "en", "geo": "worldwide", "window": "30d",
+            "start": "2026-11-01", "end": "2026-11-03", "wiki_auto_resolved": False,
+            "sub_status": {"wiki": {"status": "ok", "error": None}, "trends": {"status": "ok", "error": None}, "discourse": {"status": "ok", "error": None}},
+            "wiki": {"title": topic, "edition": "en", "start": "2026-11-01", "end": "2026-11-03",
+                     "points": [{"date": "2026-11-02", "value": 9000, "status": "observed"}],
+                     "summary": {"total": 9000, "observed_days": 1, "missing_days": 0, "peak_views": 9000, "peak_day": "2026-11-02", "peak_ties": 1},
+                     "edit_activity": {"total_edits": 4, "active_days": 1, "peak_day": "2026-11-02", "peak_edits": 4, "mean_daily_edits": 4.0, "peak_ratio": 1.0, "truncated": False, "daily": []}},
+            "trends": {"source": "google_trends_research", "term": topic, "cadence": "daily",
+                       "points": [{"date": "2026-11-02", "value": 75, "status": "observed"}]},
+            "paired_days": 1, "direction": None, "directions": [], "summaries": [], "trends_ambiguous_zero": 0,
+            "anomalies": [], "divergences": [], "peak_lag": None,
+            "discourse": {
+                "query": topic, "language": "en", "sample_size": 10,
+                "sources_requested": ["bluesky"], "sources_active": ["bluesky"],
+                "hissiyat_profile": {"total_analyzed": 10, "multi_label": True, "unclassified_count": 2,
+                                     "neutral_informational_count": 2, "neutral_informational_percent": 20.0,
+                                     "dimensions": [{"id": "positive_support", "count": 6, "share_percent": 60.0}]},
+                "themes": [{"id": "theme-1", "label": "coding", "size": 6, "share_percent": 60.0, "keywords": ["coding"]}],
+                "top_keywords": [{"term": "coding", "doc_count": 6}],
+                "excerpts": [{"id": "P1", "source": "bluesky", "published_at": "2026-11-02T10:00:00+00:00",
+                              "dimensions": ["positive_support"], "excerpt": secret_txt}],
+                "editorial_excerpts": [], "excerpts_stripped_on_save": False,
+            },
+            "kpis": {"peak_attention": {"wiki": {"value": 9000, "date": "2026-11-02", "title": topic, "total": 9000},
+                                        "trends": {"value": 75, "date": "2026-11-02", "term": topic, "cadence": "daily"}},
+                     "edit_bursts": {"total_edits": 4, "active_days": 1, "peak_day": "2026-11-02", "peak_edits": 4, "peak_ratio": 1.0},
+                     "peak_lag": None, "anomaly_count": 0, "discourse_sample": 10, "dominant_hissiyat": None},
+            "resolved_at": "2026-11-03T00:00:00+00:00", "collected_at": "2026-11-03T00:00:00+00:00",
+        }
+
+    secrets = {
+        "ChatGPT": "SECRET_COMPARE_SIDE_A_NEVER_STORE_IN_PG",
+        "Gemini": "SECRET_COMPARE_SIDE_B_NEVER_STORE_IN_PG",
+        "Claude": "SECRET_COMPARE_SIDE_C_NEVER_STORE_IN_PG",
+    }
+    monkeypatch.setattr(
+        rw_mod,
+        "run_live_compare_study",
+        lambda scope, **_kw: run_live_compare_study(
+            scope,
+            side_runner=lambda c: _side(c.topic, secrets[c.topic]),
+            without_model_mode=True,
+        ),
+    )
+
+    app = create_app(Settings(_env_file=None, environment="development", local_research="1", workspace_persistence=True, gemini_api_key=None, nlp_engine="lexical"))
+    app.state.database = IsolatedStore()
+    client = TestClient(app, base_url="http://127.0.0.1:8066", client=("127.0.0.1", 50000))
+    raw_owner = "9" * 64
+    headers = {"X-Hissiyat-Local-Research": "1", "X-Hissiyat-History-Owner": raw_owner}
+
+    created = client.post(
+        "/api/v1/local/workspace/runs/compare-live",
+        headers=headers,
+        json={"topics": ["ChatGPT", "Gemini", "Claude"], "language": "en", "geo": "worldwide", "window": "30d"},
+    )
+    assert created.status_code == 201
+    token = created.headers["X-Hissiyat-Workspace-Session"]
+    run_id = created.json()["id"]
+
+    saved = client.post(
+        f"/api/v1/local/workspace/runs/{run_id}/save",
+        headers={**headers, "X-Hissiyat-Workspace-Session": token},
+        json={"permission": True},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["saved_at"]
+
+    # Verify ZERO raw excerpts from ANY of the 3 sides exist in PostgreSQL JSONB
+    raw_snap = connection.execute(select(table.c.snapshot).where(table.c.run_id == run_id)).scalar_one()
+    raw_json = json.dumps(raw_snap)
+    for sec in secrets.values():
+        assert sec not in raw_json
+    stored_data = raw_snap["run"]["result"]["data"]
+    assert stored_data["excerpts_stripped_on_save"] is True
+    assert stored_data["side_a"]["discourse"]["excerpts"] == []
+    assert stored_data["side_b"]["discourse"]["excerpts"] == []
+    assert len(stored_data["sides"]) == 3
+    assert all(s["excerpts"] == [] and s["excerpts_stripped_on_save"] is True for s in stored_data["sides"])
+
+    # Verify GET /history?kind=compare_live filters cleanly
+    hist = client.get("/api/v1/local/workspace/history?kind=compare_live", headers=headers)
+    assert hist.status_code == 200
+    runs = hist.json()["runs"]
+    assert [r["id"] for r in runs] == [run_id]
+    assert runs[0]["term"] == "ChatGPT vs. Gemini vs. Claude"
+    assert runs[0]["compare_summary"]["kind"] == "compare_live"
+
+    # Clean delete
+    deleted = client.delete(f"/api/v1/local/workspace/history/{run_id}", headers=headers)
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True

@@ -4,7 +4,9 @@ import {useLocale} from 'next-intl';
 import {Link} from '@/i18n/navigation';
 import {formatPeakLagText} from '@/lib/event-analyst';
 import {liveDiscourseCopy, type HissiyatDimensionId} from '@/lib/live-discourse';
-import {formatEngineBadgeText, formatNeuralLiftText, nlpCopy} from '@/lib/nlp-telemetry';
+import {
+  formatDurationCompact, formatSimpleEnginePill, isHybridGpuEngine, nlpCopy, shortModelTag,
+} from '@/lib/nlp-telemetry';
 import type {CompareSummary, RunItem} from '@/lib/research-workspace';
 
 const compareCopy = {
@@ -109,10 +111,21 @@ export function HistoryComparePanel({
     return lag ? formatPeakLagText(lag, locale) : copy.none;
   };
 
-  const nlpText = (item: RunItem) => {
+  const renderNlpCell = (item: RunItem) => {
     const tel = item.compare_summary?.nlp_telemetry;
     if (!tel) return copy.none;
-    return `${formatEngineBadgeText(tel, locale)} (${formatNeuralLiftText(tel, locale)})`;
+    const isGpu = Boolean(tel.gpu_accelerated && isHybridGpuEngine(tel.engine));
+    const model = shortModelTag(tel.model_id);
+    const dur = formatDurationCompact(tel.inference_ms, locale);
+    const subtitle = isGpu && model ? `${model} · ${dur}` : dur;
+    return (
+      <div className="compare-nlp-cell">
+        <span className={`nlp-engine-badge ${isGpu ? 'is-gpu' : 'is-cpu'}`}>
+          {formatSimpleEnginePill(tel, locale)}
+        </span>
+        <span className="compare-nlp-sub">{subtitle}</span>
+      </div>
+    );
   };
 
   return (
@@ -181,10 +194,12 @@ export function HistoryComparePanel({
               left.compare_summary?.discourse_sample != null ? `N = ${numFmt.format(left.compare_summary.discourse_sample)}` : copy.none,
               right.compare_summary?.discourse_sample != null ? `N = ${numFmt.format(right.compare_summary.discourse_sample)}` : copy.none,
             )}
-            {(left.compare_summary?.nlp_telemetry || right.compare_summary?.nlp_telemetry) && renderMetricRow(
-              nlpCopy[locale].compareLabel,
-              nlpText(left),
-              nlpText(right),
+            {(left.compare_summary?.nlp_telemetry || right.compare_summary?.nlp_telemetry) && (
+              <tr>
+                <th scope="row">{nlpCopy[locale].compareLabel}</th>
+                <td>{renderNlpCell(left)}</td>
+                <td>{renderNlpCell(right)}</td>
+              </tr>
             )}
           </tbody>
         </table>

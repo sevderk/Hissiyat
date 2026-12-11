@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 import json
 import re
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 import time
 from typing import Literal
 import unicodedata
@@ -25,8 +25,11 @@ SEARCH_LIMIT = 6
 USER_AGENT = "HissiyatResearch/1.0 (https://github.com/sevderk/Hissiyat; academic research)"
 ANALYTICS = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article"
 _active = Lock()
+_http_semaphore = BoundedSemaphore(2)
 _edit_cache_lock = Lock()
 _edit_cache: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
+_TRANSIENT_HTTP_CODES = frozenset({429, 502, 503, 504})
+_RETRY_BACKOFF_SECONDS: tuple[float, ...] = (0.35, 0.85)
 
 
 def clear_edit_cache() -> None:
@@ -77,27 +80,42 @@ class WikiPageviewScope(BaseModel):
 
 
 def read_json(url):
-    """No retries, redirects, ambient credentials or upstream error body logging."""
+    """Bounded-concurrency Wikimedia JSON reader with brief backoff retry on 429/503 only.
+
+    No redirects, no ambient credentials, no upstream error body logging, and zero retries on 404/403/400.
+    """
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    try:
-        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=12) as response:
-            if response.status != 200 or response.headers.get_content_type() != "application/json":
-                raise ResearchError("invalid_response", 502)
-            raw = response.read(MAX_BODY + 1)
-            if len(raw) > MAX_BODY:
-                raise ResearchError("invalid_response", 502)
-            payload = json.loads(raw)
-    except HTTPError as error:
-        code = {403: "wiki_access_denied", 404: "wiki_no_data", 429: "rate_limited"}.get(error.code, "provider_unavailable")
-        error.close()
-        raise ResearchError(code, 502, error.code) from None
-    except (URLError, TimeoutError, OSError):
-        raise ResearchError("provider_unavailable", 502) from None
-    except (ValueError, RecursionError):
-        raise ResearchError("invalid_response", 502) from None
-    if not isinstance(payload, dict):
-        raise ResearchError("invalid_response", 502)
-    return payload
+    last_error: ResearchError | None = None
+    attempts = len(_RETRY_BACKOFF_SECONDS) + 1
+    for attempt in range(attempts):
+        with _http_semaphore:
+            try:
+                with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=12) as response:
+                    if response.status != 200 or response.headers.get_content_type() != "application/json":
+                        raise ResearchError("invalid_response", 502)
+                    raw = response.read(MAX_BODY + 1)
+                    if len(raw) > MAX_BODY:
+                        raise ResearchError("invalid_response", 502)
+                    payload = json.loads(raw)
+            except HTTPError as error:
+                status_code = error.code
+                error.close()
+                code = {403: "wiki_access_denied", 404: "wiki_no_data", 429: "rate_limited"}.get(status_code, "provider_unavailable")
+                last_error = ResearchError(code, 502, status_code)
+                if status_code not in _TRANSIENT_HTTP_CODES or attempt + 1 >= attempts:
+                    raise last_error from None
+            except (URLError, TimeoutError, OSError):
+                last_error = ResearchError("provider_unavailable", 502)
+                if attempt + 1 >= attempts:
+                    raise last_error from None
+            except (ValueError, RecursionError):
+                raise ResearchError("invalid_response", 502) from None
+            else:
+                if not isinstance(payload, dict):
+                    raise ResearchError("invalid_response", 502)
+                return payload
+        time.sleep(_RETRY_BACKOFF_SECONDS[attempt])
+    raise last_error or ResearchError("provider_unavailable", 502)
 
 
 def _query_response(payload):
@@ -247,10 +265,13 @@ def _choice_preview(slots, resolved_at):
     return {"slots": slots, "articles": articles if len(articles) == len(slots) else [], "resolved_at": resolved_at}
 
 
-def resolve_wiki_choices(scope, *, search_missing=True):
+def resolve_wiki_choices(scope, *, search_missing=True, allow_concurrent: bool = True):
     """Return exact articles or a bounded list of candidates per title field."""
-    if not _active.acquire(blocking=False):
-        raise ResearchError("busy", 429)
+    acquired = False
+    if not allow_concurrent:
+        if not _active.acquire(blocking=False):
+            raise ResearchError("busy", 429)
+        acquired = True
     try:
         slots = []
         for field, title in (("title", scope.title), ("second_title", scope.second_title)):
@@ -270,7 +291,8 @@ def resolve_wiki_choices(scope, *, search_missing=True):
             slots.append(slot)
         return _choice_preview(slots, datetime.now(UTC).isoformat())
     finally:
-        _active.release()
+        if acquired:
+            _active.release()
 
 
 def select_wiki_choices(choices, selection):
@@ -311,13 +333,14 @@ def confirm_wiki_articles(scope):
 def _read_revisions_json(url: str) -> dict:
     """Dedicated bounded transport for revision-count lookups (isolated from pageview read_json)."""
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=6) as response:
-        if response.status != 200 or response.headers.get_content_type() != "application/json":
-            raise ResearchError("invalid_response", 502)
-        raw = response.read(EDIT_MAX_BODY + 1)
-        if len(raw) > EDIT_MAX_BODY:
-            raise ResearchError("invalid_response", 502)
-        payload = json.loads(raw)
+    with _http_semaphore:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=6) as response:
+            if response.status != 200 or response.headers.get_content_type() != "application/json":
+                raise ResearchError("invalid_response", 502)
+            raw = response.read(EDIT_MAX_BODY + 1)
+            if len(raw) > EDIT_MAX_BODY:
+                raise ResearchError("invalid_response", 502)
+            payload = json.loads(raw)
     if not isinstance(payload, dict):
         raise ResearchError("invalid_response", 502)
     return payload
@@ -439,10 +462,13 @@ def fetch_wiki_series(scope, article, *, include_edits: bool = False):
     return record
 
 
-def run_wiki_pageviews(scope, confirmed=None, *, include_edits: bool = False):
-    # Keep requests sequential even if a browser cancels while I/O is active.
-    if not _active.acquire(blocking=False):
-        raise ResearchError("busy", 429)
+def run_wiki_pageviews(scope, confirmed=None, *, include_edits: bool = False, allow_concurrent: bool = True):
+    # Keep single-draft requests sequential while allowing parallel multi-topic studies via _http_semaphore.
+    acquired = False
+    if not allow_concurrent:
+        if not _active.acquire(blocking=False):
+            raise ResearchError("busy", 429)
+        acquired = True
     try:
         if scope.second_title:
             if not confirmed:
@@ -452,4 +478,5 @@ def run_wiki_pageviews(scope, confirmed=None, *, include_edits: bool = False):
         article = confirmed["articles"][0] if confirmed else resolve_scope_article(scope, scope.title)
         return fetch_wiki_series(scope, article, include_edits=include_edits)
     finally:
-        _active.release()
+        if acquired:
+            _active.release()

@@ -32,18 +32,32 @@ test('live Trends validation supports flexible geographies and up to 60 months i
   assert.equal(formatTrendsGeography('worldwide', 'en'), 'Worldwide');
 });
 
-test('Trends region list excludes CQ and guarantees deterministic SSR/client TR+EN labels', () => {
+test('Trends region list uses static deterministic TR/EN map with zero runtime Intl.DisplayNames drift (FK, CQ, etc.)', () => {
   assert.equal(isExploreCountry('CQ'), false);
   assert.ok(!allTrendsGeographies.includes('CQ'));
-  // Even if an external or saved scope references CQ directly, TR and EN render identically.
+  // Known ICU-divergent codes resolve deterministically from the static dictionary.
   assert.equal(formatTrendsGeography('CQ', 'tr'), 'Sark');
   assert.equal(formatTrendsGeography('CQ', 'en'), 'Sark');
+  assert.equal(formatTrendsGeography('FK', 'tr'), 'Falkland Adaları');
+  assert.equal(formatTrendsGeography('FK', 'en'), 'Falkland Islands');
+
+  // Assert zero runtime Intl.DisplayNames calls in region formatting & selector modules.
+  for (const rel of [
+    '../src/lib/trends-live.ts',
+    '../src/lib/explore-geography.ts',
+    '../src/components/explore-study-form.tsx',
+    '../src/components/cross-study.tsx',
+  ]) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.ok(!src.includes('Intl.DisplayNames'), `Runtime Intl.DisplayNames must not appear in ${rel}`);
+  }
+
   // Every <option> code in allTrendsGeographies must resolve to a non-code label in both TR and EN.
   for (const code of allTrendsGeographies) {
     if (code === 'worldwide') continue;
     const trLabel = formatTrendsGeography(code, 'tr');
     const enLabel = formatTrendsGeography(code, 'en');
-    assert.ok(trLabel && trLabel !== code, `TR ICU drift / raw fallback for ${code}: ${trLabel}`);
-    assert.ok(enLabel && enLabel !== code, `EN ICU drift / raw fallback for ${code}: ${enLabel}`);
+    assert.ok(trLabel && trLabel !== code, `TR static label missing for ${code}: ${trLabel}`);
+    assert.ok(enLabel && enLabel !== code, `EN static label missing for ${code}: ${enLabel}`);
   }
 });

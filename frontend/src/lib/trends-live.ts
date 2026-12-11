@@ -1,4 +1,4 @@
-import {isExploreCountry} from './explore-geography.ts';
+import {COUNTRY_LABELS_EN, COUNTRY_LABELS_TR, EXPLORE_COUNTRY_CODES} from './country-labels.ts';
 import type {PeakLag, SeriesAnomaly, SeriesDivergence, SeriesSummary} from './series-analysis.ts';
 import type {TrendPoint} from './trends-research.ts';
 import type {WikiPageviewResult, WikiPageviewScope} from './wiki-pageviews.ts';
@@ -92,9 +92,7 @@ export const featuredGeographies = ['TR', 'worldwide', 'US', 'GB', 'DE', 'FR'] a
 
 export const allTrendsGeographies: string[] = [
   'worldwide',
-  ...Array.from({length: 676}, (_, index) =>
-    String.fromCharCode(65 + Math.floor(index / 26), 65 + (index % 26)),
-  ).filter(isExploreCountry),
+  ...EXPLORE_COUNTRY_CODES,
 ];
 
 export function currentUtcMonth(now = new Date()) {
@@ -132,25 +130,12 @@ export function liveTrendsMonthError(start: string, end: string, now = new Date(
   return null;
 }
 
-const DETERMINISTIC_REGION_OVERRIDES: Record<string, {tr: string; en: string}> = {
-  CQ: {tr: 'Sark', en: 'Sark'},
-};
-
 export function formatTrendsGeography(code: string, locale: 'tr' | 'en') {
   if (code === 'worldwide') return locale === 'tr' ? 'Dünya geneli' : 'Worldwide';
   const base = code.split('-')[0];
-  const override = DETERMINISTIC_REGION_OVERRIDES[base];
-  if (override) {
-    const label = override[locale];
-    return code.includes('-') ? `${label} (${code})` : label;
-  }
-  try {
-    const names = new Intl.DisplayNames(locale, {type: 'region'});
-    const label = names.of(base) ?? code;
-    return code.includes('-') ? `${label} (${code})` : label;
-  } catch {
-    return code;
-  }
+  const table = locale === 'tr' ? COUNTRY_LABELS_TR : COUNTRY_LABELS_EN;
+  const label = table[base] ?? code;
+  return code.includes('-') ? `${label} (${code})` : label;
 }
 
 export const liveTrendsCopy = {
@@ -161,10 +146,10 @@ export const liveTrendsCopy = {
     fictionalBadge: 'Google Trends API · Çevrimdışı test',
     question: 'Araştırma sorusu (isteğe bağlı)',
     term: 'Arama terimi',
-    termPlaceholder: 'Örn. yapay zeka, gram altın, career',
+    termPlaceholder: 'Örn. COP31, GTA VI, Bitcoin, Enflasyon',
     compareToggle: 'İkinci bir arama terimiyle karşılaştır',
     secondTerm: 'İkinci arama terimi',
-    secondPlaceholder: 'Örn. makine öğrenmesi',
+    secondPlaceholder: 'Örn. Claude, Gold, Spotify Wrapped',
     geography: 'Coğrafya',
     startMonth: 'Başlangıç ayı',
     endMonth: 'Bitiş ayı',
@@ -235,10 +220,10 @@ export const liveTrendsCopy = {
     fictionalBadge: 'Google Trends API · Offline test',
     question: 'Research question (optional)',
     term: 'Search term',
-    termPlaceholder: 'E.g. artificial intelligence, gold price, career',
+    termPlaceholder: 'E.g. GTA VI, COP31, ChatGPT, Bitcoin',
     compareToggle: 'Compare with a second search term',
     secondTerm: 'Second search term',
-    secondPlaceholder: 'E.g. machine learning',
+    secondPlaceholder: 'E.g. Claude, Gold, Dune: Part Three',
     geography: 'Geography',
     startMonth: 'Start month',
     endMonth: 'End month',
