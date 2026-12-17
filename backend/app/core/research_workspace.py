@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.imported_evidence import CsvReferenceKind, CsvSummary, csv_evidence, csv_period, explore_term, polis_case_evidence
 from app.core.research import ResearchRequest
 from app.core.text_study import MAX_BASE64, TextScope
-from app.core.trends_capabilities import MAX_MONTH_SPAN, PROPERTY, valid_term
+from app.core.trends_capabilities import MAX_MONTH_SPAN, PROPERTY, normalize_trends_term, valid_term
 from app.core.trends_research import SummaryContract
 from app.core.trends_related import RelatedScope
 from app.core.trends_study import TrendsSimulationScope
@@ -88,10 +88,10 @@ class ExploreScope(Input):
 def _normalize_trends_term(value: str) -> str:
     import unicodedata
 
-    normalized = " ".join(unicodedata.normalize("NFC", value).split())
-    if not valid_term(normalized):
+    display = " ".join(unicodedata.normalize("NFC", value).split())
+    if not valid_term(normalize_trends_term(display)):
         raise ValueError("invalid_terms")
-    return normalized
+    return display
 
 
 class OfficialScope(Input):

@@ -255,3 +255,81 @@ def test_load_local_trends_key_reads_env_safely(monkeypatch):
     loaded = local_workspace.load_local_trends_key()
     assert loaded is not None and loaded.get_secret_value() == "local-dev-key-123"
     assert "local-dev-key-123" not in repr(loaded)
+
+
+def test_normalize_trends_term_and_display_title_mapping():
+    from pydantic import SecretStr
+    from app.core.research_workspace import OfficialScope, WikiTrendsScope
+    from app.core.trends_capabilities import normalize_trends_term, valid_term
+    from app.trends_preview import clear_trends_cache, run_live_trends_graph
+
+    assert normalize_trends_term("Avengers: Doomsday") == "Avengers Doomsday"
+    assert normalize_trends_term("Ramayana: Part 1") == "Ramayana Part 1"
+    assert normalize_trends_term("The Odyssey (2026 film)") == "The Odyssey"
+    assert normalize_trends_term("Claude (AI)") == "Claude"
+    assert normalize_trends_term("Yeraltı (dizi, 2026)") == "Yeraltı"
+    assert normalize_trends_term("A / B — C | D; E") == "A B C D E"
+    assert normalize_trends_term("/m/02mjmr") == "/m/02mjmr"
+
+    for sample in ("Avengers: Doomsday", "Ramayana: Part 1", "The Odyssey (2026 film)"):
+        assert valid_term(normalize_trends_term(sample))
+
+    # OfficialScope and WikiTrendsScope preserve the original display label while validating normalized terms
+    off = OfficialScope(source="trends", term="Avengers: Doomsday", start="2026-10", end="2026-11", geography="US")
+    assert off.term == "Avengers: Doomsday"
+    wt = WikiTrendsScope(
+        source="wiki_trends",
+        wiki={"source": "wiki_pageviews", "edition": "en", "title": "Avengers: Doomsday", "start": "2026-10-01", "end": "2026-10-20"},
+        term="Avengers: Doomsday",
+        geography="US",
+    )
+    assert wt.term == "Avengers: Doomsday"
+
+    # run_live_trends_graph sends normalized terms to Google Trends and maps series back to original display topics
+    clear_trends_cache()
+    sent_params: list[dict] = []
+
+    def fake_graph(_key, **params):
+        sent_params.append(dict(params))
+        raw_terms = params["terms"] if isinstance(params["terms"], list) else [params["terms"]]
+        return {
+            "lines": [
+                {
+                    "term": qterm,
+                    "points": [
+                        {"date": "2026-10-01", "value": 42.0, "isPartial": False},
+                        {"date": "2026-10-02", "value": 88.0, "isPartial": False},
+                    ],
+                }
+                for qterm in raw_terms
+            ]
+        }, {"http_status": 200}
+
+    display_terms = ["Avengers: Doomsday", "Ramayana: Part 1", "The Odyssey (2026 film)"]
+    res = run_live_trends_graph(
+        display_terms,
+        "worldwide",
+        "2026-10",
+        "2026-11",
+        SecretStr("test-key"),
+        graph=fake_graph,
+    )
+    assert sent_params[0]["terms"] == ["Avengers Doomsday", "Ramayana Part 1", "The Odyssey"]
+    assert res["terms"] == display_terms
+    assert res["term"] == "Avengers: Doomsday"
+    assert [s["term"] for s in res["series"]] == display_terms
+    assert res["cached"] is False
+
+    # Warm cache hit also preserves original display terms
+    res_cached = run_live_trends_graph(
+        display_terms,
+        "worldwide",
+        "2026-10",
+        "2026-11",
+        SecretStr("test-key"),
+        graph=fake_graph,
+    )
+    assert res_cached["cached"] is True
+    assert res_cached["terms"] == display_terms
+    assert [s["term"] for s in res_cached["series"]] == display_terms
+    assert len(sent_params) == 1

@@ -5,7 +5,7 @@ from datetime import date
 import re
 from types import MappingProxyType
 from typing import Literal
-from unicodedata import category
+from unicodedata import category, normalize as unicode_normalize
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -104,8 +104,38 @@ class PlannedScope(BaseModel):
         return method, {"term": self.terms[0]}
 
 
+_ENTITY_ID_RE = re.compile(r"^/(?:m|g)/[a-z0-9_]{1,40}$")
+_WIKI_PAREN_DISAMBIG_RE = re.compile(r"\s*\([^()]{1,64}\)\s*$")
+_TRENDS_PUNCT_RE = re.compile(r"[:;/|—–,!?\"“”•·()]+")
+
+
+def normalize_trends_term(term: str) -> str:
+    """Normalize display topics/Wikipedia titles for Google Trends API queries.
+
+    - Preserves Knowledge Graph / Freebase IDs (e.g. /m/02mjmr).
+    - Strips trailing Wikipedia parenthetical disambiguators (e.g. 'The Odyssey (2026 film)' -> 'The Odyssey').
+    - Replaces colons and problematic punctuation (:, ;, /, |, —, –) with spaces and collapses whitespace.
+    """
+    if not isinstance(term, str):
+        return ""
+    cleaned = " ".join(unicode_normalize("NFC", term).split()).strip()
+    if not cleaned:
+        return ""
+    if _ENTITY_ID_RE.fullmatch(cleaned):
+        return cleaned
+    stripped_paren = _WIKI_PAREN_DISAMBIG_RE.sub("", cleaned).strip()
+    if len(stripped_paren) >= 2:
+        cleaned = stripped_paren
+    cleaned = _TRENDS_PUNCT_RE.sub(" ", cleaned)
+    cleaned = " ".join(cleaned.split()).strip()
+    if len(cleaned) > 120:
+        cut = cleaned[:120].rsplit(" ", 1)[0].strip()
+        cleaned = cut if len(cut) >= 2 else cleaned[:120].strip()
+    return cleaned
+
+
 def valid_term(term):
-    if re.fullmatch(r"/(?:m|g)/[a-z0-9_]{1,40}", term):
+    if _ENTITY_ID_RE.fullmatch(term):
         return True
     return (2 <= len(term) <= 120 and term.strip() == term
             and all(char.isalnum() or category(char).startswith("M") or char in " _-'’" for char in term))

@@ -17,7 +17,7 @@ import warnings
 
 from app.core.config import Settings
 from app.core.research import ResearchError, upstream_error
-from app.core.trends_capabilities import PlannedScope, build_operation
+from app.core.trends_capabilities import PlannedScope, build_operation, normalize_trends_term
 from app.core.trends_research import (
     TERM, DocumentedFields, GraphError, adapt_graph, graph_line, parse_v1beta_graph, summarize_graph,
 )
@@ -200,12 +200,45 @@ def shape_summary(payload):
             "point_count": len(points) if isinstance(points, list) else None}
 
 
+def _remap_graph_display_terms(parsed: dict, original_terms: list[str], query_terms: list[str]) -> dict:
+    """Map normalized Google Trends query series cleanly back to the caller's original display topics."""
+    by_q = {s["term"].casefold(): s for s in parsed.get("series") or [] if isinstance(s, dict) and s.get("term")}
+    remapped_series = []
+    for orig, qterm in zip(original_terms, query_terms):
+        matched = by_q.get(qterm.casefold())
+        if matched is None:
+            continue
+        remapped_series.append({
+            **matched,
+            "term": orig,
+        })
+    if not remapped_series:
+        return parsed
+    return {
+        **parsed,
+        "terms": [s["term"] for s in remapped_series],
+        "term": remapped_series[0]["term"],
+        "series": remapped_series,
+        "summary": remapped_series[0]["summary"],
+    }
+
+
 def run_live_trends_graph(terms: list[str], geography: str, start_month: str, end_month: str, key, *,
                           property: str | None = None, category: str | None = None,
                           graph=None, use_cache: bool = True, fictional: bool = False):
     """Run Google Trends Research API v1beta getGraph and return normalized series + summary."""
-    mode = "comparison" if len(terms) > 1 else "series"
-    plan = PlannedScope(mode=mode, terms=list(terms), geography=geography,
+    original_terms = list(terms)
+    query_terms = [normalize_trends_term(t) for t in original_terms]
+    # Deduplicate normalized query terms cleanly in case two display titles collapse to the same Trends query
+    unique_query_terms: list[str] = []
+    seen_q: set[str] = set()
+    for qt in query_terms:
+        qk = qt.casefold()
+        if qk not in seen_q:
+            seen_q.add(qk)
+            unique_query_terms.append(qt)
+    mode = "comparison" if len(unique_query_terms) > 1 else "series"
+    plan = PlannedScope(mode=mode, terms=unique_query_terms, geography=geography,
                         start_month=start_month, end_month=end_month,
                         property=property, category=category)
     method, parameters = plan.sdk_request(datetime.now(UTC).date())
@@ -213,21 +246,20 @@ def run_live_trends_graph(terms: list[str], geography: str, start_month: str, en
     if use_cache and not fictional:
         cached = _cache_get(cache_id)
         if cached is not None:
-            return {**cached, "cached": True}
+            return {**_remap_graph_display_terms(cached, original_terms, query_terms), "cached": True}
     payload, report = (graph or single_graph)(key.get_secret_value(), **parameters)
     if payload is None:
         raise trends_transport_error(report)
     try:
         parsed = parse_v1beta_graph(
-            payload, terms=list(terms), geography=geography,
+            payload, terms=unique_query_terms, geography=geography,
             start_month=start_month, end_month=end_month, fictional=fictional,
         )
     except GraphError:
         raise ResearchError("invalid_response", 502, 200) from None
-    result = {**parsed, "cached": False}
     if use_cache and not fictional:
         _cache_put(cache_id, parsed)
-    return result
+    return {**_remap_graph_display_terms(parsed, original_terms, query_terms), "cached": False}
 
 
 def run_workspace_trends(scope, key, contract, *, graph=None):
@@ -268,20 +300,21 @@ def trends_transport_error(report):
 
 
 def run_workspace_top_queries(scope, key, approval=None, *, use_cache: bool = True):
-    method, parameters = PlannedScope(mode="top_queries", terms=[scope.term]).sdk_request(datetime.now(UTC).date())
+    query_term = normalize_trends_term(scope.term)
+    method, parameters = PlannedScope(mode="top_queries", terms=[query_term]).sdk_request(datetime.now(UTC).date())
     fictional = approval is not None and approval.fixture_transport is not None
     cache_id = _cache_key(method, parameters)
     if use_cache and not fictional:
         cached = _cache_get(cache_id)
         if cached is not None:
-            return {**cached, "cached": True}
+            return {**cached, "term": scope.term, "cached": True}
     transport = approval.fixture_transport if fictional else _single_operation
     payload, report = transport(key.get_secret_value(), method, parameters)
     status = report.get("http_status")
     if payload is None or type(status) is not int or not 200 <= status < 300:
         raise trends_transport_error(report)
     try:
-        summary = project_top_queries(payload, scope.term, approval.contract if approval is not None else None)
+        summary = project_top_queries(payload, query_term, approval.contract if approval is not None else None)
     except ValueError:
         raise ResearchError("invalid_response", 502, 200) from None
     result = {
@@ -289,6 +322,7 @@ def run_workspace_top_queries(scope, key, approval=None, *, use_cache: bool = Tr
         "method": "getTopQueries", "measurement": "provider_ranked_queries", "scope": "term_only",
         "profile": approval.reference if approval is not None else "live-v1beta-top-queries",
         **summary,
+        "term": scope.term,
     }
     if use_cache and not fictional:
         _cache_put(cache_id, result)
