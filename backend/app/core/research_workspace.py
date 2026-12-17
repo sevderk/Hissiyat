@@ -30,7 +30,7 @@ MAX_DRAFTS = 24
 MAX_RUNS = 20
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_REQUEST_BYTES = 512 * 1024
-WORKSPACE_PROTOCOL = "research-workspace-v16"
+WORKSPACE_PROTOCOL = "research-workspace-v17"
 
 
 def valid_question(value):

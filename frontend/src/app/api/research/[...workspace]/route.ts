@@ -9,7 +9,7 @@ import {projectRobustnessPlan} from '@/lib/research-robustness';
 
 const noStore = {'Cache-Control': 'no-store'};
 const sessionHeader = 'X-Hissiyat-Workspace-Session';
-const workspaceProtocol = 'research-workspace-v16';
+const workspaceProtocol = 'research-workspace-v17';
 const sessionCreatePaths = new Set(['drafts', 'runs/unified-360', 'runs/text-lab', 'runs/compare-live']);
 const ownerCookie = 'hissiyat_research_history';
 const ownerPattern = /^[a-f0-9]{64}$/;
@@ -18,7 +18,7 @@ const historyQueryKeys = new Set(['q', 'kind', 'language', 'pinned_only']);
 const pulseQueryKeys = new Set(['region', 'period', 'locale']);
 const routes: Record<string, RegExp> = {
   GET: new RegExp(`^(runs|history|pulse|runs/${id}(?:/insights/${id}(?:/robustness)?)?|drafts/${id}|cases/polis|capabilities|civil-pilot)$`),
-  POST: new RegExp(`^(trends-review|geo-map|pulse/explain|pulse/stream|translate-excerpts|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/unified-360|runs/compare-live|runs/text-lab|runs/${id}/(save|cancel|explain-date|ai-brief|discourse-brief|text-brief|compare-brief|geo-map|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
+  POST: new RegExp(`^(trends-review|geo-map|pulse/explain|pulse/stream|pulse/annual-brief|translate-excerpts|drafts|drafts/${id}/(?:text-preview|wiki-preview)|runs|runs/unified-360|runs/compare-live|runs/text-lab|runs/${id}/(save|cancel|explain-date|ai-brief|discourse-brief|text-brief|compare-brief|geo-map|interpretation|series-interpretation|insights/${id}(?:/robustness)?/interpretation)|cases/polis/interpretation|civil-pilot)$`),
   PATCH: new RegExp(`^(drafts/${id}|history/${id})$`),
   DELETE: new RegExp(`^(runs/${id}|history/${id})$`),
 };
@@ -140,7 +140,7 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
   let body;
   try {
     if (method === 'PATCH' || (method === 'POST' && !path.endsWith('/cancel') && !path.endsWith('/series-interpretation') && !path.endsWith('/geo-map'))) {
-      const bodyLimit = path === 'runs/text-lab' ? 7_300_000 : (path === 'runs' || path.endsWith('/text-preview') ? 964 * 1024 : path === 'translate-excerpts' ? 16 * 1024 : 4096);
+      const bodyLimit = path === 'runs/text-lab' ? 7_300_000 : (path === 'runs' || path.endsWith('/text-preview') ? 964 * 1024 : (path === 'translate-excerpts' || path === 'pulse/annual-brief') ? 16 * 1024 : 4096);
       body = await readBody(request, bodyLimit);
       headers['Content-Type'] = 'application/json';
     } else if (method === 'POST' && path === 'geo-map') {
@@ -219,7 +219,8 @@ async function workspace(request: NextRequest, {params}: {params: Promise<{works
         : path === 'runs/unified-360' ? 75000
         : path === 'runs/text-lab' || path === 'pulse/stream' || (path === 'runs' && method === 'POST') ? 64000
         : path === 'pulse/explain' ? 50000
-        : path === 'pulse' || path === 'translate-excerpts' ? 30000
+        : path === 'pulse' ? 35000
+        : path === 'pulse/annual-brief' || path === 'translate-excerpts' ? 30000
         : path === 'geo-map' || path.endsWith('/geo-map') ? 32000
         : path.endsWith('/explain-date') || path.endsWith('/ai-brief') || path.endsWith('/discourse-brief') || path.endsWith('/text-brief') || path.endsWith('/compare-brief') ? 50000
         : path.endsWith('/wiki-preview') ? 52000 : path.endsWith('/text-preview') ? 20000 : 12000),

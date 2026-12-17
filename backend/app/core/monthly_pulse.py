@@ -54,6 +54,10 @@ PulseCategoryId = Literal[
 ]
 
 PULSE_CACHE_TTL_SECONDS = 15 * 60
+ANNUAL_BRIEF_CACHE_TTL_SECONDS = 30 * 60
+COMPLETED_MONTH_CACHE_TTL_SECONDS = 24 * 60 * 60
+CURRENT_MONTH_CACHE_TTL_SECONDS = 30 * 60
+ANNUAL_TRENDS_CACHE_TTL_SECONDS = 60 * 60
 PULSE_CACHE_MAX_ENTRIES = 128
 PULSE_TOP_LIMIT = 10
 PULSE_STREAM_NEURAL_CAP = 12
@@ -134,6 +138,14 @@ MONTH_NAMES_EN: tuple[str, ...] = (
     "", "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
 )
+SHORT_MONTH_NAMES_TR: tuple[str, ...] = (
+    "", "Oca", "Şub", "Mar", "Nis", "May", "Haz",
+    "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara",
+)
+SHORT_MONTH_NAMES_EN: tuple[str, ...] = (
+    "", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+)
 
 _NOISE_NAMESPACE_PREFIXES: tuple[str, ...] = (
     "special:", "özel:", "spezial:", "spécial:",
@@ -169,6 +181,8 @@ _NOISE_EXACT_TITLES: frozenset[str] = frozenset({
     "cleopatra", "jesus", "muhammad", "albert_einstein", "mustafa_kemal_atatürk",
     "list_of_highest-grossing_films", "list_of_most-viewed_youtube_videos",
     "list_of_countries_by_population", "periodic_table", "alphabet",
+    # Known Wikimedia pageview bot/server artifacts
+    "wiki.phtml", "index.php", "neatsville,_kentucky", "neatsville, kentucky",
 })
 
 _NOISE_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -178,6 +192,8 @@ _NOISE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^\d{4}$"),
     re.compile(r"\b(?:porn|pornhub|xvideos|xnxx|xxx|xhamster|redtube|youporn|chaturbate|spankbang|hentai|brazzers|onlyfans|sex_position)\b", re.IGNORECASE),
     re.compile(r"^(?:list_of_|liste_der_|liste_de_|türkiye'deki_|türkiye_iller)", re.IGNORECASE),
+    re.compile(r"(?:_listesi|_ölümleri)$", re.IGNORECASE),
+    re.compile(r"\.(?:phtml|php|html|htm|aspx|jsp|cgi|js|css|ico|xml|json|txt)$", re.IGNORECASE),
 )
 
 _NSFW_ADULT_RE = re.compile(
@@ -236,6 +252,9 @@ _PULSE_BOARD_CACHE: dict[tuple[str, str, str], tuple[float, dict]] = {}
 _PULSE_EXPLAIN_CACHE: dict[tuple[str, str, str, str, str], tuple[float, dict]] = {}
 _PULSE_STREAM_CACHE: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
 _TRANSLATE_EXCERPT_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+_MONTHLY_TOP_RAW_CACHE: dict[tuple[str, str], tuple[float, list[tuple[str, int]]]] = {}
+_ANNUAL_TRENDS_CACHE: dict[tuple[str, str, tuple[str, ...]], tuple[float, dict]] = {}
+_PULSE_ANNUAL_BRIEF_CACHE: dict[tuple[str, str, str], tuple[float, dict]] = {}
 
 # Generic biography professions, major countries/capitals, and meta pages excluded from Ripple concepts
 # so "Zincirleme İlgi" highlights meaningful event/domain concepts instead of "Avukat" or "Ankara".
@@ -262,7 +281,8 @@ _GENERIC_RIPPLE_ENTITIES: frozenset[str] = frozenset({
     "turkish people", "american people", "british people", "biography", "history", "wikipedia", "vikipedi",
 })
 
-_PERIOD_RE = re.compile(r"^(?:last30|20\d{2}-(?:0[1-9]|1[0-2]))$")
+_PERIOD_RE = re.compile(r"^(?:last30|20\d{2}-(?:0[1-9]|1[0-2])|year-20\d{2})$")
+_ANNUAL_PERIOD_RE = re.compile(r"^year-(20\d{2})$")
 _ENTITY_PHRASE_RE = re.compile(
     r"\b([A-ZÇĞİÖŞÜ][a-zçğıöşüA-ZÇĞİÖŞÜ0-9&'-]{1,28}(?:\s+[A-ZÇĞİÖŞÜ0-9][a-zçğıöşüA-ZÇĞİÖŞÜ0-9&'-]{1,28}){0,2})\b"
 )
@@ -275,6 +295,22 @@ def clear_pulse_caches() -> None:
         _PULSE_EXPLAIN_CACHE.clear()
         _PULSE_STREAM_CACHE.clear()
         _TRANSLATE_EXCERPT_CACHE.clear()
+        _MONTHLY_TOP_RAW_CACHE.clear()
+        _ANNUAL_TRENDS_CACHE.clear()
+        _PULSE_ANNUAL_BRIEF_CACHE.clear()
+
+
+def _ttl_put_custom(cache: dict, key: tuple, payload, ttl_seconds: int) -> None:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        if len(cache) >= PULSE_CACHE_MAX_ENTRIES * 2:
+            expired = [k for k, (exp, _) in cache.items() if now >= exp]
+            for k in expired:
+                cache.pop(k, None)
+            if len(cache) >= PULSE_CACHE_MAX_ENTRIES * 2:
+                oldest = min(cache.items(), key=lambda pair: pair[1][0])[0]
+                cache.pop(oldest, None)
+        cache[key] = (now + ttl_seconds, payload)
 
 
 def _ttl_get(cache: dict, key: tuple) -> dict | None:
@@ -405,10 +441,10 @@ def classify_pulse_category(title: str, extract: str = "", description: str = ""
 
 
 def available_pulse_periods(today: date | None = None) -> list[dict]:
-    """Return rolling last30 + last 3 completed calendar months with deterministic TR/EN labels."""
+    """Return rolling last30 + last 3 completed months + current/previous annual Year in Review options."""
     ref = today or (datetime.now(UTC).date() - timedelta(days=2))
     periods: list[dict] = [
-        {"id": "last30", "label_tr": "Son 30 Gün", "label_en": "Last 30 Days"},
+        {"id": "last30", "granularity": "monthly", "label_tr": "Son 30 Gün", "label_en": "Last 30 Days"},
     ]
     year, month = ref.year, ref.month
     for _ in range(3):
@@ -419,20 +455,43 @@ def available_pulse_periods(today: date | None = None) -> list[dict]:
         pid = f"{year:04d}-{month:02d}"
         periods.append({
             "id": pid,
+            "granularity": "monthly",
             "label_tr": f"{MONTH_NAMES_TR[month]} {year}",
             "label_en": f"{MONTH_NAMES_EN[month]} {year}",
         })
+    periods.append({
+        "id": f"year-{ref.year}",
+        "granularity": "yearly",
+        "label_tr": f"{ref.year} Yıllık Özet",
+        "label_en": f"Year {ref.year}",
+    })
+    periods.append({
+        "id": f"year-{ref.year - 1}",
+        "granularity": "yearly",
+        "label_tr": f"{ref.year - 1} Yılı",
+        "label_en": f"Year {ref.year - 1}",
+    })
     return periods
 
 
 def resolve_period_bounds(period: str, today: date | None = None) -> tuple[str, str, str, str]:
-    """Return (start_iso, end_iso, label_tr, label_en) for 'last30' or 'YYYY-MM'."""
+    """Return (start_iso, end_iso, label_tr, label_en) for 'last30', 'YYYY-MM', or 'year-YYYY'."""
     if not _PERIOD_RE.fullmatch(period):
         raise ValueError("invalid_period")
     latest = today or (datetime.now(UTC).date() - timedelta(days=2))
     if period == "last30":
         start_d = latest - timedelta(days=29)
         return start_d.isoformat(), latest.isoformat(), "Son 30 Gün", "Last 30 Days"
+    annual_match = _ANNUAL_PERIOD_RE.fullmatch(period)
+    if annual_match:
+        year = int(annual_match.group(1))
+        if year < 2024 or year > latest.year:
+            raise ValueError("invalid_period")
+        start_d = date(year, 1, 1)
+        end_d = min(latest, date(year, 12, 31))
+        label_tr = f"{year} Yıllık Özet" if year == latest.year else f"{year} Yılı"
+        label_en = f"Year {year}"
+        return start_d.isoformat(), end_d.isoformat(), label_tr, label_en
     year = int(period[:4])
     month = int(period[5:7])
     start_d = date(year, month, 1)
@@ -464,6 +523,93 @@ def _downsample_sparkline(values: list[int | float], target_len: int = 14) -> li
     return out
 
 
+def _fetch_month_top_articles(
+    edition: str,
+    year: int,
+    month: int,
+    latest_date: date,
+    *,
+    json_reader=None,
+) -> list[tuple[str, int]]:
+    """Fetch and cache top filtered Wikimedia articles for one calendar month (up to 150 items).
+
+    - Completed past months use `/all-days` and are cached in RAM for 24 hours.
+    - The current in-progress month samples up to 3 completed days scaled to month-to-date and
+      is cached in RAM for 30 minutes (since `/all-days` returns 404 before a month finishes).
+    """
+    reader = json_reader or read_json
+    month_key = f"{year:04d}-{month:02d}"
+    cache_key = (edition, month_key)
+    cached = _ttl_get(_MONTHLY_TOP_RAW_CACHE, cache_key)
+    if cached is not None:
+        return list(cached)
+
+    base = f"https://wikimedia.org/api/rest_v1/metrics/pageviews/top/{edition}.wikipedia/all-access"
+    is_current_month = (year, month) >= (latest_date.year, latest_date.month)
+
+    def _pull(url: str) -> list[dict]:
+        try:
+            payload = reader(url)
+            items = payload.get("items") if isinstance(payload, dict) else None
+            if isinstance(items, list) and items and isinstance(items[0], dict):
+                articles = items[0].get("articles")
+                if isinstance(articles, list):
+                    return articles
+        except Exception:
+            pass
+        return []
+
+    totals: dict[str, float] = {}
+    if not is_current_month:
+        articles = _pull(f"{base}/{year:04d}/{month:02d}/all-days")
+        for entry in articles:
+            if not isinstance(entry, dict):
+                continue
+            raw_art = entry.get("article")
+            views = entry.get("views")
+            if not isinstance(raw_art, str) or not isinstance(views, int) or views <= 0:
+                continue
+            if is_noise_wiki_article(raw_art):
+                continue
+            display = unicodedata.normalize("NFC", raw_art.replace("_", " ")).strip()
+            totals[display] = totals.get(display, 0.0) + float(views)
+        ttl_seconds = COMPLETED_MONTH_CACHE_TTL_SECONDS
+    else:
+        last_day = max(1, latest_date.day)
+        sample_days = sorted({1, max(1, last_day // 2), last_day})
+        urls = [f"{base}/{year:04d}/{month:02d}/{d:02d}" for d in sample_days]
+        if len(urls) == 1:
+            batches = [_pull(urls[0])]
+        else:
+            pool = ThreadPoolExecutor(max_workers=min(3, len(urls)), thread_name_prefix="pulse-cur-mo")
+            try:
+                futs = [pool.submit(_pull, u) for u in urls]
+                wait_futures(futs, timeout=7.0)
+                batches = [f.result(timeout=0) if f.done() else [] for f in futs]
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+        good_batches = [b for b in batches if b]
+        scale = last_day / max(1, len(good_batches))
+        for articles in good_batches:
+            for entry in articles:
+                if not isinstance(entry, dict):
+                    continue
+                raw_art = entry.get("article")
+                views = entry.get("views")
+                if not isinstance(raw_art, str) or not isinstance(views, int) or views <= 0:
+                    continue
+                if is_noise_wiki_article(raw_art):
+                    continue
+                display = unicodedata.normalize("NFC", raw_art.replace("_", " ")).strip()
+                totals[display] = totals.get(display, 0.0) + float(views) * scale
+        ttl_seconds = CURRENT_MONTH_CACHE_TTL_SECONDS
+
+    ranked = sorted(((t, int(round(v))) for t, v in totals.items() if v > 0), key=lambda pair: pair[1], reverse=True)[:150]
+    if ranked:
+        _ttl_put_custom(_MONTHLY_TOP_RAW_CACHE, cache_key, ranked, ttl_seconds)
+    return ranked
+
+
 def _fetch_top_articles_raw(
     edition: str,
     period: str,
@@ -471,24 +617,27 @@ def _fetch_top_articles_raw(
     end_iso: str,
     *,
     json_reader=read_json,
+    latest_date: date | None = None,
 ) -> list[tuple[str, int]]:
     """Fetch top-read Wikimedia articles and return filtered [(title_with_spaces, raw_views), ...]."""
+    if period != "last30" and not period.startswith("year-"):
+        year_i, month_i = int(period[:4]), int(period[5:7])
+        ref_latest = latest_date or date.fromisoformat(end_iso)
+        month_ranked = _fetch_month_top_articles(edition, year_i, month_i, ref_latest, json_reader=json_reader)
+        return month_ranked[: PULSE_TOP_LIMIT + 14]
+
     totals: dict[str, int] = {}
     base = f"https://wikimedia.org/api/rest_v1/metrics/pageviews/top/{edition}.wikipedia/all-access"
 
-    urls: list[str] = []
-    if period != "last30":
-        year, month = period[:4], period[5:7]
-        urls.append(f"{base}/{year}/{month}/all-days")
-    else:
-        # Sample 5 evenly spaced days within [start_iso, end_iso] for a fast rolling 30-day board.
-        start_d = date.fromisoformat(start_iso)
-        end_d = date.fromisoformat(end_iso)
-        span = max(1, (end_d - start_d).days)
-        offsets = sorted({0, span // 4, span // 2, (3 * span) // 4, span})
-        for off in offsets:
-            day = start_d + timedelta(days=off)
-            urls.append(f"{base}/{day.year:04d}/{day.month:02d}/{day.day:02d}")
+    # Sample 5 evenly spaced days within [start_iso, end_iso] for a fast rolling 30-day board.
+    start_d = date.fromisoformat(start_iso)
+    end_d = date.fromisoformat(end_iso)
+    span = max(1, (end_d - start_d).days)
+    offsets = sorted({0, span // 4, span // 2, (3 * span) // 4, span})
+    urls = [
+        f"{base}/{(start_d + timedelta(days=off)).year:04d}/{(start_d + timedelta(days=off)).month:02d}/{(start_d + timedelta(days=off)).day:02d}"
+        for off in offsets
+    ]
 
     def _pull(url: str) -> list[dict]:
         try:
@@ -534,51 +683,65 @@ def _fetch_batch_extracts(
     edition: str,
     titles: list[str],
     *,
-    json_reader=read_json,
+    json_reader=None,
 ) -> dict[str, dict[str, str]]:
-    """Fetch 1-sentence intro extracts + Wikidata descriptions for up to 16 articles in 1 MediaWiki call."""
-    if not titles:
-        return {}
-    params = urlencode({
-        "action": "query",
-        "format": "json",
-        "formatversion": 2,
-        "prop": "extracts|pageterms|pageprops",
-        "exintro": 1,
-        "exsentences": 2,
-        "explaintext": 1,
-        "exlimit": len(titles),
-        "wbptterms": "description",
-        "ppprop": "disambiguation",
-        "redirects": 1,
-        "titles": "|".join(titles),
-    })
-    url = f"https://{edition}.wikipedia.org/w/api.php?{params}"
-    try:
-        payload = json_reader(url)
-    except Exception:
-        return {}
-    pages = (payload.get("query") or {}).get("pages") if isinstance(payload, dict) else None
-    if not isinstance(pages, list):
+    """Fetch intro extracts + Wikidata descriptions in MediaWiki chunks of <= 18 titles."""
+    reader = json_reader or read_json
+    unique_titles = list(dict.fromkeys(t for t in titles if isinstance(t, str) and t.strip()))
+    if not unique_titles:
         return {}
     out: dict[str, dict[str, str]] = {}
-    for page in pages:
-        if not isinstance(page, dict) or page.get("missing"):
+    for offset in range(0, len(unique_titles), 18):
+        chunk = unique_titles[offset : offset + 18]
+        params = urlencode({
+            "action": "query",
+            "format": "json",
+            "formatversion": 2,
+            "prop": "extracts|pageterms|pageprops",
+            "exintro": 1,
+            "exsentences": 2,
+            "explaintext": 1,
+            "exlimit": len(chunk),
+            "wbptterms": "description",
+            "ppprop": "disambiguation",
+            "redirects": 1,
+            "titles": "|".join(chunk),
+        })
+        url = f"https://{edition}.wikipedia.org/w/api.php?{params}"
+        try:
+            payload = reader(url)
+        except Exception:
             continue
-        title = str(page.get("title") or "").strip()
-        if not title:
+        query = payload.get("query") if isinstance(payload, dict) else None
+        pages = query.get("pages") if isinstance(query, dict) else None
+        if not isinstance(pages, list):
             continue
-        is_disambig = "disambiguation" in (page.get("pageprops") or {})
-        extract = _trim_clean(str(page.get("extract") or ""), 220)
-        terms = page.get("terms") if isinstance(page.get("terms"), dict) else {}
-        descs = terms.get("description") if isinstance(terms.get("description"), list) else []
-        desc = _trim_clean(str(descs[0]), 140) if descs else ""
-        out[_norm_key(title)] = {
-            "title": title,
-            "extract": extract,
-            "description": desc,
-            "disambiguation": "1" if is_disambig else "",
-        }
+        alias_to_canon: dict[str, str] = {}
+        for bucket in ("normalized", "redirects"):
+            for item in (query.get(bucket) or []):
+                if isinstance(item, dict) and isinstance(item.get("from"), str) and isinstance(item.get("to"), str):
+                    alias_to_canon[_norm_key(item["from"])] = _norm_key(item["to"])
+        for page in pages:
+            if not isinstance(page, dict) or page.get("missing"):
+                continue
+            title = str(page.get("title") or "").strip()
+            if not title:
+                continue
+            is_disambig = "disambiguation" in (page.get("pageprops") or {})
+            extract = _trim_clean(str(page.get("extract") or ""), 220)
+            terms = page.get("terms") if isinstance(page.get("terms"), dict) else {}
+            descs = terms.get("description") if isinstance(terms.get("description"), list) else []
+            desc = _trim_clean(str(descs[0]), 140) if descs else ""
+            meta = {
+                "title": title,
+                "extract": extract,
+                "description": desc,
+                "disambiguation": "1" if is_disambig else "",
+            }
+            out[_norm_key(title)] = meta
+        for alias, canon in alias_to_canon.items():
+            if canon in out and alias not in out:
+                out[alias] = out[canon]
     return out
 
 
@@ -806,6 +969,482 @@ def _fetch_trends_signals(
     return signals
 
 
+def _fetch_annual_trends_signals(
+    topics: list[str],
+    geo: str,
+    period: str,
+    start_iso: str,
+    end_iso: str,
+    trends_key: SecretStr | None,
+    *,
+    trends_runner=run_live_trends_graph,
+    target_points: int = 12,
+) -> dict[str, dict]:
+    """Fetch 60-minute RAM-cached yearly Google Trends signals for up to 10 annual topics."""
+    if trends_key is None or not topics:
+        return {}
+    valid_topics = [t for t in topics[:PULSE_TOP_LIMIT] if 2 <= len(t) <= 80]
+    if not valid_topics:
+        return {}
+    cache_key = (geo, period, tuple(_norm_key(t) for t in valid_topics))
+    cached = _ttl_get(_ANNUAL_TRENDS_CACHE, cache_key)
+    if cached is not None:
+        return dict(cached)
+
+    signals = _fetch_trends_signals(
+        valid_topics,
+        geo,
+        start_iso,
+        end_iso,
+        trends_key,
+        trends_runner=trends_runner,
+    )
+    if target_points and target_points > 0:
+        for sig in signals.values():
+            pts = sig.get("trends_sparkline")
+            if isinstance(pts, list) and pts:
+                sig["trends_sparkline"] = _downsample_sparkline(pts, target_points)
+    if signals:
+        _ttl_put_custom(_ANNUAL_TRENDS_CACHE, cache_key, signals, ANNUAL_TRENDS_CACHE_TTL_SECONDS)
+    return signals
+
+
+def _persistence_meta(months_active: int) -> tuple[Literal["sustained", "multi_month", "single_peak"], str, str]:
+    if months_active >= 5:
+        return "sustained", "Kalıcı Gündem", "Sustained Topic"
+    if months_active >= 2:
+        return "multi_month", "Dönemsel Dalga", "Multi-Month Wave"
+    return "single_peak", "Tek Ay Zirvesi", "Single-Month Peak"
+
+
+def _build_annual_pulse(
+    *,
+    region: PulseRegion,
+    period: str,
+    year: int,
+    lang: Literal["tr", "en"],
+    start_iso: str,
+    end_iso: str,
+    period_tr: str,
+    period_en: str,
+    latest: date,
+    trends_key: SecretStr | None,
+    provider: EventAnalystProvider | None,
+    json_reader=None,
+    trends_runner=run_live_trends_graph,
+    today: date | None = None,
+) -> dict:
+    """Aggregate a full Year in Review board (12-month timeline + Top 10 Annual Topics, zero GPU)."""
+    reader = json_reader or read_json
+    cfg = REGION_CONFIG[region]
+    edition = cfg["edition"]
+    geo = cfg["geo"]
+
+    max_month = min(12, latest.month) if year == latest.year else 12
+    months = list(range(1, max_month + 1))
+
+    # 1. Fetch each month's filtered top list concurrently (24h RAM cache for completed months, 30m for current).
+    month_lists: dict[int, list[tuple[str, int]]] = {}
+    pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pulse-year-mo")
+    try:
+        futs = {
+            pool.submit(_fetch_month_top_articles, edition, year, m, latest, json_reader=reader): m
+            for m in months
+        }
+        wait_futures(futs.keys(), timeout=20.0)
+        for fut, m in futs.items():
+            if fut.done():
+                try:
+                    month_lists[m] = list(fut.result(timeout=0) or [])
+                except Exception:
+                    month_lists[m] = []
+            else:
+                month_lists[m] = []
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    # 2. Aggregate monthly views across all covered months.
+    topic_month_views: dict[str, dict[int, int]] = {}
+    topic_best_display: dict[str, tuple[str, int]] = {}
+    for m in months:
+        for title, views in month_lists.get(m, []):
+            nk = _norm_key(title)
+            if not nk:
+                continue
+            by_m = topic_month_views.setdefault(nk, {})
+            by_m[m] = by_m.get(m, 0) + views
+            prev = topic_best_display.get(nk)
+            if prev is None or views > prev[1]:
+                topic_best_display[nk] = (title, views)
+
+    ranked_annual_keys = sorted(
+        topic_month_views.keys(),
+        key=lambda nk: (sum(topic_month_views[nk].values()), len(topic_month_views[nk])),
+        reverse=True,
+    )
+    annual_candidate_keys = ranked_annual_keys[: PULSE_TOP_LIMIT + 10]
+    annual_candidate_titles = [topic_best_display[nk][0] for nk in annual_candidate_keys]
+
+    # Gather top 4 monthly candidates per month so #1 monthly champions are also NSFW/disambiguation verified.
+    timeline_probe_titles: list[str] = []
+    for m in months:
+        for title, _ in month_lists.get(m, [])[:4]:
+            timeline_probe_titles.append(title)
+
+    extracts = _fetch_batch_extracts(
+        edition,
+        list(dict.fromkeys(annual_candidate_titles + timeline_probe_titles)),
+        json_reader=reader,
+    )
+
+    def _is_clean_candidate(title: str) -> tuple[bool, str, dict[str, str]]:
+        meta = extracts.get(_norm_key(title), {})
+        resolved = meta.get("title") or title
+        meta_desc = f"{meta.get('extract') or ''} {meta.get('description') or ''}"
+        if (
+            meta.get("disambiguation") == "1"
+            or is_noise_wiki_article(resolved)
+            or is_nsfw_or_adult_article(resolved, meta_desc)
+        ):
+            return False, resolved, meta
+        return True, resolved, meta
+
+    # 3. Build 12-month timeline strip (#1 verified clean topic per month).
+    monthly_timeline: list[dict] = []
+    for m in months:
+        chosen: tuple[str, int, dict[str, str]] | None = None
+        for raw_title, views in month_lists.get(m, [])[:8]:
+            ok, resolved, meta = _is_clean_candidate(raw_title)
+            if ok:
+                chosen = (resolved, views, meta)
+                break
+        if chosen is None:
+            continue
+        resolved, views, meta = chosen
+        cat_id = classify_pulse_category(resolved, meta.get("extract") or "", meta.get("description") or "")
+        cat_meta = CATEGORY_META[cat_id]
+        monthly_timeline.append({
+            "month_key": f"{year:04d}-{m:02d}",
+            "month_num": m,
+            "month_short_tr": SHORT_MONTH_NAMES_TR[m],
+            "month_short_en": SHORT_MONTH_NAMES_EN[m],
+            "month_label_tr": f"{MONTH_NAMES_TR[m]} {year}",
+            "month_label_en": f"{MONTH_NAMES_EN[m]} {year}",
+            "topic": resolved,
+            "wiki_article": resolved,
+            "views_total": views,
+            "category": cat_id,
+            "category_label_tr": cat_meta["label_tr"],
+            "category_label_en": cat_meta["label_en"],
+            "category_color": cat_meta["color"],
+        })
+
+    # 4. Select top verified annual candidates (merging redirects that map to the same canonical title).
+    clean_annual_map: dict[str, tuple[str, dict[int, int], dict[str, str]]] = {}
+    for nk in annual_candidate_keys:
+        raw_title = topic_best_display[nk][0]
+        ok, resolved, meta = _is_clean_candidate(raw_title)
+        if not ok:
+            continue
+        rk = _norm_key(resolved)
+        if rk in clean_annual_map:
+            prev_title, prev_by_m, prev_meta = clean_annual_map[rk]
+            merged = dict(prev_by_m)
+            for m_num, m_views in topic_month_views[nk].items():
+                merged[m_num] = merged.get(m_num, 0) + m_views
+            clean_annual_map[rk] = (prev_title, merged, prev_meta)
+        else:
+            clean_annual_map[rk] = (resolved, dict(topic_month_views[nk]), meta)
+        if len(clean_annual_map) >= PULSE_TOP_LIMIT + 4:
+            break
+
+    clean_annual = sorted(
+        clean_annual_map.values(),
+        key=lambda tup: (sum(tup[1].values()), len(tup[1])),
+        reverse=True,
+    )[: PULSE_TOP_LIMIT + 2]
+    top_titles = [title for title, _, _ in clean_annual]
+
+    # 5. Parallel enrichment: optional 60-min cached yearly Google Trends + locale langlinks.
+    trends_signals: dict[str, dict] = {}
+    langlink_map: dict[str, str] = {}
+    if clean_annual:
+        epool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pulse-year-enrich")
+        try:
+            trends_fut = (
+                epool.submit(
+                    _fetch_annual_trends_signals,
+                    top_titles[:PULSE_TOP_LIMIT],
+                    geo,
+                    period,
+                    start_iso,
+                    end_iso,
+                    trends_key,
+                    trends_runner=trends_runner,
+                    target_points=len(months),
+                )
+                if trends_key is not None
+                else None
+            )
+            ll_fut = (
+                epool.submit(_fetch_langlink_map, edition, lang, top_titles, json_reader=reader)
+                if edition != lang
+                else None
+            )
+            futs_e = [f for f in (trends_fut, ll_fut) if f is not None]
+            if futs_e:
+                wait_futures(futs_e, timeout=9.0)
+            if trends_fut is not None and trends_fut.done():
+                try:
+                    trends_signals = trends_fut.result(timeout=0) or {}
+                except Exception:
+                    trends_signals = {}
+            if ll_fut is not None and ll_fut.done():
+                try:
+                    langlink_map = ll_fut.result(timeout=0) or {}
+                except Exception:
+                    langlink_map = {}
+        finally:
+            epool.shutdown(wait=False, cancel_futures=True)
+
+    # 6. Resolve 100% locale-matched 1-sentence descriptions (langlinks + 1 batched Gemini translation).
+    locale_extracts: dict[str, dict[str, str]] = {}
+    if edition != lang and langlink_map:
+        target_titles = list(dict.fromkeys(langlink_map.values()))
+        locale_extracts = _fetch_batch_extracts(lang, target_titles, json_reader=reader)
+
+    pending_translations: dict[str, str] = {}
+    resolved_summaries: dict[str, str] = {}
+    for title, _, meta in clean_annual:
+        nk = _norm_key(title)
+        raw_src = meta.get("extract") or meta.get("description") or ""
+        if edition == lang:
+            if raw_src:
+                resolved_summaries[nk] = _trim_clean(raw_src, 220)
+        else:
+            ll_title = langlink_map.get(nk)
+            if ll_title:
+                ll_meta = locale_extracts.get(_norm_key(ll_title), {})
+                native_text = ll_meta.get("extract") or ll_meta.get("description") or ""
+                if native_text:
+                    resolved_summaries[nk] = _trim_clean(native_text, 220)
+                    continue
+            if raw_src:
+                pending_translations[title] = _trim_clean(raw_src, 200)
+
+    if pending_translations and provider is not None:
+        translated = _translate_summaries_batch(pending_translations, lang, provider)
+        for title in pending_translations:
+            nk = _norm_key(title)
+            if nk in translated:
+                resolved_summaries[nk] = translated[nk]
+
+    # 7. Assemble Top 10 Annual Topic cards with 12-month sparkline, peak month, and persistence badges.
+    sparkline_dates = [f"{year:04d}-{m:02d}" for m in months]
+    end_d_obj = date.fromisoformat(end_iso)
+    topics: list[dict] = []
+    for idx, (title, by_month, meta) in enumerate(clean_annual, start=1):
+        nk = _norm_key(title)
+        raw_extract = meta.get("extract") or meta.get("description") or ""
+        raw_desc = meta.get("description") or ""
+        cat_id = classify_pulse_category(title, raw_extract, raw_desc)
+        cat_meta = CATEGORY_META[cat_id]
+
+        sparkline = [int(by_month.get(m, 0)) for m in months]
+        views_total = sum(sparkline)
+        if views_total <= 0:
+            continue
+        peak_month_num, peak_views = max(((m, by_month.get(m, 0)) for m in months), key=lambda pair: pair[1])
+        peak_month = f"{year:04d}-{peak_month_num:02d}"
+        peak_date_obj = min(end_d_obj, date(year, peak_month_num, 15))
+        peak_date = peak_date_obj.isoformat()
+        months_active = sum(1 for v in sparkline if v > 0)
+        months_covered = len(months)
+        p_tier, p_tr, p_en = _persistence_meta(months_active)
+
+        mean_monthly = views_total / max(1, months_covered)
+        surge_ratio = round(peak_views / max(1.0, mean_monthly), 2)
+        mid = max(1, len(sparkline) // 2)
+        first_avg = sum(sparkline[:mid]) / max(1, len(sparkline[:mid]))
+        second_avg = sum(sparkline[mid:]) / max(1, len(sparkline[mid:]))
+        if first_avg >= 10:
+            lift_pct = round(max(-99.0, min(999.0, ((second_avg - first_avg) / first_avg) * 100.0)), 1)
+        else:
+            lift_pct = round(max(-99.0, min(999.0, (surge_ratio - 1.0) * 100.0)), 1)
+
+        tr_sig = trends_signals.get(nk) or {}
+        t_peak_val = tr_sig.get("trends_peak")
+        has_trends = isinstance(t_peak_val, (int, float)) and float(t_peak_val) > 0
+
+        # Single-month generic single-word crawler spike guard
+        is_single_word_concept = " " not in title and ":" not in title and not any(ch.isdigit() for ch in title)
+        if months_active == 1 and is_single_word_concept and has_trends and float(t_peak_val) < 25.0:
+            continue
+
+        fallback_summary = (
+            f"{title} — {year} yılında {cat_meta['label_tr'].lower()} başlığında öne çıkan konu."
+            if lang == "tr"
+            else f"{title} — prominent {cat_meta['label_en'].lower()} topic across {year}."
+        )
+        summary = resolved_summaries.get(nk) or fallback_summary
+        if is_nsfw_or_adult_article(title, summary):
+            continue
+
+        encoded = quote(title.replace(" ", "_"), safe="")
+        topics.append({
+            "rank": idx,
+            "topic": title,
+            "wiki_article": title,
+            "wiki_edition": edition,
+            "article_url": f"https://{edition}.wikipedia.org/wiki/{encoded}",
+            "category": cat_id,
+            "category_label_tr": cat_meta["label_tr"],
+            "category_label_en": cat_meta["label_en"],
+            "category_color": cat_meta["color"],
+            "summary": summary,
+            "views_total": views_total,
+            "peak_date": peak_date,
+            "peak_month": peak_month,
+            "peak_month_label_tr": f"{SHORT_MONTH_NAMES_TR[peak_month_num]} {year}",
+            "peak_month_label_en": f"{SHORT_MONTH_NAMES_EN[peak_month_num]} {year}",
+            "peak_views": peak_views,
+            "surge_ratio": surge_ratio,
+            "lift_pct": lift_pct,
+            "months_active": months_active,
+            "months_covered": months_covered,
+            "persistence_tier": p_tier,
+            "persistence_label_tr": p_tr,
+            "persistence_label_en": p_en,
+            "signal_mode": "dual" if has_trends else "wiki_only",
+            "fusion_score": 0.0,
+            "trends_peak": t_peak_val if has_trends else None,
+            "trends_avg": tr_sig.get("trends_avg") if has_trends else None,
+            "trends_delta_pct": tr_sig.get("trends_delta_pct") if has_trends else None,
+            "trends_sparkline": list(tr_sig.get("trends_sparkline") or []) if has_trends else [],
+            "sparkline": sparkline,
+            "sparkline_dates": sparkline_dates,
+        })
+        if len(topics) >= PULSE_TOP_LIMIT:
+            break
+
+    # Compute transparent composite score (55% Wiki + 45% Trends when available) and rank cleanly.
+    if topics:
+        max_log_views = max(math.log1p(max(1, t["views_total"])) for t in topics) or 1.0
+        max_months = max(1, max(t["months_active"] for t in topics))
+        trends_peaks = [
+            float(t["trends_peak"])
+            for t in topics
+            if isinstance(t.get("trends_peak"), (int, float)) and t["trends_peak"] > 0
+        ]
+        max_trends_peak = max(trends_peaks) if trends_peaks else 0.0
+        for item in topics:
+            vol_norm = (math.log1p(max(1, item["views_total"])) / max_log_views) * 100.0
+            persist_norm = (item["months_active"] / max_months) * 100.0
+            wiki_score = max(1.0, min(100.0, 0.78 * vol_norm + 0.22 * persist_norm))
+            t_peak = item.get("trends_peak")
+            if isinstance(t_peak, (int, float)) and t_peak > 0 and max_trends_peak > 0:
+                peak_norm = (float(t_peak) / max_trends_peak) * 100.0
+                avg_norm = min(100.0, float(item.get("trends_avg") or peak_norm))
+                trends_score = 0.65 * peak_norm + 0.35 * avg_norm
+                item["fusion_score"] = round(max(1.0, min(100.0, 0.55 * wiki_score + 0.45 * trends_score)), 1)
+            else:
+                item["fusion_score"] = round(wiki_score, 1)
+
+        topics.sort(key=lambda item: (item["views_total"], item["fusion_score"]), reverse=True)
+        for i, item in enumerate(topics, start=1):
+            item["rank"] = i
+
+    cat_counts: dict[PulseCategoryId, int] = {}
+    for item in topics:
+        cid = item["category"]
+        cat_counts[cid] = cat_counts.get(cid, 0) + 1
+    total_cats = max(1, len(topics))
+    category_mix = sorted(
+        (
+            {
+                "id": cid,
+                "label_tr": CATEGORY_META[cid]["label_tr"],
+                "label_en": CATEGORY_META[cid]["label_en"],
+                "color": CATEGORY_META[cid]["color"],
+                "count": cnt,
+                "share_percent": round((cnt / total_cats) * 100.0, 1),
+            }
+            for cid, cnt in cat_counts.items()
+        ),
+        key=lambda item: (item["count"], item["id"]),
+        reverse=True,
+    )
+
+    total_views = sum(t["views_total"] for t in topics)
+    top_topic = topics[0] if topics else None
+    most_persistent = max(topics, key=lambda t: (t["months_active"], t["views_total"])) if topics else None
+    fastest_rising = max(topics, key=lambda t: (t["surge_ratio"], t["peak_views"])) if topics else None
+    trends_matched_count = sum(1 for t in topics if t.get("signal_mode") == "dual")
+
+    covered_tr = f"{SHORT_MONTH_NAMES_TR[months[0]]}–{SHORT_MONTH_NAMES_TR[months[-1]]} {year}" if months else str(year)
+    covered_en = f"{SHORT_MONTH_NAMES_EN[months[0]]}–{SHORT_MONTH_NAMES_EN[months[-1]]} {year}" if months else str(year)
+
+    result = {
+        "granularity": "yearly",
+        "region": region,
+        "region_label_tr": cfg["label_tr"],
+        "region_label_en": cfg["label_en"],
+        "wiki_edition": edition,
+        "wiki_source_label_tr": cfg["wiki_label_tr"],
+        "wiki_source_label_en": cfg["wiki_label_en"],
+        "geo": geo,
+        "period": period,
+        "period_label_tr": period_tr,
+        "period_label_en": period_en,
+        "start": start_iso,
+        "end": end_iso,
+        "available_periods": available_pulse_periods(today=today),
+        "monthly_timeline": monthly_timeline,
+        "topics": topics,
+        "headline_stats": {
+            "top_topic": {
+                "topic": top_topic["topic"],
+                "views_total": top_topic["views_total"],
+                "fusion_score": top_topic["fusion_score"],
+                "trends_peak": top_topic["trends_peak"],
+                "trends_delta_pct": top_topic["trends_delta_pct"],
+                "category": top_topic["category"],
+                "category_label_tr": top_topic["category_label_tr"],
+                "category_label_en": top_topic["category_label_en"],
+                "months_active": top_topic["months_active"],
+                "months_covered": top_topic["months_covered"],
+            } if top_topic else None,
+            "most_persistent_topic": {
+                "topic": most_persistent["topic"],
+                "months_active": most_persistent["months_active"],
+                "months_covered": most_persistent["months_covered"],
+                "views_total": most_persistent["views_total"],
+                "persistence_label_tr": most_persistent["persistence_label_tr"],
+                "persistence_label_en": most_persistent["persistence_label_en"],
+            } if most_persistent else None,
+            "fastest_rising": {
+                "topic": fastest_rising["topic"],
+                "surge_ratio": fastest_rising["surge_ratio"],
+                "peak_date": fastest_rising["peak_date"],
+                "peak_month_label_tr": fastest_rising["peak_month_label_tr"],
+                "peak_month_label_en": fastest_rising["peak_month_label_en"],
+                "lift_pct": fastest_rising["lift_pct"],
+            } if fastest_rising else None,
+            "total_views": total_views,
+            "topic_count": len(topics),
+            "months_covered": len(months),
+            "months_covered_label_tr": covered_tr,
+            "months_covered_label_en": covered_en,
+            "trends_matched_count": trends_matched_count,
+            "category_mix": category_mix,
+        },
+        "trends_enriched": trends_matched_count > 0,
+        "cached": False,
+        "generated_at": datetime.now(UTC).isoformat(),
+    }
+    return result
+
+
 def build_monthly_pulse(
     *,
     region: PulseRegion = "global",
@@ -813,11 +1452,12 @@ def build_monthly_pulse(
     locale: Literal["tr", "en"] = "tr",
     trends_key: SecretStr | None = None,
     provider: EventAnalystProvider | None = None,
-    json_reader=read_json,
+    json_reader=None,
     trends_runner=run_live_trends_graph,
     today: date | None = None,
 ) -> dict:
-    """Build the Monthly Pulse & Rewind board (zero GPU work, 15-min in-RAM TTL cache)."""
+    """Build the Monthly or Yearly Pulse board (zero GPU work, 15-min in-RAM TTL cache)."""
+    reader = json_reader or read_json
     if region not in REGION_CONFIG:
         raise ValueError("invalid_region")
     lang: Literal["tr", "en"] = "tr" if locale == "tr" else "en"
@@ -828,13 +1468,39 @@ def build_monthly_pulse(
     if cached is not None:
         return {**cached, "cached": True}
 
+    annual_match = _ANNUAL_PERIOD_RE.fullmatch(period)
+    if annual_match:
+        latest = today or (datetime.now(UTC).date() - timedelta(days=2))
+        result = _build_annual_pulse(
+            region=region,
+            period=period,
+            year=int(annual_match.group(1)),
+            lang=lang,
+            start_iso=start_iso,
+            end_iso=end_iso,
+            period_tr=period_tr,
+            period_en=period_en,
+            latest=latest,
+            trends_key=trends_key,
+            provider=provider,
+            json_reader=reader,
+            trends_runner=trends_runner,
+            today=today,
+        )
+        if result["topics"]:
+            _ttl_put(_PULSE_BOARD_CACHE, cache_key, result)
+        return result
+
     cfg = REGION_CONFIG[region]
     edition = cfg["edition"]
     geo = cfg["geo"]
 
-    raw_top = _fetch_top_articles_raw(edition, period, start_iso, end_iso, json_reader=json_reader)
+    latest_ref = today or (datetime.now(UTC).date() - timedelta(days=2))
+    raw_top = _fetch_top_articles_raw(
+        edition, period, start_iso, end_iso, json_reader=reader, latest_date=latest_ref
+    )
     candidate_titles = [t for t, _ in raw_top]
-    extracts = _fetch_batch_extracts(edition, candidate_titles, json_reader=json_reader)
+    extracts = _fetch_batch_extracts(edition, candidate_titles, json_reader=reader)
 
     # Filter out disambiguation pages, NSFW/adult content (title + extract/description), and redirected noise titles.
     # Keep a small buffer (+4) so the single-day crawler spike guard still yields a full Top 10.
@@ -864,7 +1530,7 @@ def build_monthly_pulse(
         pool = ThreadPoolExecutor(max_workers=5, thread_name_prefix="pulse-enrich")
         try:
             curve_futs = {
-                pool.submit(_fetch_article_curve, edition, title, start_iso, end_iso, json_reader=json_reader): title
+                pool.submit(_fetch_article_curve, edition, title, start_iso, end_iso, json_reader=reader): title
                 for title in top_titles
             }
             trends_fut = (
@@ -881,7 +1547,7 @@ def build_monthly_pulse(
                 else None
             )
             ll_fut = (
-                pool.submit(_fetch_langlink_map, edition, lang, top_titles, json_reader=json_reader)
+                pool.submit(_fetch_langlink_map, edition, lang, top_titles, json_reader=reader)
                 if edition != lang
                 else None
             )
@@ -916,7 +1582,7 @@ def build_monthly_pulse(
     locale_extracts: dict[str, dict[str, str]] = {}
     if edition != lang and langlink_map:
         target_titles = list(dict.fromkeys(langlink_map.values()))
-        locale_extracts = _fetch_batch_extracts(lang, target_titles, json_reader=json_reader)
+        locale_extracts = _fetch_batch_extracts(lang, target_titles, json_reader=reader)
 
     pending_translations: dict[str, str] = {}
     resolved_summaries: dict[str, str] = {}
@@ -1001,6 +1667,7 @@ def build_monthly_pulse(
             "surge_ratio": surge_ratio,
             "lift_pct": lift_pct,
             "fusion_score": 0.0,
+            "signal_mode": "dual" if (isinstance(t_peak_val, (int, float)) and float(t_peak_val) > 0) else "wiki_only",
             "trends_peak": t_peak_val,
             "trends_avg": tr_sig.get("trends_avg"),
             "trends_delta_pct": tr_sig.get("trends_delta_pct"),
@@ -1077,6 +1744,7 @@ def build_monthly_pulse(
     )
 
     result = {
+        "granularity": "monthly",
         "region": region,
         "region_label_tr": cfg["label_tr"],
         "region_label_en": cfg["label_en"],
@@ -1090,6 +1758,7 @@ def build_monthly_pulse(
         "start": start_iso,
         "end": end_iso,
         "available_periods": available_pulse_periods(today=today),
+        "monthly_timeline": [],
         "topics": topics,
         "headline_stats": {
             "top_topic": {
@@ -1355,6 +2024,16 @@ def explain_pulse_topic(
     wiki_title = (payload.wiki_article or payload.topic).strip()
     start_iso, end_iso, period_tr, period_en = resolve_period_bounds(payload.period, today=today)
     center_date = payload.peak_date or end_iso
+    is_annual = payload.period.startswith("year-")
+    if is_annual:
+        center_d = date.fromisoformat(center_date)
+        ripple_start_iso = max(date.fromisoformat(start_iso), center_d - timedelta(days=15)).isoformat()
+        ripple_end_iso = min(date.fromisoformat(end_iso), center_d + timedelta(days=15)).isoformat()
+        news_window_days = 14
+    else:
+        ripple_start_iso = start_iso
+        ripple_end_iso = end_iso
+        news_window_days = 7
 
     cache_key = (_norm_key(payload.topic), payload.region, payload.period, lang, center_date)
     if provider_error is None:
@@ -1375,7 +2054,7 @@ def explain_pulse_topic(
             center_date,
             language=lang if payload.region == "TR" else cfg["news_lang"],
             geography=None if geo == "worldwide" else geo,
-            window_days=7,
+            window_days=news_window_days,
         )
         f_wiki = pool.submit(_fetch_wiki_context_and_links, edition, wiki_title, json_reader=json_reader)
         wait_futures((f_news, f_wiki), timeout=6.0)
@@ -1434,7 +2113,7 @@ def explain_pulse_topic(
         rpool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="pulse-ripple")
         try:
             rfuts = {
-                rpool.submit(_fetch_article_curve, edition, cand, start_iso, end_iso, json_reader=json_reader): cand
+                rpool.submit(_fetch_article_curve, edition, cand, ripple_start_iso, ripple_end_iso, json_reader=json_reader): cand
                 for cand in candidates
             }
             wait_futures(rfuts.keys(), timeout=6.0)
@@ -1608,51 +2287,61 @@ def explain_pulse_topic(
 def _collective_discourse_prompt(ui_locale: Literal["tr", "en"], topic: str) -> str:
     if ui_locale == "tr":
         return (
-            f"Sen Hissiyat'ın Akademik ve Gazetecilik Odaklı Kamuoyu Söylem Editörüsün. '{topic}' hakkında "
-            "açık platformlarda toplanan gerçek insan yorumlarını, 4 boyutlu Hissiyat dağılımını ve temaları "
-            "nesnel, saygın ve akıcı bir Türkçe ile özetle; ayrıca aday yorumlar arasından YALNIZCA en nitelikli "
-            "gerçek bireysel görüşleri seç ve Hissiyat etiketini doğrula.\n"
+            f"Sen Hissiyat'ın sade ve doğrudan yazan Veri Gazeteciliği Editörüsün. '{topic}' hakkında "
+            "açık platformlarda toplanan gerçek insan yorumlarını, 4 boyutlu söylem dağılımını ve temaları "
+            "kısa, somut ve akıcı bir Türkçe ile özetle; aday yorumlar arasından YALNIZCA en nitelikli "
+            "bireysel görüşleri seç ve etiketini doğrula.\n"
             "KESİN KURALLAR:\n"
-            "1. TAMAMEN TÜRKÇE, 3 net ve doğal gazetecilik cümlesi yaz. Yüzde listesi veya mekanik istatistik okuma yapma; "
-            "insanların gerçekte neyi tartıştığını, hangi noktada övdüğünü veya eleştirdiğini yansıt.\n"
-            "2. SAYGINLIK VE TEMİZ DİL: Kaynak yorumlarda hakaret, küfür veya kaba ifade olsa bile asla tekrarlama veya alıntılama; "
-            "bunları nesnel biçimde 'sert eleştiri' veya 'tepkili yorumlar' olarak özetle.\n"
-            "3. SEÇKİN ÖRNEK KÜRASYONU (`curated_voices`): `candidate_excerpts` listesinden en fazla 4 adet, gerçekten kişisel, "
+            "1. KISA VE SOMUT YAZ (`summary`): Tam 2–3 kısa, etken cümle (her cümle en fazla ~18–22 kelime). "
+            "İnsanların tam olarak neyi övdüğünü, neye itiraz ettiğini veya neyi sorduğunu somut adlarla ve başlıklarla yaz; "
+            "grafik yüzdelerini sırayla okuma.\n"
+            "2. KLİŞE VE DOLGU YASAĞI: ASLA 'dengeli bir görünüm sergiledi', 'yoğun tartışma yürütmektedir', "
+            "'kitle hareketliliği', 'portre odaklı', 'kanıtladı', 'merak uyandırdı', 'büyük yankı uyandırdı' gibi "
+            "soyut bürokratik kalıplar kullanma.\n"
+            "3. TARANABİLİR MADDELER (`key_tensions`): Tam 2 kısa madde ver ve her maddeyi mutlaka "
+            "'Kısa Etiket: tek cümlelik somut tespit' biçiminde yaz (ör. 'Destek Odağı: ...', 'Eleştiri Ekseni: ...').\n"
+            "4. SAYGINLIK VE TEMİZ DİL: Kaynak yorumlarda hakaret, küfür veya kaba ifade olsa bile asla tekrarlama; "
+            "nesnel biçimde 'sert eleştiri' veya 'tepkili yorumlar' olarak özetle.\n"
+            "5. SEÇKİN ÖRNEK KÜRASYONU (`curated_voices`): `candidate_excerpts` listesinden en fazla 4 adet, gerçekten kişisel, "
             "özgün ve nitelikli insan görüşü seç (`index` ve doğrulanmış `dimension`: positive_support | concern_critique | need_question | experience | neutral). "
             "'Ne hissedeceğimi bilmiyorum', 'kararsızım', 'mixed feelings', 'don't know how I feel' gibi kararsızlık ifadelerini ASLA `need_question` yapma, `neutral` olarak etiketle. "
             "ASLA haber başlığı, transfer duyumu ('Duyum |'), basın/röportaj alıntısı, spam veya hakaret içeren satırları seçme; "
             "gerçekten nitelikli bireysel yorum 2'den azsa yalnızca geçerli olanları (veya boş liste `[]`) döndür.\n"
-            "4. BİLİMSEL SINIR: Genel nüfusu temsil etmediğini belirten 1 cümlelik dürüst uyarı yaz.\n"
+            "6. BİLİMSEL SINIR: Genel nüfusu temsil etmediğini belirten 1 kısa cümlelik dürüst uyarı yaz.\n"
             "YALNIZCA bu JSON şemasını döndür:\n"
             "{\n"
-            '  "headline": "Kısa ve çarpıcı 1 satırlık söylem başlığı",\n'
-            '  "summary": "3 nesnel Türkçe cümlelik kolektif kamuoyu özeti.",\n'
-            '  "key_tensions": ["Öne çıkan 1. eğilim/gerilim", "Öne çıkan 2. eğilim/gerilim"],\n'
-            '  "caveat": "1 cümlelik temsiliyet uyarısı",\n'
+            '  "headline": "Kısa ve somut 1 satırlık söylem başlığı",\n'
+            '  "summary": "2–3 kısa, somut ve etken Türkçe cümlelik kamuoyu özeti.",\n'
+            '  "key_tensions": ["Destek Odağı: Somut 1 cümlelik bulgu.", "Eleştiri Ekseni: Somut 1 cümlelik bulgu."],\n'
+            '  "caveat": "1 kısa cümlelik temsiliyet uyarısı",\n'
             '  "curated_voices": [{"index": 0, "dimension": "positive_support"}]\n'
             "}"
         )
     return (
-        f"You are Hissiyat's Scholarly Public-Discourse Editor. Synthesize what everyday people are actually saying "
-        f"about '{topic}' based on the supplied 4-dimension Hissiyat profile, theme clusters, and candidate excerpts, "
-        "and curate ONLY genuinely personal, articulate human voices with verified Hissiyat dimension labels.\n"
+        f"You are Hissiyat's plainspoken Data-Journalism Editor. Synthesize what everyday people are actually saying "
+        f"about '{topic}' based on the supplied 4-dimension discourse profile, theme clusters, and candidate excerpts, "
+        "and curate ONLY genuinely personal, articulate human voices with verified dimension labels.\n"
         "STRICT RULES:\n"
-        "1. Write 3 sharp, objective, natural journalistic English sentences. Avoid reciting mechanical percentages; "
-        "capture the real themes, praise, concerns, and questions in public commentary.\n"
-        "2. DIGNITY & CLEAN LANGUAGE: NEVER repeat or quote profanity, slurs, or vulgar insults even if hinted at; "
+        "1. COMPACT & CONCRETE (`summary`): Write strictly 2–3 short, active sentences (max ~18–22 words each). "
+        "Name the actual points of praise, critique, or curiosity—never recite raw percentages.\n"
+        "2. ZERO FILLER CLICHÉS: NEVER use vague fluff like 'balanced landscape', 'dynamic interplay', "
+        "'underscores the growing', 'sparked widespread curiosity', or 'testament to'.\n"
+        "3. SCANNABLE TAKEAWAYS (`key_tensions`): Return 2 crisp bullets formatted strictly as "
+        "'Short Label: concrete 1-sentence takeaway' (e.g., 'Main Praise: ...', 'Key Critique: ...').\n"
+        "4. DIGNITY & CLEAN LANGUAGE: NEVER repeat or quote profanity, slurs, or vulgar insults; "
         "describe intense reactions objectively as 'strong criticism' or 'frustrated reactions'.\n"
-        "3. VOICE CURATION (`curated_voices`): Select up to 4 indices from `candidate_excerpts` that are genuinely personal, "
+        "5. VOICE CURATION (`curated_voices`): Select up to 4 indices from `candidate_excerpts` that are genuinely personal, "
         "articulate, non-news, non-rumor, non-toxic human opinions, each paired with its verified `dimension` "
         "(positive_support | concern_critique | need_question | experience | neutral). Label emotional indecision/ambivalence "
         "('don't know how I feel', 'mixed feelings', 'on the fence', 'kararsızım') as `neutral`, NEVER `need_question`. NEVER select news headlines, "
         "transfer rumors ('Duyum |'), press interview quotes, or toxic insults; if fewer than 2 genuine human opinions exist, "
         "return only the truly valid ones (or an empty list `[]`).\n"
-        "4. SCIENTIFIC HONESTY: Include a concise 1-sentence representativeness caveat.\n"
+        "6. SCIENTIFIC HONESTY: Include a concise 1-sentence representativeness caveat.\n"
         "Return ONLY valid JSON matching:\n"
         "{\n"
-        '  "headline": "Crisp 1-line discourse headline",\n'
-        '  "summary": "3 objective journalistic English sentences summarizing collective public discourse.",\n'
-        '  "key_tensions": ["Key theme or tension 1", "Key theme or tension 2"],\n'
+        '  "headline": "Sharp, concrete 1-line discourse headline",\n'
+        '  "summary": "2–3 short, active English sentences summarizing public commentary.",\n'
+        '  "key_tensions": ["Main Praise: Concrete 1-sentence takeaway.", "Key Critique: Concrete 1-sentence takeaway."],\n'
         '  "caveat": "1-sentence representativeness caveat",\n'
         '  "curated_voices": [{"index": 0, "dimension": "positive_support"}]\n'
         "}"
@@ -2054,3 +2743,516 @@ def translate_excerpts_batch(
             "privacy_mode": "ram_only",
             "cached": False,
         }
+
+
+class PulseAnnualBriefInput(BaseModel):
+    """On-demand annual editorial Year in Review synthesis input (grounded strictly in Top 10 + 12-month leaders)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+    region: PulseRegion = "global"
+    period: str = "year-2026"
+    locale: Literal["tr", "en"] = "tr"
+    top_topics: list[dict] | None = Field(default=None, max_length=12)
+    monthly_timeline: list[dict] | None = Field(default=None, max_length=12)
+
+    @field_validator("period")
+    @classmethod
+    def check_annual_period(cls, value: str) -> str:
+        if not _ANNUAL_PERIOD_RE.fullmatch(value):
+            raise ValueError("invalid_annual_period")
+        return value
+
+
+def _annual_brief_prompt(
+    lang: Literal["tr", "en"],
+    year: int,
+    region_label: str,
+    evidence_ids: list[str],
+) -> str:
+    allowed = ", ".join(evidence_ids) if evidence_ids else "none"
+    if lang == "tr":
+        return (
+            f"Sen Hissiyat'ın sade, keskin ve kanıta dayalı Veri Gazeteciliği Editörüsün. {region_label} için "
+            f"{year} yılında öne çıkan başlıkların NEDEN zirve yaptığını, YALNIZCA sağlanan tarihli haber kanıtlarına "
+            "[E1..En] ve konu özetlerine dayanarak 3 saniyede taranabilecek net bir yıllık sentezde açıkla.\n"
+            "KESİN KURALLAR:\n"
+            "1. SAYI VE SIRA PAPAĞANLIĞI YASAK: Kartlarda zaten görünen okuma milyonlarını, sıra numaralarını veya "
+            "'X milyon okumayla birinci oldu, 12 ay listede kaldı' gibi istatistik tekrarlarını ASLA yazma.\n"
+            f"2. OLAY VE NEDEN ODAKLI (`summary`): Tam 2–3 kısa, etken cümle (her cümle en fazla ~20–24 kelime). "
+            f"{year} yılında hangi somut gelişmenin, turnuvanın, belgenin, yapımın veya siyasi olayın bu başlıkları "
+            "gündeme taşıdığını anlat (ör. '4 yıl aradan sonra Haziran'da başlayan 2026 FIFA Dünya Kupası küresel ilgiyi "
+            "zirveye taşıdı [E1]. Şubat ayında açıklanan Jeffrey Epstein belgeleri geniş tartışma yaratırken [E3], "
+            "Temmuz'da Christopher Nolan'ın The Odyssey filmi sinema gündemini belirledi [E5].').\n"
+            f"3. KANIT KİMLİKLERİ: KULLANILABİLİR KANITLAR: [{allowed}]. Metinde yalnızca bu kimliklere [E1] biçiminde "
+            "atıf yap; sağlanan kanıt ve açıklamalar dışında hiçbir olay, tarih veya bilgi uydurma. Kanıt örtüşmesini "
+            "'ilgi artışıyla örtüştü / gündemi taşıdı' gibi dürüst bir dille ifade et.\n"
+            "4. KLİŞE VE DOLGU YASAĞI: ASLA 'dengeli bir görünüm sergiledi', 'yoğun tartışma yürütmektedir', "
+            "'kitle hareketliliği', 'portre odaklı', 'kanıtladı', 'merak uyandırdı', 'büyük yankı uyandırdı', "
+            "'dinamik etkileşim' gibi soyut kalıplar kullanma.\n"
+            "5. TARANABİLİR ETİKETLİ MADDELER (`key_arcs`): Tam 3 madde ver; her madde mutlaka "
+            "'Kısa Etiket: somut olay ve nedeni [E#]' yapısında olsun (ör. 'Spor ve Büyük Etkinlik: ... [E1]', "
+            "'Gündem Kırılması: ... [E3]', 'Kültür ve Teknoloji: ... [E5]').\n"
+            "6. `caveat` alanında Vikipedi okuma ve haber örtüşmesinin dijital merakın olası tetikleyicilerini "
+            "gösterdiğini, ancak mutlak nedensellik veya genel nüfus anketi olmadığını 1 kısa cümlede belirt.\n"
+            "YALNIZCA bu JSON şemasını döndür:\n"
+            "{\n"
+            f'  "headline": "{year} {region_label} gündemini belirleyen somut gelişmeleri özetleyen 1 satırlık başlık",\n'
+            '  "summary": "2–3 kısa, olay odaklı, [E#] atıflı Türkçe cümle.",\n'
+            '  "key_arcs": [\n'
+            '    "Kısa Etiket 1: Somut olay ve yükseliş nedeni [E1].",\n'
+            '    "Kısa Etiket 2: Somut olay ve yükseliş nedeni [E2].",\n'
+            '    "Kısa Etiket 3: Somut olay ve yükseliş nedeni [E3]."\n'
+            "  ],\n"
+            '  "caveat": "1 kısa cümlelik metodolojik sınır notu."\n'
+            "}"
+        )
+    return (
+        f"You are Hissiyat's plainspoken, evidence-grounded Data-Journalism Editor. Explain WHY the year's biggest "
+        f"topics spiked for {region_label} in {year}, grounded STRICTLY in the supplied dated news headlines [E1..En] "
+        "and topic descriptions.\n"
+        "STRICT RULES:\n"
+        "1. NO METRIC OR RANK PARROTING: NEVER recite raw view counts, millions, or rank positions ('reached 19.3M reads "
+        "at #1, stayed in top 10 for 12 months')—the user already sees those numbers on the cards.\n"
+        f"2. EVENT-DRIVEN CONTEXT (`summary`): Write strictly 2–3 short, active sentences (max ~20–24 words each) "
+        f"explaining WHAT concrete {year} event, release, tournament, disclosure, or political turning point drove "
+        "each major surge, citing [E1], [E2] inline.\n"
+        f"3. ALLOWED EVIDENCE IDS: [{allowed}]. Cite ONLY these IDs inline as [E1]; never invent facts, dates, or "
+        "citations outside the supplied headlines and descriptions. Use honest catalyst/co-movement phrasing.\n"
+        "4. ZERO FILLER CLICHÉS: NEVER use vague fluff like 'balanced landscape', 'dynamic interplay', "
+        "'underscores the growing', 'sparked widespread curiosity', 'mass mobilization', or 'testament to'.\n"
+        "5. SCANNABLE LABELED BULLETS (`key_arcs`): Return strictly 3 bullets formatted as "
+        "'Short Label: concrete event and catalyst [E#]'.\n"
+        "6. In `caveat`, include 1 short sentence noting that Wikipedia readership and dated coverage highlight "
+        "plausible triggers of digital curiosity rather than proven causation or representative polling.\n"
+        "Return ONLY valid JSON matching:\n"
+        "{\n"
+        f'  "headline": "Short, event-driven 1-line headline for {region_label} ({year})",\n'
+        '  "summary": "2–3 short, concrete, active English sentences with [E#] citations.",\n'
+        '  "key_arcs": [\n'
+        '    "Label 1: Concrete event and why attention rose [E1].",\n'
+        '    "Label 2: Concrete event and why attention rose [E2].",\n'
+        '    "Label 3: Concrete event and why attention rose [E3]."\n'
+        "  ],\n"
+        '  "caveat": "1-sentence methodological caveat."\n'
+        "}"
+    )
+
+
+def _select_annual_evidence_targets(
+    compact_topics: list[dict],
+    compact_timeline: list[dict],
+    end_iso: str,
+    year: int,
+    max_targets: int = 5,
+) -> list[tuple[str, str]]:
+    """Select 4–5 distinct annual highlights (top topic, most persistent, distinct peak-month breakouts) with peak anchor dates."""
+    end_d = date.fromisoformat(end_iso)
+
+    def _anchor_for(peak_date_raw: str, peak_month_raw: str) -> str:
+        if peak_date_raw and re.fullmatch(r"\d{4}-\d{2}-\d{2}", peak_date_raw):
+            try:
+                return min(end_d, date.fromisoformat(peak_date_raw)).isoformat()
+            except ValueError:
+                pass
+        if peak_month_raw and re.fullmatch(r"\d{4}-\d{2}", peak_month_raw):
+            try:
+                y_i, m_i = int(peak_month_raw[:4]), int(peak_month_raw[5:7])
+                return min(end_d, date(y_i, m_i, 15)).isoformat()
+            except ValueError:
+                pass
+        return min(end_d, date(year, 6, 15)).isoformat()
+
+    targets: list[tuple[str, str]] = []
+    seen_topics: set[str] = set()
+    used_months: set[str] = set()
+
+    def _add(topic: str, anchor: str) -> None:
+        nk = _norm_key(topic)
+        if not nk or nk in seen_topics or len(targets) >= max_targets:
+            return
+        seen_topics.add(nk)
+        used_months.add(anchor[:7])
+        targets.append((topic, anchor))
+
+    if compact_topics:
+        top1 = compact_topics[0]
+        _add(top1["topic"], _anchor_for(top1.get("peak_date", ""), top1.get("peak_month_key", "")))
+        persistent = max(compact_topics, key=lambda t: (t["months_active"], t["views_total"]))
+        _add(persistent["topic"], _anchor_for(persistent.get("peak_date", ""), persistent.get("peak_month_key", "")))
+
+    # Next prefer distinct peak months from Top 10 so the brief spans the whole year.
+    for item in compact_topics[1:]:
+        if len(targets) >= max_targets:
+            break
+        anc = _anchor_for(item.get("peak_date", ""), item.get("peak_month_key", ""))
+        if anc[:7] not in used_months:
+            _add(item["topic"], anc)
+
+    for item in compact_topics[1:]:
+        if len(targets) >= max_targets:
+            break
+        anc = _anchor_for(item.get("peak_date", ""), item.get("peak_month_key", ""))
+        _add(item["topic"], anc)
+
+    # Fill from monthly timeline leaders if Top 10 was small.
+    for m_item in compact_timeline:
+        if len(targets) >= max_targets:
+            break
+        anc = _anchor_for("", m_item.get("month_key", ""))
+        if anc[:7] not in used_months:
+            _add(m_item["leader"], anc)
+
+    return targets
+
+
+def _gather_annual_dated_evidence(
+    targets: list[tuple[str, str]],
+    *,
+    region: PulseRegion,
+    lang: Literal["tr", "en"],
+    news_fetcher=None,
+) -> list[dict]:
+    """Fetch 2–3 dated Google News RSS headlines per target in parallel (<= 5.5s total) and number [E1..E12]."""
+    if not targets:
+        return []
+    fetcher = news_fetcher or fetch_google_news_rss
+    cfg = REGION_CONFIG[region]
+    geo = cfg["geo"]
+    rss_lang = lang if region == "TR" else cfg["news_lang"]
+    rss_geo = None if geo == "worldwide" else geo
+
+    results_by_idx: dict[int, list[dict]] = {}
+    pool = ThreadPoolExecutor(max_workers=min(4, len(targets)), thread_name_prefix="pulse-yr-ev")
+    try:
+        futs = {
+            pool.submit(
+                fetcher,
+                topic,
+                anchor_date,
+                language=rss_lang,
+                geography=rss_geo,
+                window_days=14,
+            ): (idx, topic, anchor_date)
+            for idx, (topic, anchor_date) in enumerate(targets)
+        }
+        wait_futures(futs.keys(), timeout=5.5)
+        for fut, (idx, topic, anchor_date) in futs.items():
+            if not fut.done():
+                continue
+            try:
+                items = list(fut.result(timeout=0) or [])
+            except Exception:
+                items = []
+            results_by_idx[idx] = [(topic, anchor_date, it) for it in items if isinstance(it, dict)]
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    # Interleave up to 3 unique headlines per target so every major highlight gets cited evidence.
+    evidence_cards: list[dict] = []
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
+    per_topic_limit = 3 if len(targets) <= 4 else 2
+    for idx in range(len(targets)):
+        added_for_topic = 0
+        for topic, anchor_date, item in results_by_idx.get(idx, []):
+            url = str(item.get("url") or "").strip()
+            title = scrub_pii(str(item.get("title") or "").strip())[:180]
+            if not url or not title:
+                continue
+            tnorm = _norm_key(title)
+            if url in seen_urls or tnorm in seen_titles:
+                continue
+            seen_urls.add(url)
+            seen_titles.add(tnorm)
+            eid = f"E{len(evidence_cards) + 1}"
+            evidence_cards.append({
+                "id": eid,
+                "source_type": str(item.get("source_type") or "google_news"),
+                "publisher": str(item.get("publisher") or "News")[:80],
+                "published_date": str(item.get("published_date") or anchor_date)[:10],
+                "title": title,
+                "url": url,
+                "snippet": scrub_pii(str(item.get("snippet") or ""))[:220],
+                "topic": topic,
+            })
+            added_for_topic += 1
+            if added_for_topic >= per_topic_limit or len(evidence_cards) >= 12:
+                break
+        if len(evidence_cards) >= 12:
+            break
+    return evidence_cards
+
+
+def generate_annual_pulse_brief(
+    payload: PulseAnnualBriefInput,
+    *,
+    provider: EventAnalystProvider | None = None,
+    provider_error: AnalystError | None = None,
+    json_reader=None,
+    news_fetcher=None,
+    trends_key: SecretStr | None = None,
+    today: date | None = None,
+) -> dict:
+    """Generate a 30-min RAM-cached evidence-grounded annual Year in Review synthesis (parallel RSS + 1 Gemini Flash call)."""
+    started = time.perf_counter()
+    reader = json_reader or read_json
+    lang: Literal["tr", "en"] = "tr" if payload.locale == "tr" else "en"
+    cfg = REGION_CONFIG[payload.region]
+    region_label = cfg["label_tr"] if lang == "tr" else cfg["label_en"]
+    _, end_iso, _, _ = resolve_period_bounds(payload.period, today=today)
+    year = int(payload.period.split("-", 1)[1])
+
+    cache_key = (payload.region, payload.period, lang)
+    if provider_error is None:
+        cached = _ttl_get(_PULSE_ANNUAL_BRIEF_CACHE, cache_key)
+        if cached is not None:
+            return {**cached, "cached": True}
+
+    # Resolve compact verified board context from supplied snapshot or cached/live annual board.
+    topics_raw = list(payload.top_topics or [])
+    timeline_raw = list(payload.monthly_timeline or [])
+    cached_board = _ttl_get(_PULSE_BOARD_CACHE, (payload.region, payload.period, lang))
+    if not topics_raw:
+        board = cached_board
+        if board is None:
+            board = build_monthly_pulse(
+                region=payload.region,
+                period=payload.period,
+                locale=lang,
+                trends_key=trends_key,
+                provider=None,
+                json_reader=reader,
+                today=today,
+            )
+        topics_raw = list(board.get("topics") or [])
+        timeline_raw = list(board.get("monthly_timeline") or [])
+
+    # Enrich supplied snapshot with cached summaries/peak_dates when missing on client payload.
+    board_meta_by_topic: dict[str, dict] = {}
+    if isinstance(cached_board, dict):
+        for bt in cached_board.get("topics") or []:
+            if isinstance(bt, dict) and bt.get("topic"):
+                board_meta_by_topic[_norm_key(str(bt["topic"]))] = bt
+
+    compact_topics: list[dict] = []
+    for idx, t in enumerate(topics_raw[:10], start=1):
+        if not isinstance(t, dict) or not str(t.get("topic") or "").strip():
+            continue
+        topic_name = scrub_pii(str(t.get("topic") or ""))[:100]
+        cached_meta = board_meta_by_topic.get(_norm_key(topic_name), {})
+        peak_month_key = str(t.get("peak_month") or cached_meta.get("peak_month") or "")[:10]
+        peak_date_val = str(t.get("peak_date") or cached_meta.get("peak_date") or "")[:10]
+        topic_desc = scrub_pii(str(t.get("summary") or cached_meta.get("summary") or ""))[:200]
+        compact_topics.append({
+            "rank": int(t.get("rank") or idx),
+            "topic": topic_name,
+            "category": str(t.get("category_label_tr" if lang == "tr" else "category_label_en") or t.get("category") or "")[:40],
+            "views_total": int(t.get("views_total") or 0),
+            "months_active": int(t.get("months_active") or 1),
+            "months_covered": int(t.get("months_covered") or 12),
+            "peak_month": str(t.get("peak_month_label_tr" if lang == "tr" else "peak_month_label_en") or peak_month_key)[:24],
+            "peak_month_key": peak_month_key,
+            "peak_date": peak_date_val,
+            "description": topic_desc,
+        })
+
+    compact_timeline = [
+        {
+            "month": str(m.get("month_label_tr" if lang == "tr" else "month_label_en") or m.get("month_key") or "")[:24],
+            "month_key": str(m.get("month_key") or "")[:10],
+            "leader": scrub_pii(str(m.get("topic") or ""))[:100],
+        }
+        for m in timeline_raw[:12]
+        if isinstance(m, dict) and str(m.get("topic") or "").strip()
+    ]
+
+    # Parallel dated Google News RSS retrieval for top 4–5 annual highlights (~2–4s total)
+    ev_start = time.perf_counter()
+    evidence_targets = _select_annual_evidence_targets(compact_topics, compact_timeline, end_iso, year, max_targets=5)
+    evidence_cards = _gather_annual_dated_evidence(
+        evidence_targets,
+        region=payload.region,
+        lang=lang,
+        news_fetcher=news_fetcher,
+    )
+    retrieval_ms = max(0, int(round((time.perf_counter() - ev_start) * 1000)))
+    valid_eids = {ev["id"] for ev in evidence_cards}
+
+    ai_status: Literal["verified", "key_missing", "provider_error"] = "key_missing"
+    model_used: str | None = None
+    ai_error: dict | None = None
+    headline = ""
+    summary = ""
+    key_arcs: list[str] = []
+    caveat = ""
+    llm_ms = 0
+
+    if provider_error is not None:
+        ai_status = "provider_error"
+        model_used = getattr(provider, "model", None)
+        ai_error = provider_error.public(model=model_used)
+    elif provider is not None and compact_topics:
+        llm_start = time.perf_counter()
+        try:
+            # Strip raw view counts from the LLM payload so Gemini focuses on real-world events, not parroting numbers.
+            llm_topics = [
+                {
+                    "topic": t["topic"],
+                    "category": t["category"],
+                    "peak_month": t["peak_month"],
+                    "persistence": "year_round" if t["months_active"] >= 8 else ("multi_month" if t["months_active"] >= 3 else "peak_burst"),
+                    "description": t["description"],
+                }
+                for t in compact_topics
+            ]
+            raw = provider.analyze(
+                _annual_brief_prompt(lang, year, region_label, sorted(valid_eids)),
+                {
+                    "year": year,
+                    "region": region_label,
+                    "top_topics": llm_topics,
+                    "monthly_leaders": [{"month": m["month"], "leader": m["leader"]} for m in compact_timeline],
+                    "dated_evidence": [
+                        {
+                            "id": ev["id"],
+                            "topic": ev["topic"],
+                            "publisher": ev["publisher"],
+                            "date": ev["published_date"],
+                            "headline": ev["title"],
+                            "snippet": ev["snippet"],
+                        }
+                        for ev in evidence_cards
+                    ],
+                },
+            )
+            llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
+            headline = _normalize_punctuation(_trim_clean(_sanitize_monolingual_prose(scrub_pii(str(raw.get("headline") or "")), lang), 150))
+            summary = _normalize_punctuation(_strip_invalid_citations(
+                _trim_clean(_sanitize_monolingual_prose(scrub_pii(str(raw.get("summary") or "")), lang), 900),
+                valid_eids,
+            ))
+            raw_arcs = raw.get("key_arcs")
+            if isinstance(raw_arcs, list):
+                key_arcs = [
+                    _normalize_punctuation(_strip_invalid_citations(
+                        _trim_clean(_sanitize_monolingual_prose(scrub_pii(str(a)), lang), 220),
+                        valid_eids,
+                    ))
+                    for a in raw_arcs[:3]
+                    if isinstance(a, str) and a.strip()
+                ]
+            caveat = _normalize_punctuation(_trim_clean(_sanitize_monolingual_prose(scrub_pii(str(raw.get("caveat") or "")), lang), 280))
+            if summary:
+                ai_status = "verified"
+                model_used = provider.model
+            else:
+                ai_status = "provider_error"
+                model_used = provider.model
+                ai_error = {"code": "gemini_invalid_output", "http_status": 200, "detail": "Empty annual synthesis.", "model": provider.model}
+        except AnalystError as err:
+            llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
+            ai_status = "provider_error"
+            model_used = provider.model
+            ai_error = err.public(model=provider.model)
+        except Exception as err:
+            llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
+            ai_status = "provider_error"
+            model_used = provider.model
+            secret = provider._secret() if hasattr(provider, "_secret") else None
+            ai_error = AnalystError("gemini_unavailable", 502, detail=sanitize_detail(f"{type(err).__name__}: {err}", secret)).public(model=provider.model)
+
+    # Clean evidence-grounded deterministic fallback if Gemini key is absent or unavailable
+    if not summary:
+        distinct_ev: list[dict] = []
+        seen_ev_topics: set[str] = set()
+        for ev in evidence_cards:
+            tk = _norm_key(str(ev.get("topic") or ""))
+            if tk not in seen_ev_topics:
+                seen_ev_topics.add(tk)
+                distinct_ev.append(ev)
+            if len(distinct_ev) >= 3:
+                break
+        persistent = max(compact_topics, key=lambda t: (t["months_active"], t["views_total"]), default=None)
+        if lang == "tr":
+            headline = headline or f"{year} {region_label} Gündemi: Yıla Damga Vuran Gelişmeler"
+            if distinct_ev:
+                e0 = distinct_ev[0]
+                parts = [
+                    f"{year} yılında {region_label} gündemindeki yükselişler, {e0['topic']} odağındaki “{e0['title']}” ({e0['publisher']}) [{e0['id']}] gelişmesiyle örtüştü."
+                ]
+                if len(distinct_ev) >= 2:
+                    e1 = distinct_ev[1]
+                    parts.append(
+                        f"Aynı dönemde {e1['topic']} başlığındaki hareketlilik “{e1['title']}” ({e1['publisher']}) [{e1['id']}] haberleriyle eşzamanlı öne çıktı."
+                    )
+                summary = " ".join(parts)
+            elif compact_topics:
+                top_names = ", ".join(t["topic"] for t in compact_topics[:3])
+                summary = f"{year} yılında {region_label} gündeminde {top_names} başlıkları dönemsel kırılmalar ve yıl boyu süren tartışmalarla öne çıktı."
+            else:
+                summary = f"{year} yılı {region_label} gündem verileri derlendi; sentez için yeterli başlık bulunamadı."
+            if not key_arcs:
+                for idx_e, ev in enumerate(distinct_ev[:3]):
+                    lbl = ("Öne Çıkan Gelişme", "Gündem Kırılması", "Dönemsel Yükseliş")[idx_e]
+                    key_arcs.append(f"{lbl}: {ev['topic']} etrafındaki ilgi artışı “{ev['title']}” ({ev['publisher']}) [{ev['id']}] haberiyle örtüştü.")
+                if not key_arcs and compact_topics:
+                    key_arcs.append(f"Yılın Başlığı: {compact_topics[0]['topic']} ({compact_topics[0]['peak_month']}) dönemin en belirgin zirvesi oldu.")
+                    if persistent and persistent["topic"] != compact_topics[0]["topic"]:
+                        key_arcs.append(f"Kalıcı Gündem: {persistent['topic']} yıl boyunca gündemde kalmayı sürdürdü.")
+        else:
+            headline = headline or f"{year} {region_label} Year in Review: Key Events Behind the Surges"
+            if distinct_ev:
+                e0 = distinct_ev[0]
+                parts = [
+                    f"Major {year} attention surges in {region_label} aligned with coverage of {e0['topic']}, including “{e0['title']}” ({e0['publisher']}) [{e0['id']}]."
+                ]
+                if len(distinct_ev) >= 2:
+                    e1 = distinct_ev[1]
+                    parts.append(
+                        f"Readership spikes around {e1['topic']} similarly coincided with “{e1['title']}” ({e1['publisher']}) [{e1['id']}]."
+                    )
+                summary = " ".join(parts)
+            elif compact_topics:
+                top_names = ", ".join(t["topic"] for t in compact_topics[:3])
+                summary = f"Across {year}, {top_names} drove recurring and breakout attention waves for {region_label}."
+            else:
+                summary = f"Annual attention records for {region_label} ({year}) were compiled with limited topic depth."
+            if not key_arcs:
+                for idx_e, ev in enumerate(distinct_ev[:3]):
+                    lbl = ("Primary Catalyst", "Breakout Moment", "Notable Wave")[idx_e]
+                    key_arcs.append(f"{lbl}: Interest in {ev['topic']} coincided with “{ev['title']}” ({ev['publisher']}) [{ev['id']}].")
+                if not key_arcs and compact_topics:
+                    key_arcs.append(f"Lead Topic: {compact_topics[0]['topic']} peaked in {compact_topics[0]['peak_month']}.")
+                    if persistent and persistent["topic"] != compact_topics[0]["topic"]:
+                        key_arcs.append(f"Year-Round Staple: {persistent['topic']} remained active across the year.")
+
+    default_caveat = (
+        "Tarihli haber başlıkları ve Vikipedi okuma artışları dijital merakın olası tetikleyicilerini gösterir; mutlak nedensellik veya genel nüfus anketi değildir."
+        if lang == "tr"
+        else "Dated news coverage and Wikipedia readership spikes highlight plausible triggers of digital curiosity rather than proven causation or representative polling."
+    )
+
+    result = {
+        "region": payload.region,
+        "period": payload.period,
+        "year": year,
+        "locale": lang,
+        "headline": headline,
+        "summary": summary,
+        "key_arcs": key_arcs,
+        "evidence_cards": evidence_cards,
+        "caveat": caveat or default_caveat,
+        "ai_status": ai_status,
+        "model_used": model_used,
+        "ai_error": ai_error,
+        "cached": False,
+        "timing_ms": {
+            "retrieval_ms": retrieval_ms,
+            "llm_ms": llm_ms,
+            "total_ms": max(0, int(round((time.perf_counter() - started) * 1000))),
+        },
+    }
+    if ai_status in ("verified", "key_missing"):
+        _ttl_put_custom(_PULSE_ANNUAL_BRIEF_CACHE, cache_key, result, ANNUAL_BRIEF_CACHE_TTL_SECONDS)
+    return result

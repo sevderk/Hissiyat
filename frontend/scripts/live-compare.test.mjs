@@ -222,20 +222,20 @@ test('3-way compare_live Markdown & JSON exports include all 3 topics and strip 
   assert.ok(!jsonStr.includes('AIzaSyFakeKey'));
 });
 
-test('Next.js proxy forwards Set-Cookie for runs/compare-live and keeps protocol research-workspace-v16 synced', () => {
+test('Next.js proxy forwards Set-Cookie for runs/compare-live and keeps protocol research-workspace-v17 synced', () => {
   const ps1 = readFileSync(resolve(import.meta.dirname, '../../scripts/start-workspace.ps1'), 'utf8');
   const nextConfig = readFileSync(resolve(import.meta.dirname, '../next.config.ts'), 'utf8');
   const route = readFileSync(resolve(import.meta.dirname, '../src/app/api/research/[...workspace]/route.ts'), 'utf8');
   const backend = readFileSync(resolve(import.meta.dirname, '../../backend/app/core/research_workspace.py'), 'utf8');
 
-  assert.ok(ps1.includes("protocol = 'research-workspace-v16'"));
+  assert.ok(ps1.includes("protocol = 'research-workspace-v17'"));
   assert.ok(ps1.includes('Remove-Item -LiteralPath $workspaceDistDir -Recurse -Force'));
   assert.ok(ps1.includes('[switch]$RestartWeb'));
   assert.ok(nextConfig.includes('turbopackFileSystemCacheForDev: false'));
-  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v16'"));
+  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v17'"));
   assert.ok(route.includes("const sessionCreatePaths = new Set(['drafts', 'runs/unified-360', 'runs/text-lab', 'runs/compare-live'])"));
   assert.ok(route.includes('sessionCreatePaths.has(path)'));
   assert.ok(route.includes('compare-brief'));
   assert.ok(route.includes('125000'));
-  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v16"'));
+  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v17"'));
 });

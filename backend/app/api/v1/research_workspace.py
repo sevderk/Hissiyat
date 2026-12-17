@@ -25,11 +25,13 @@ from app.core.live_compare import LiveCompareScope, generate_compare_brief, run_
 from app.core.live_discourse import collect_live_discourse, generate_discourse_brief
 from app.core.monthly_pulse import (
     REGION_CONFIG as PULSE_REGION_CONFIG,
+    PulseAnnualBriefInput,
     PulseExplainInput,
     PulseStreamInput,
     TranslateExcerptsInput,
     build_monthly_pulse,
     explain_pulse_topic,
+    generate_annual_pulse_brief,
     stream_pulse_discourse,
     translate_excerpts_batch,
 )
@@ -1643,7 +1645,32 @@ async def monthly_pulse_board(request: Request):
                     provider=provider,
                 )
             ),
-            timeout=26.0,
+            timeout=34.0,
+        )
+    except ValueError:
+        return problem(400, "invalid_input")
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
+    return reply(200, result)
+
+
+@router.post("/pulse/annual-brief")
+async def monthly_pulse_annual_brief(request: Request):
+    """On-demand editorial Gemini synthesis for a Yearly Pulse board (15-min RAM TTL, never persisted)."""
+    access(request)
+    try:
+        payload = await read_input(request, PulseAnnualBriefInput, 16384)
+    except ValueError as error:
+        return invalid(error)
+    provider, provider_error = event_analyst_provider(request)
+    trends_key = configured_trends_key(request)
+    try:
+        kwargs: dict = {"provider": provider, "trends_key": trends_key}
+        if provider_error is not None:
+            kwargs["provider_error"] = provider_error
+        result = await asyncio.wait_for(
+            run_in_threadpool(lambda: generate_annual_pulse_brief(payload, **kwargs)),
+            timeout=30.0,
         )
     except ValueError:
         return problem(400, "invalid_input")

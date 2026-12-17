@@ -19,6 +19,7 @@ import {
   type LiveCompareResult,
   type LiveCompareScope,
 } from '@/lib/live-compare';
+import {splitLabeledBullet} from '@/lib/monthly-pulse';
 import {liveDiscourseCopy, type HissiyatDimensionId} from '@/lib/live-discourse';
 import {type NlpEngineOption} from '@/lib/nlp-telemetry';
 import type {JourneyScope} from '@/lib/research-journey-scope';
@@ -1003,7 +1004,20 @@ export function LiveCompareResultView({
             <p>{briefRes.brief.summary}</p>
             {briefRes.brief.contrast_bullets.length > 0 && (
               <ul className="cmp-brief-bullets">
-                {briefRes.brief.contrast_bullets.map((b, i) => <li key={i}>{b}</li>)}
+                {briefRes.brief.contrast_bullets.map((b, i) => {
+                  const part = splitLabeledBullet(b);
+                  return (
+                    <li key={i}>
+                      {part.label ? (
+                        <>
+                          <strong className="brief-bullet-label">{part.label}:</strong> {part.body}
+                        </>
+                      ) : (
+                        part.body
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
             <p className="result-chart-note">{briefRes.brief.caveat}</p>

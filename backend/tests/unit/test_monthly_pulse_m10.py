@@ -340,7 +340,7 @@ def test_pulse_stream_ram_only_and_api_endpoints_protocol_v16(monkeypatch):
 
     caps = client.get("/api/v1/local/workspace/capabilities", headers=headers)
     assert caps.status_code == 200
-    assert caps.json()["workspace_protocol"] == "research-workspace-v16"
+    assert caps.json()["workspace_protocol"] == "research-workspace-v17"
 
     board = client.get("/api/v1/local/workspace/pulse?region=TR&period=last30&locale=tr", headers=headers)
     assert board.status_code == 200

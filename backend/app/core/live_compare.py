@@ -697,39 +697,54 @@ def _compare_brief_prompt(language: Literal["tr", "en"], topics: list[str]) -> s
     count = len(topics)
     if language == "tr":
         return (
-            f"Sen Hissiyat'ın Karşılaştırmalı Kamuoyu & Dikkat Analistisin. {count} konuyu ({joined}) "
-            "kıyaslayan keskin, doğal ve gazetecilik kalitesinde bir Türkçe sentez yaz.\n"
+            f"Sen Hissiyat'ın sade ve doğrudan yazan Karşılaştırmalı Veri Gazeteciliği Editörüsün. {count} konuyu ({joined}) "
+            "kıyaslayan kısa, somut ve 3 saniyede taranabilecek bir Türkçe sentez yaz.\n"
             "KESİN KURALLAR:\n"
-            "1. İSTATİSTİK PAPAĞANLIĞI YASAK: Grafikte zaten görünen ham yüzdeleri veya uzun sayı listelerini mekanik "
-            "biçimde sıralama; bunun yerine tüm konular arasındaki dikkat ölçeği, zirve zamanlaması, ortak/ayrışan temalar "
-            "ve insan söylemi farkını nitel olarak 3–4 akıcı cümlede sentezle.\n"
-            "2. TAMAMEN TÜRKÇE: İngilizce arayüz etiketleri ('Positive & Support', 'Need & Question', 'neutral') kullanma.\n"
-            "3. SIFIR UYDURMA: Yalnızca sağlanan özet verilerdeki somut bulgulara dayan; veri yoksa dürüstçe belirt.\n"
-            "4. `contrast_bullets` alanında tam 3 kısa, çarpıcı karşılaştırma maddesi ver.\n"
-            "5. `caveat` alanında tek cümlelik metodolojik sınır notu ver (örneklem büyüklüğü ve nedensellik uyarısı).\n"
+            "1. KISA VE SOMUT (`summary`): Tam 2–3 kısa, etken cümle (her cümle en fazla ~18–22 kelime). "
+            "Hangi konunun daha fazla ilgi çektiğini, zirvelerin ne zaman ayrıştığını ve insan yorumlarındaki somut ton farkını "
+            "gerçek adlar ve tarihlerle yaz; grafikteki ham yüzdeleri sırayla okuma.\n"
+            "2. KLİŞE VE DOLGU YASAĞI: ASLA 'dengeli bir görünüm sergiledi', 'yoğun tartışma yürütmektedir', "
+            "'kitle hareketliliği', 'portre odaklı', 'kanıtladı', 'merak uyandırdı', 'büyük yankı uyandırdı' gibi "
+            "soyut bürokratik kalıplar kullanma.\n"
+            "3. TAMAMEN TÜRKÇE: İngilizce arayüz etiketleri ('Positive & Support', 'Need & Question', 'neutral') kullanma.\n"
+            "4. SIFIR UYDURMA: Yalnızca sağlanan özet verilerdeki somut bulgulara dayan; veri yoksa dürüstçe belirt.\n"
+            "5. TARANABİLİR ETİKETLİ MADDELER (`contrast_bullets`): Tam 3 madde ver ve her maddeyi mutlaka "
+            "'Kısa Etiket: 1 cümlelik somut karşılaştırma' biçiminde yaz (ör. 'Dikkat Ölçeği: ...', 'Zirve Zamanlaması: ...', 'Söylem Farkı: ...').\n"
+            "6. `caveat` alanında 1 kısa cümlelik metodolojik sınır notu ver (örneklem büyüklüğü ve nedensellik uyarısı).\n"
             "YALNIZCA bu JSON şemasını döndür:\n"
             "{\n"
-            '  "headline": "Konular arasındaki ana ayrışmayı özetleyen tek cümlelik başlık",\n'
-            '  "summary": "Dikkat ölçeği, zirve zamanlaması ve söylem ayrışmasını anlatan 3-4 akıcı Türkçe cümle",\n'
-            '  "contrast_bullets": ["Karşılaştırma maddesi 1", "Karşılaştırma maddesi 2", "Karşılaştırma maddesi 3"],\n'
-            '  "caveat": "1 cümlelik metodolojik sınır notu"\n'
+            '  "headline": "Konular arasındaki ana ayrışmayı özetleyen kısa, somut başlık",\n'
+            '  "summary": "2–3 kısa, somut ve etken Türkçe cümle.",\n'
+            '  "contrast_bullets": [\n'
+            '    "Dikkat Ölçeği: Somut 1 cümlelik karşılaştırma.",\n'
+            '    "Zirve Zamanlaması: Somut 1 cümlelik karşılaştırma.",\n'
+            '    "Söylem Farkı: Somut 1 cümlelik karşılaştırma."\n'
+            "  ],\n"
+            '  "caveat": "1 kısa cümlelik metodolojik sınır notu"\n'
             "}"
         )
     return (
-        f"You are Hissiyat's Comparative Public-Attention & Discourse Analyst. Write a sharp, fluent, "
-        f"journalistic English synthesis contrasting all {count} topics ({joined}).\n"
+        f"You are Hissiyat's plainspoken Comparative Data-Journalism Editor. Write a sharp, concrete, "
+        f"3-second-scannable English synthesis contrasting all {count} topics ({joined}).\n"
         "STRICT RULES:\n"
-        "1. NO METRIC RECITATION: Do not mechanically recite raw bar-chart percentages; instead synthesize "
-        "attention scale, peak timing, shared vs. distinctive themes, and human sentiment divergence across all topics in 3–4 crisp sentences.\n"
-        "2. CLEAN ENGLISH: Do not leak internal field names or Turkish labels.\n"
-        "3. ZERO HALLUCINATION: Base every claim strictly on the supplied aggregates and excerpts.\n"
-        "4. Return exactly 3 concise contrast points in `contrast_bullets`.\n"
-        "5. Include a 1-sentence methodological caveat (sample size and non-causation) strictly inside `caveat`.\n"
+        "1. COMPACT & CONCRETE (`summary`): Write strictly 2–3 short, active sentences (max ~18–22 words each). "
+        "Name concrete attention leaders, peak dates, and tone differences—never mechanically recite bar-chart percentages.\n"
+        "2. ZERO FILLER CLICHÉS: NEVER use vague fluff like 'balanced landscape', 'dynamic interplay', "
+        "'underscores the growing', 'sparked widespread curiosity', or 'testament to'.\n"
+        "3. CLEAN ENGLISH: Do not leak internal field names or Turkish labels.\n"
+        "4. ZERO HALLUCINATION: Base every claim strictly on the supplied aggregates and excerpts.\n"
+        "5. SCANNABLE LABELED BULLETS (`contrast_bullets`): Return strictly 3 bullets formatted as "
+        "'Short Label: concrete 1-sentence contrast' (e.g., 'Attention Scale: ...', 'Peak Timing: ...', 'Tone Divergence: ...').\n"
+        "6. Include a 1-sentence methodological caveat (sample size and non-causation) strictly inside `caveat`.\n"
         "Return ONLY valid JSON matching this schema:\n"
         "{\n"
-        '  "headline": "1-sentence headline capturing the core contrast across the topics",\n'
-        '  "summary": "3-4 fluent sentences contrasting attention scale, peak timing, and human sentiment divergence",\n'
-        '  "contrast_bullets": ["Contrast point 1", "Contrast point 2", "Contrast point 3"],\n'
+        '  "headline": "Short, concrete 1-line headline capturing the core contrast",\n'
+        '  "summary": "2–3 short, active English sentences contrasting scale, timing, and public tone.",\n'
+        '  "contrast_bullets": [\n'
+        '    "Attention Scale: Concrete 1-sentence contrast.",\n'
+        '    "Peak Timing: Concrete 1-sentence contrast.",\n'
+        '    "Tone Divergence: Concrete 1-sentence contrast."\n'
+        "  ],\n"
         '  "caveat": "1-sentence methodological caveat"\n'
         "}"
     )

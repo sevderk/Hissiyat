@@ -31,6 +31,48 @@ export const PULSE_REGIONS: readonly PulseRegionOption[] = [
 
 const SHORT_MONTHS_TR = ['', 'Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'] as const;
 const SHORT_MONTHS_EN = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const FULL_MONTHS_TR = ['', 'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'] as const;
+const FULL_MONTHS_EN = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] as const;
+
+export function isAnnualPeriod(period: string): boolean {
+  return /^year-20\d{2}$/.test(period);
+}
+
+export function annualPeriodYear(period: string): string {
+  const match = period.match(/^year-(20\d{2})$/);
+  return match ? match[1] : '2026';
+}
+
+export function formatPulsePeriodOptionLabel(periodId: string, locale: 'tr' | 'en'): string {
+  if (periodId === 'last30') return locale === 'tr' ? 'Son 30 Gün' : 'Last 30 Days';
+  const yr = periodId.match(/^year-(20\d{2})$/);
+  if (yr) return locale === 'tr' ? `${yr[1]} Yılı` : `Year ${yr[1]}`;
+  const ym = periodId.match(/^(20\d{2})-(0[1-9]|1[0-2])$/);
+  if (ym) {
+    const m = Number(ym[2]);
+    return locale === 'tr' ? `${FULL_MONTHS_TR[m]} ${ym[1]}` : `${FULL_MONTHS_EN[m]} ${ym[1]}`;
+  }
+  return periodId;
+}
+
+export function formatPulseMonthShort(monthKey: string | null | undefined, locale: 'tr' | 'en'): string {
+  if (!monthKey || monthKey.length < 7) return '—';
+  const m = Number(monthKey.slice(5, 7));
+  if (!Number.isInteger(m) || m < 1 || m > 12) return monthKey;
+  return locale === 'tr' ? SHORT_MONTHS_TR[m] : SHORT_MONTHS_EN[m];
+}
+
+export function splitLabeledBullet(text: string): {label: string | null; body: string} {
+  const cleaned = text.trim();
+  const colonIdx = cleaned.indexOf(':');
+  if (colonIdx < 2 || colonIdx > 40) return {label: null, body: cleaned};
+  const label = cleaned.slice(0, colonIdx).trim();
+  const body = cleaned.slice(colonIdx + 1).trim();
+  if (!label || !body || /^https?$/i.test(label) || label.includes('.')) {
+    return {label: null, body: cleaned};
+  }
+  return {label, body};
+}
 
 export function formatPulseShortDate(iso: string | null | undefined, locale: 'tr' | 'en'): string {
   if (!iso || iso.length < 10) return '—';
@@ -84,8 +126,25 @@ export function pulseCompareTopicsHref(topics: string[], region: PulseRegionId):
 
 export type PulsePeriodOption = {
   id: string;
+  granularity?: 'monthly' | 'yearly';
   label_tr: string;
   label_en: string;
+};
+
+export type PulseTimelineMonth = {
+  month_key: string;
+  month_num: number;
+  month_short_tr: string;
+  month_short_en: string;
+  month_label_tr: string;
+  month_label_en: string;
+  topic: string;
+  wiki_article: string;
+  views_total: number;
+  category: PulseCategoryId;
+  category_label_tr: string;
+  category_label_en: string;
+  category_color: string;
 };
 
 export type PulseTopicItem = {
@@ -101,15 +160,25 @@ export type PulseTopicItem = {
   summary: string;
   views_total: number;
   peak_date: string;
+  peak_month?: string;
+  peak_month_label_tr?: string;
+  peak_month_label_en?: string;
   peak_views: number;
   surge_ratio: number;
   lift_pct: number;
+  months_active?: number;
+  months_covered?: number;
+  persistence_tier?: 'sustained' | 'multi_month' | 'single_peak';
+  persistence_label_tr?: string;
+  persistence_label_en?: string;
+  signal_mode?: 'dual' | 'wiki_only';
   fusion_score: number;
   trends_peak: number | null;
   trends_avg: number | null;
   trends_delta_pct: number | null;
   trends_sparkline: number[];
   sparkline: number[];
+  sparkline_dates?: string[];
 };
 
 export type PulseCategorySlice = {
@@ -122,6 +191,7 @@ export type PulseCategorySlice = {
 };
 
 export type PulseBoardResponse = {
+  granularity?: 'monthly' | 'yearly';
   region: PulseRegionId;
   region_label_tr: string;
   region_label_en: string;
@@ -135,6 +205,7 @@ export type PulseBoardResponse = {
   start: string;
   end: string;
   available_periods: PulsePeriodOption[];
+  monthly_timeline?: PulseTimelineMonth[];
   topics: PulseTopicItem[];
   headline_stats: {
     top_topic: {
@@ -146,21 +217,52 @@ export type PulseBoardResponse = {
       category: PulseCategoryId;
       category_label_tr: string;
       category_label_en: string;
+      months_active?: number;
+      months_covered?: number;
+    } | null;
+    most_persistent_topic?: {
+      topic: string;
+      months_active: number;
+      months_covered: number;
+      views_total: number;
+      persistence_label_tr: string;
+      persistence_label_en: string;
     } | null;
     fastest_rising: {
       topic: string;
       surge_ratio: number;
       peak_date: string;
+      peak_month_label_tr?: string;
+      peak_month_label_en?: string;
       lift_pct: number;
     } | null;
     total_views: number;
     topic_count: number;
+    months_covered?: number;
+    months_covered_label_tr?: string;
+    months_covered_label_en?: string;
     trends_matched_count?: number;
     category_mix: PulseCategorySlice[];
   };
   trends_enriched: boolean;
   cached: boolean;
   generated_at: string;
+};
+
+export type PulseAnnualBriefResponse = {
+  region: PulseRegionId;
+  period: string;
+  year: number;
+  locale: 'tr' | 'en';
+  headline: string;
+  summary: string;
+  key_arcs: string[];
+  evidence_cards?: PulseEvidenceCard[];
+  caveat: string;
+  ai_status: 'verified' | 'key_missing' | 'provider_error';
+  model_used: string | null;
+  ai_error?: {code: string; detail?: string} | null;
+  cached: boolean;
 };
 
 export type PulseEvidenceCard = {
@@ -234,19 +336,54 @@ export const pulseCopy = {
   tr: {
     navLabel: 'Gündem Nabzı',
     eyebrow: 'AYLIK GÜNDEM NABZI',
+    eyebrowYearly: 'YILLIK GÜNDEM ÖZETİ',
     title: 'Gündem Nabzı',
+    titleYearly: 'Yıllık Gündem Özeti',
     subtitle: 'Dünya genelinde ve ülke bazında ayın en çok okunan başlıklarını, artışların kaynaklı nedenlerini, birlikte yükselen kavramları ve kamuoyu tepkisini inceleyin.',
+    subtitleYearly: '12 aylık Vikipedi okuma eğrileri, ay ay öne çıkan başlıklar, yıl boyu kalıcı kalan gündemler ve kaynaklı yükseliş nedenleriyle yıllık panoramayı inceleyin.',
+    granularityLabel: 'Zaman ölçeği',
+    granularityMonthly: 'Aylık',
+    granularityYearly: 'Yıllık',
     regionLabel: 'Bölge seçimi',
     periodLabel: 'Dönem seçimi',
     viewGrid: 'Izgara Görünümü',
     viewWrapped: 'Özet Slayt Modu',
     loadingBoard: 'Vikipedi okuma sıralaması ve günlük eğriler hazırlanıyor…',
+    loadingYearlyBoard: '12 aylık Vikipedi verileri ve yıllık gündem sıralaması derleniyor…',
     retry: 'Tekrar Dene',
     emptyBoard: 'Bu bölge ve dönem için filtrelenmiş başlık bulunamadı.',
     statTopTopic: '#01 En Çok Okunan',
+    statYearTopTopic: '#01 Yılın En Çok Okunanı',
+    statMostPersistent: 'En Kalıcı Gündem',
     statFastest: 'En Keskin Zirve',
     statCategoryDna: 'Kategori Dağılımı',
     statTotalViews: 'Toplam İzlenen Okuma',
+    monthsActiveOf: '{active}/{total} ay',
+    timelineHeading: 'Ay Ay {year}',
+    timelineSubtitle: 'Her ayın #01 lider başlığı. Aylık ayrıntı görünümüne geçmek için herhangi bir aya tıklayın.',
+    annualBriefHeading: '{year} Yıllık Gündem Sentezi',
+    annualBriefHint: 'Yılın en çok okunan 10 başlığı ve 12 aylık kırılımlardan tek tıkla gazetecilik özeti oluşturun.',
+    annualBriefBtn: 'Yıllık Gündem Sentezi Oluştur',
+    annualBriefLoading: 'Yıllık gündem eksenleri ve kalıcı başlıklar özetleniyor…',
+    annualBriefHide: 'Sentezi Gizle',
+    annualBriefShow: 'Sentezi Göster',
+    annualRankingSubtitle: 'Kartlar yıl boyu toplam Vikipedi okuma hacmi, kalıcılık ve (mevcutsa) Google Trends ilgisine göre sıralanır.',
+    annualSlides: {
+      s1Eyebrow: '01 · YILLIK GENEL BAKIŞ VE KATEGORİ DAĞILIMI',
+      s1Title: '{year} yılının dikkat haritası',
+      s2Eyebrow: '02 · YILIN ZİRVESİ',
+      s2Title: '#01 {topic}',
+      s3Eyebrow: '03 · AY AY LİDERLER',
+      s3Title: '{year} yılının 12 aylık lider başlıkları',
+      s4Eyebrow: '04 · KALICILIK VE EN KESKİN ZİRVE',
+      s4Title: 'Yıl boyu süren ilgi ile ani aylık sıçrama karşılaştırması',
+      s4PersistentLabel: 'En Kalıcı Gündem',
+      s4SurgeLabel: 'En Keskin Aylık Sıçrama',
+      s5Eyebrow: '05 · DERİNLEŞTİR VE KIYASLA',
+      s5Title: '{year} yılının ilk 3 gündemini canlı karşılaştırın',
+      s5Body: 'Tek tıkla Canlı Karşılaştırma ekranına geçip yılın en çok konuşulan başlıklarını yan yana inceleyin.',
+      s5Cta: 'Yılın İlk 3 Başlığını Karşılaştır →',
+    },
     fusionScoreLabel: 'İlgi Skoru',
     fusionScoreTooltip: 'Vikipedi okuma ivmesi (%55) ve Google Trends arama ilgisinin (%45) birleşik sıralama ölçütü',
     dualSignalPill: 'Çift Kaynak · Wiki + Trends',
@@ -312,19 +449,54 @@ export const pulseCopy = {
   en: {
     navLabel: 'Monthly Pulse',
     eyebrow: 'MONTHLY PULSE',
+    eyebrowYearly: 'YEAR IN REVIEW',
     title: 'Monthly Pulse',
+    titleYearly: 'Year in Review',
     subtitle: 'Track top-read topics worldwide or by country, sourced explanations for each spike, co-rising concepts, and public commentary.',
+    subtitleYearly: 'Explore 12-month Wikipedia reading trajectories, month-by-month #1 leaders, sustained year-round topics, and sourced spike catalysts.',
+    granularityLabel: 'Time scale',
+    granularityMonthly: 'Monthly',
+    granularityYearly: 'Yearly',
     regionLabel: 'Region selector',
     periodLabel: 'Period selector',
     viewGrid: 'Studio Grid',
     viewWrapped: 'Summary Deck',
     loadingBoard: 'Loading Wikipedia readership rankings and daily sparklines…',
+    loadingYearlyBoard: 'Aggregating 12-month Wikipedia rankings and annual trajectories…',
     retry: 'Retry',
     emptyBoard: 'No filtered topics were returned for this region and period.',
     statTopTopic: '#01 Most Read',
+    statYearTopTopic: '#01 Most Read of the Year',
+    statMostPersistent: 'Most Persistent Topic',
     statFastest: 'Sharpest Surge',
     statCategoryDna: 'Category Mix',
     statTotalViews: 'Total Tracked Reads',
+    monthsActiveOf: '{active}/{total} mo',
+    timelineHeading: 'Month by Month · {year}',
+    timelineSubtitle: 'The #1 verified topic each month. Click any month to inspect its detailed monthly board.',
+    annualBriefHeading: '{year} Annual Editorial Synthesis',
+    annualBriefHint: 'Generate a concise journalistic overview grounded in the year’s Top 10 topics and 12 monthly leaders.',
+    annualBriefBtn: 'Generate Annual Brief',
+    annualBriefLoading: 'Synthesizing annual themes, sustained topics, and monthly turning points…',
+    annualBriefHide: 'Hide Brief',
+    annualBriefShow: 'Show Brief',
+    annualRankingSubtitle: 'Cards are ordered by full-year Wikipedia readership volume, multi-month persistence, and Google Trends (when available).',
+    annualSlides: {
+      s1Eyebrow: '01 · ANNUAL OVERVIEW & CATEGORY MIX',
+      s1Title: 'Attention mix across {year}',
+      s2Eyebrow: '02 · TOP TOPIC OF THE YEAR',
+      s2Title: '#01 {topic}',
+      s3Eyebrow: '03 · MONTH-BY-MONTH CHAMPIONS',
+      s3Title: 'The 12 monthly leaders of {year}',
+      s4Eyebrow: '04 · STAYING POWER VS. SHARPEST SURGE',
+      s4Title: 'Sustained year-round interest vs. single-month breakout',
+      s4PersistentLabel: 'Most Persistent Topic',
+      s4SurgeLabel: 'Sharpest Monthly Surge',
+      s5Eyebrow: '05 · GO DEEPER & COMPARE',
+      s5Title: 'Compare {year}’s top 3 topics live',
+      s5Body: 'Jump straight into Live Comparison to inspect aligned attention curves, discourse contrasts, and shared vs. unique themes.',
+      s5Cta: 'Compare Year’s Top 3 Live →',
+    },
     fusionScoreLabel: 'Interest Score',
     fusionScoreTooltip: 'Combined ranking signal blending Wikipedia reading momentum (55%) and Google Trends search interest (45%)',
     dualSignalPill: 'Dual Signal · Wiki + Trends',

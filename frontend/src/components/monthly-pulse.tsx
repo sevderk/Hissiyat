@@ -6,12 +6,18 @@ import {Link} from '@/i18n/navigation';
 import {liveDiscourseCopy, type HissiyatDimensionId} from '@/lib/live-discourse';
 import {
   PULSE_REGIONS,
+  annualPeriodYear,
+  formatPulseMonthShort,
+  formatPulsePeriodOptionLabel,
   formatPulseShortDate,
   formatPulseViews,
+  isAnnualPeriod,
   pulseCompareTopicsHref,
   pulseCopy,
   pulseRegionMeta,
   pulseUnified360Href,
+  splitLabeledBullet,
+  type PulseAnnualBriefResponse,
   type PulseBoardResponse,
   type PulseExplainResponse,
   type PulseRegionId,
@@ -26,7 +32,7 @@ function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{([a-zA-Z]+)\}/g, (match, key: string) => values[key] ?? match);
 }
 
-function PulseIcon({kind}: {kind: 'search' | 'chat' | 'slides' | 'shield' | 'lock' | 'spark'}) {
+function PulseIcon({kind}: {kind: 'search' | 'chat' | 'slides' | 'shield' | 'lock' | 'spark' | 'calendar' | 'document'}) {
   const props = {
     width: 14,
     height: 14,
@@ -53,6 +59,12 @@ function PulseIcon({kind}: {kind: 'search' | 'chat' | 'slides' | 'shield' | 'loc
   }
   if (kind === 'spark') {
     return <svg {...props}><path d="M3 17l6-6 4 4 8-8" /><path d="M15 7h6v6" /></svg>;
+  }
+  if (kind === 'calendar') {
+    return <svg {...props}><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>;
+  }
+  if (kind === 'document') {
+    return <svg {...props}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M8 13h8M8 17h6" /></svg>;
   }
   return <svg {...props}><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.35-4.35" /></svg>;
 }
@@ -137,6 +149,8 @@ export function MonthlyPulseStudio() {
 
   const [region, setRegion] = useState<PulseRegionId>(uiLocale === 'tr' ? 'TR' : 'global');
   const [period, setPeriod] = useState<string>('last30');
+  const [lastMonthlyPeriod, setLastMonthlyPeriod] = useState<string>('last30');
+  const [lastYearlyPeriod, setLastYearlyPeriod] = useState<string>('year-2026');
   const [viewMode, setViewMode] = useState<'grid' | 'wrapped'>('grid');
   const [slideIdx, setSlideIdx] = useState<number>(0);
 
@@ -149,6 +163,11 @@ export function MonthlyPulseStudio() {
   const [explainBusyKey, setExplainBusyKey] = useState<string | null>(null);
   const [explainErr, setExplainErr] = useState<Record<string, string>>({});
 
+  const [annualBriefs, setAnnualBriefs] = useState<Record<string, PulseAnnualBriefResponse>>({});
+  const [annualBriefOpen, setAnnualBriefOpen] = useState<boolean>(false);
+  const [annualBriefBusy, setAnnualBriefBusy] = useState<boolean>(false);
+  const [annualBriefErr, setAnnualBriefErr] = useState<string>('');
+
   const [streamTopic, setStreamTopic] = useState<string | null>(null);
   const [streams, setStreams] = useState<Record<string, PulseStreamResponse>>({});
   const [streamBusy, setStreamBusy] = useState<boolean>(false);
@@ -157,6 +176,20 @@ export function MonthlyPulseStudio() {
   const [selectedCompare, setSelectedCompare] = useState<string[]>([]);
   const streamSectionRef = useRef<HTMLElement | null>(null);
 
+  const isYearly = isAnnualPeriod(period);
+  const activeYear = annualPeriodYear(period);
+
+  const selectPeriod = useCallback((nextPeriod: string) => {
+    setPeriod(nextPeriod);
+    if (isAnnualPeriod(nextPeriod)) {
+      setLastYearlyPeriod(nextPeriod);
+    } else {
+      setLastMonthlyPeriod(nextPeriod);
+    }
+    setAnnualBriefOpen(false);
+    setAnnualBriefErr('');
+  }, []);
+
   const loadBoard = useCallback(async (reg: PulseRegionId, per: string, loc: 'tr' | 'en', signal?: AbortSignal) => {
     setBoardBusy(true);
     setBoardErr('');
@@ -164,7 +197,7 @@ export function MonthlyPulseStudio() {
       const qs = new URLSearchParams({region: reg, period: per, locale: loc});
       const res = await workspaceRequest<PulseBoardResponse>(`pulse?${qs.toString()}`, {
         method: 'GET',
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(32000)]) : AbortSignal.timeout(32000),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(36000)]) : AbortSignal.timeout(36000),
       });
       if (!signal?.aborted) {
         setBoard(res);
@@ -276,11 +309,110 @@ export function MonthlyPulseStudio() {
     });
   }
 
+  const annualBriefKey = `${region}:${period}:${uiLocale}`;
+  const activeAnnualBrief = isYearly ? annualBriefs[annualBriefKey] ?? null : null;
+
+  async function handleGenerateAnnualBrief() {
+    if (!isYearly || !board) return;
+    if (activeAnnualBrief) {
+      setAnnualBriefOpen(prev => !prev);
+      return;
+    }
+    setAnnualBriefOpen(true);
+    setAnnualBriefBusy(true);
+    setAnnualBriefErr('');
+    try {
+      const res = await workspaceRequest<PulseAnnualBriefResponse>('pulse/annual-brief', {
+        method: 'POST',
+        data: {
+          region,
+          period,
+          locale: uiLocale,
+          top_topics: board.topics.slice(0, 10).map(t => ({
+            rank: t.rank,
+            topic: t.topic,
+            category: t.category,
+            category_label_tr: t.category_label_tr,
+            category_label_en: t.category_label_en,
+            summary: (t.summary ?? '').slice(0, 180),
+            views_total: t.views_total,
+            months_active: t.months_active ?? 1,
+            months_covered: t.months_covered ?? 12,
+            peak_date: t.peak_date ?? '',
+            peak_month: t.peak_month ?? '',
+            peak_month_label_tr: t.peak_month_label_tr ?? '',
+            peak_month_label_en: t.peak_month_label_en ?? '',
+          })),
+          monthly_timeline: (board.monthly_timeline ?? []).map(m => ({
+            month_key: m.month_key,
+            month_label_tr: m.month_label_tr,
+            month_label_en: m.month_label_en,
+            topic: m.topic,
+            views_total: m.views_total,
+          })),
+        },
+        signal: AbortSignal.timeout(30000),
+      });
+      setAnnualBriefs(prev => ({...prev, [annualBriefKey]: res}));
+    } catch (failure) {
+      setAnnualBriefErr(failure instanceof WorkspaceError ? failure.message : 'backend_unavailable');
+    } finally {
+      setAnnualBriefBusy(false);
+    }
+  }
+
   const topics = useMemo(() => board?.topics ?? [], [board]);
+  const monthlyTimeline = useMemo(() => board?.monthly_timeline ?? [], [board]);
   const top1 = topics[0] ?? null;
   const activeRegionLabel = board ? (uiLocale === 'tr' ? board.region_label_tr : board.region_label_en) : pulseRegionMeta(region).label[uiLocale];
-  const activePeriodLabel = board ? (uiLocale === 'tr' ? board.period_label_tr : board.period_label_en) : (uiLocale === 'tr' ? 'Son 30 Gün' : 'Last 30 Days');
+  const activePeriodLabel = board ? (uiLocale === 'tr' ? board.period_label_tr : board.period_label_en) : formatPulsePeriodOptionLabel(period, uiLocale);
   const activeWikiSource = board ? (uiLocale === 'tr' ? board.wiki_source_label_tr : board.wiki_source_label_en) : '';
+
+  const availablePeriods = useMemo(() => {
+    const raw = board?.available_periods ?? [
+      {id: 'last30', granularity: 'monthly' as const, label_tr: 'Son 30 Gün', label_en: 'Last 30 Days'},
+      {id: 'year-2026', granularity: 'yearly' as const, label_tr: '2026 Yıllık Özet', label_en: 'Year 2026'},
+      {id: 'year-2025', granularity: 'yearly' as const, label_tr: '2025 Yılı', label_en: 'Year 2025'},
+    ];
+    return raw.map(p => ({
+      ...p,
+      granularity: p.granularity ?? (isAnnualPeriod(p.id) ? 'yearly' : 'monthly'),
+    }));
+  }, [board]);
+
+  const monthlyPeriods = useMemo(() => {
+    const base = availablePeriods.filter(p => p.granularity === 'monthly');
+    if (!isYearly && !base.some(p => p.id === period)) {
+      return [
+        ...base,
+        {
+          id: period,
+          granularity: 'monthly' as const,
+          label_tr: formatPulsePeriodOptionLabel(period, 'tr'),
+          label_en: formatPulsePeriodOptionLabel(period, 'en'),
+        },
+      ];
+    }
+    return base;
+  }, [availablePeriods, isYearly, period]);
+
+  const yearlyPeriods = useMemo(
+    () => availablePeriods.filter(p => p.granularity === 'yearly'),
+    [availablePeriods],
+  );
+
+  const visiblePeriods = isYearly ? yearlyPeriods : monthlyPeriods;
+
+  const switchGranularity = (target: 'monthly' | 'yearly') => {
+    if (target === 'yearly') {
+      if (isYearly) return;
+      const fallback = yearlyPeriods[0]?.id ?? 'year-2026';
+      selectPeriod(yearlyPeriods.some(p => p.id === lastYearlyPeriod) ? lastYearlyPeriod : fallback);
+    } else {
+      if (!isYearly) return;
+      selectPeriod(lastMonthlyPeriod || 'last30');
+    }
+  };
 
   const streamLang = pulseRegionMeta(region).defaultLang;
   const activeStreamData = streamTopic ? streams[`${streamLang}:${uiLocale}:${streamTopic}`] ?? null : null;
@@ -389,10 +521,10 @@ export function MonthlyPulseStudio() {
 
   return (
     <div className="pulse-studio-shell" data-testid="monthly-pulse-studio">
-      {/* Wrapped / Rewind Hero Banner */}
+      {/* Editorial Pulse Hero Banner */}
       <header className="pulse-hero">
         <div className="pulse-hero-top">
-          <p className="obs-eyebrow">{copy.eyebrow}</p>
+          <p className="obs-eyebrow">{isYearly ? copy.eyebrowYearly : copy.eyebrow}</p>
           <div className="pulse-hero-badges">
             {board?.trends_enriched && (
               <span className="pulse-dual-badge" data-testid="pulse-dual-source-badge">
@@ -403,11 +535,14 @@ export function MonthlyPulseStudio() {
           </div>
         </div>
         <h1>
-          {activePeriodLabel} {copy.title} · <span className="pulse-hero-accent">{activeRegionLabel}</span>
+          {isYearly
+            ? `${activeYear} ${copy.titleYearly}`
+            : `${activePeriodLabel} ${copy.title}`}{' '}
+          · <span className="pulse-hero-accent">{activeRegionLabel}</span>
         </h1>
-        <p className="pulse-hero-sub">{copy.subtitle}</p>
+        <p className="pulse-hero-sub">{isYearly ? copy.subtitleYearly : copy.subtitle}</p>
 
-        {/* Controls Bar: Regions + Periods + Grid/Wrapped View Toggle */}
+        {/* Controls Bar: Regions + Granularity + Periods + Grid/Wrapped View Toggle */}
         <div className="pulse-controls-bar">
           <div className="pulse-pill-row" role="group" aria-label={copy.regionLabel}>
             {PULSE_REGIONS.map(opt => (
@@ -416,7 +551,7 @@ export function MonthlyPulseStudio() {
                 type="button"
                 className={region === opt.id ? 'history-pill is-active' : 'history-pill'}
                 aria-pressed={region === opt.id}
-                onClick={() => setRegion(opt.id)}
+                onClick={() => {setRegion(opt.id); setAnnualBriefOpen(false); setAnnualBriefErr('');}}
               >
                 <span className="pulse-iso-tag" aria-hidden="true">{opt.isoCode}</span> {opt.label[uiLocale]}
               </button>
@@ -424,14 +559,33 @@ export function MonthlyPulseStudio() {
           </div>
 
           <div className="pulse-controls-right">
+            <div className="pulse-granularity-seg" role="group" aria-label={copy.granularityLabel} data-testid="pulse-granularity-switch">
+              <button
+                type="button"
+                className={!isYearly ? 'pulse-seg-btn is-active' : 'pulse-seg-btn'}
+                aria-pressed={!isYearly}
+                onClick={() => switchGranularity('monthly')}
+              >
+                {copy.granularityMonthly}
+              </button>
+              <button
+                type="button"
+                className={isYearly ? 'pulse-seg-btn is-active' : 'pulse-seg-btn'}
+                aria-pressed={isYearly}
+                onClick={() => switchGranularity('yearly')}
+              >
+                {copy.granularityYearly}
+              </button>
+            </div>
+
             <div className="pulse-pill-row" role="group" aria-label={copy.periodLabel}>
-              {(board?.available_periods ?? [{id: 'last30', label_tr: 'Son 30 Gün', label_en: 'Last 30 Days'}]).map(p => (
+              {visiblePeriods.map(p => (
                 <button
                   key={p.id}
                   type="button"
                   className={period === p.id ? 'history-pill is-active' : 'history-pill'}
                   aria-pressed={period === p.id}
-                  onClick={() => setPeriod(p.id)}
+                  onClick={() => selectPeriod(p.id)}
                 >
                   {uiLocale === 'tr' ? p.label_tr : p.label_en}
                 </button>
@@ -465,7 +619,7 @@ export function MonthlyPulseStudio() {
       {boardBusy && (
         <div className="product-result-card pulse-loading-card" role="status">
           <span className="event-analyst-pulse" aria-hidden="true" />
-          <span>{copy.loadingBoard}</span>
+          <span>{isYearly ? copy.loadingYearlyBoard : copy.loadingBoard}</span>
         </div>
       )}
 
@@ -486,15 +640,21 @@ export function MonthlyPulseStudio() {
 
       {!boardBusy && !boardErr && board && topics.length > 0 && (
         <>
-          {/* Wrapped Highlights Strip */}
-          <section className="pulse-highlights-grid" aria-label="Wrapped Highlights">
+          {/* Highlights Strip (Monthly or Annual) */}
+          <section className="pulse-highlights-grid" aria-label="Highlights">
             <div className="pulse-highlight-card is-top">
-              <span className="pulse-hl-label">{copy.statTopTopic}</span>
+              <span className="pulse-hl-label">{isYearly ? copy.statYearTopTopic : copy.statTopTopic}</span>
               <strong className="pulse-hl-value">{board.headline_stats.top_topic?.topic ?? '—'}</strong>
               <small className="pulse-hl-meta" title={copy.fusionScoreTooltip}>
                 {board.headline_stats.top_topic
                   ? [
                       `${copy.wikiLabel} ${formatPulseViews(board.headline_stats.top_topic.views_total, uiLocale)}`,
+                      isYearly && board.headline_stats.top_topic.months_active
+                        ? fill(copy.monthsActiveOf, {
+                            active: String(board.headline_stats.top_topic.months_active),
+                            total: String(board.headline_stats.top_topic.months_covered ?? 12),
+                          })
+                        : null,
                       board.headline_stats.top_topic.trends_peak
                         ? `${copy.trendsLabel} ${Math.round(board.headline_stats.top_topic.trends_peak)}`
                         : null,
@@ -503,15 +663,31 @@ export function MonthlyPulseStudio() {
               </small>
             </div>
 
-            <div className="pulse-highlight-card is-surge">
-              <span className="pulse-hl-label">{copy.statFastest}</span>
-              <strong className="pulse-hl-value">{board.headline_stats.fastest_rising?.topic ?? '—'}</strong>
-              <small className="pulse-hl-meta">
-                {board.headline_stats.fastest_rising
-                  ? `${board.headline_stats.fastest_rising.surge_ratio}× · ${formatPulseShortDate(board.headline_stats.fastest_rising.peak_date, uiLocale)}`
-                  : '—'}
-              </small>
-            </div>
+            {isYearly && board.headline_stats.most_persistent_topic ? (
+              <div className="pulse-highlight-card is-surge">
+                <span className="pulse-hl-label">{copy.statMostPersistent}</span>
+                <strong className="pulse-hl-value">{board.headline_stats.most_persistent_topic.topic}</strong>
+                <small className="pulse-hl-meta">
+                  {fill(copy.monthsActiveOf, {
+                    active: String(board.headline_stats.most_persistent_topic.months_active),
+                    total: String(board.headline_stats.most_persistent_topic.months_covered),
+                  })}{' '}
+                  · {uiLocale === 'tr'
+                    ? board.headline_stats.most_persistent_topic.persistence_label_tr
+                    : board.headline_stats.most_persistent_topic.persistence_label_en}
+                </small>
+              </div>
+            ) : (
+              <div className="pulse-highlight-card is-surge">
+                <span className="pulse-hl-label">{copy.statFastest}</span>
+                <strong className="pulse-hl-value">{board.headline_stats.fastest_rising?.topic ?? '—'}</strong>
+                <small className="pulse-hl-meta">
+                  {board.headline_stats.fastest_rising
+                    ? `${board.headline_stats.fastest_rising.surge_ratio}× · ${formatPulseShortDate(board.headline_stats.fastest_rising.peak_date, uiLocale)}`
+                    : '—'}
+                </small>
+              </div>
+            )}
 
             <div className="pulse-highlight-card is-dna">
               <span className="pulse-hl-label">{copy.statCategoryDna}</span>
@@ -538,10 +714,136 @@ export function MonthlyPulseStudio() {
               <span className="pulse-hl-label">{copy.statTotalViews}</span>
               <strong className="pulse-hl-value">{formatPulseViews(board.headline_stats.total_views, uiLocale)}</strong>
               <small className="pulse-hl-meta">
-                {board.start} – {board.end} · Top {board.headline_stats.topic_count}
+                {isYearly && (board.headline_stats.months_covered_label_tr || board.headline_stats.months_covered_label_en)
+                  ? `${uiLocale === 'tr' ? board.headline_stats.months_covered_label_tr : board.headline_stats.months_covered_label_en} · Top ${board.headline_stats.topic_count}`
+                  : `${board.start} – ${board.end} · Top ${board.headline_stats.topic_count}`}
               </small>
             </div>
           </section>
+
+          {/* Interactive Month-by-Month 12-Month Timeline Strip (Yearly Mode) */}
+          {isYearly && monthlyTimeline.length > 0 && viewMode === 'grid' && (
+            <section className="product-result-card pulse-timeline-section" data-testid="pulse-monthly-timeline">
+              <div className="pulse-timeline-head">
+                <div>
+                  <h2 className="pulse-icon-label">
+                    <PulseIcon kind="calendar" /> {fill(copy.timelineHeading, {year: activeYear})}
+                  </h2>
+                  <p className="result-chart-note">{copy.timelineSubtitle}</p>
+                </div>
+              </div>
+              <div className="pulse-timeline-grid">
+                {monthlyTimeline.map(item => (
+                  <button
+                    key={item.month_key}
+                    type="button"
+                    className="pulse-timeline-card"
+                    data-testid={`pulse-timeline-${item.month_key}`}
+                    onClick={() => selectPeriod(item.month_key)}
+                    title={`${uiLocale === 'tr' ? item.month_label_tr : item.month_label_en} · ${item.topic}`}
+                  >
+                    <div className="pulse-timeline-top">
+                      <span className="pulse-timeline-month">
+                        {uiLocale === 'tr' ? item.month_short_tr : item.month_short_en}
+                      </span>
+                      <i className="obs-dot" style={{background: item.category_color}} aria-hidden="true" />
+                    </div>
+                    <strong className="pulse-timeline-topic">{item.topic}</strong>
+                    <small className="pulse-timeline-views">
+                      {formatPulseViews(item.views_total, uiLocale)} {copy.viewsUnit}
+                    </small>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* On-Demand Annual Editorial Synthesis Bar (Yearly Mode) */}
+          {isYearly && viewMode === 'grid' && (
+            <section className="product-result-card pulse-annual-brief-bar" data-testid="pulse-annual-brief">
+              <div className="pulse-annual-brief-head">
+                <div>
+                  <h2 className="pulse-icon-label">
+                    <PulseIcon kind="document" /> {fill(copy.annualBriefHeading, {year: activeYear})}
+                  </h2>
+                  <p className="result-chart-note">{copy.annualBriefHint}</p>
+                </div>
+                <button
+                  type="button"
+                  className={activeAnnualBrief && annualBriefOpen ? 'product-secondary' : 'entry-action'}
+                  disabled={annualBriefBusy}
+                  onClick={() => void handleGenerateAnnualBrief()}
+                  data-testid="pulse-annual-brief-btn"
+                >
+                  {annualBriefBusy
+                    ? copy.annualBriefLoading
+                    : activeAnnualBrief
+                      ? (annualBriefOpen ? copy.annualBriefHide : copy.annualBriefShow)
+                      : copy.annualBriefBtn}
+                </button>
+              </div>
+              {annualBriefBusy && (
+                <p className="event-analyst-status" role="status">
+                  <span className="event-analyst-pulse" aria-hidden="true" />
+                  <span>{copy.annualBriefLoading}</span>
+                </p>
+              )}
+              {annualBriefErr && (
+                <p className="study-error" role="alert">{workspaceMessage(workspaceCopy[uiLocale], annualBriefErr)}</p>
+              )}
+              {annualBriefOpen && activeAnnualBrief && !annualBriefBusy && (
+                <div className="pulse-annual-brief-body" data-testid="pulse-annual-brief-content">
+                  <div className="pulse-collective-head">
+                    <h3 className="pulse-collective-headline">{activeAnnualBrief.headline}</h3>
+                    {activeAnnualBrief.ai_status === 'verified' && activeAnnualBrief.model_used && (
+                      <span className="pulse-ai-chip">{activeAnnualBrief.model_used}</span>
+                    )}
+                  </div>
+                  <p className="pulse-collective-summary">{activeAnnualBrief.summary}</p>
+                  {activeAnnualBrief.key_arcs.length > 0 && (
+                    <ul className="pulse-collective-tensions">
+                      {activeAnnualBrief.key_arcs.map((arc, idx) => {
+                        const part = splitLabeledBullet(arc);
+                        return (
+                          <li key={idx}>
+                            {part.label ? (
+                              <>
+                                <strong className="brief-bullet-label">{part.label}:</strong> {part.body}
+                              </>
+                            ) : (
+                              part.body
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  {(activeAnnualBrief.evidence_cards?.length ?? 0) > 0 && (
+                    <div className="pulse-evidence-block" data-testid="pulse-annual-brief-evidence">
+                      <span className="pulse-sub-label">{copy.evidenceHeading}:</span>
+                      <div className="pulse-evidence-chips">
+                        {(activeAnnualBrief.evidence_cards ?? []).map(ev => (
+                          <a
+                            key={ev.id}
+                            href={ev.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="pulse-evidence-chip"
+                            title={`${ev.title} (${ev.publisher})`}
+                          >
+                            <strong>[{ev.id}]</strong>
+                            <span>{ev.publisher}</span>
+                            <small>{formatPulseShortDate(ev.published_date, uiLocale)}</small>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <p className="pulse-caveat-note">ⓘ {activeAnnualBrief.caveat}</p>
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Interactive Wrapped Story / Rewind Deck Mode */}
           {viewMode === 'wrapped' && (
@@ -563,8 +865,12 @@ export function MonthlyPulseStudio() {
               <div className="pulse-story-stage">
                 {slideIdx === 0 && (
                   <div className="pulse-slide">
-                    <p className="obs-eyebrow">{copy.wrappedSlides.s1Eyebrow}</p>
-                    <h2>{fill(copy.wrappedSlides.s1Title, {period: activePeriodLabel})}</h2>
+                    <p className="obs-eyebrow">{isYearly ? copy.annualSlides.s1Eyebrow : copy.wrappedSlides.s1Eyebrow}</p>
+                    <h2>
+                      {isYearly
+                        ? fill(copy.annualSlides.s1Title, {year: activeYear})
+                        : fill(copy.wrappedSlides.s1Title, {period: activePeriodLabel})}
+                    </h2>
                     <div className="pulse-dna-bar is-tall">
                       {board.headline_stats.category_mix.map(slice => (
                         <span key={slice.id} style={{width: `${slice.share_percent}%`, background: slice.color}} />
@@ -584,8 +890,8 @@ export function MonthlyPulseStudio() {
 
                 {slideIdx === 1 && top1 && (
                   <div className="pulse-slide">
-                    <p className="obs-eyebrow">{copy.wrappedSlides.s2Eyebrow}</p>
-                    <h2>{fill(copy.wrappedSlides.s2Title, {topic: top1.topic})}</h2>
+                    <p className="obs-eyebrow">{isYearly ? copy.annualSlides.s2Eyebrow : copy.wrappedSlides.s2Eyebrow}</p>
+                    <h2>{fill(isYearly ? copy.annualSlides.s2Title : copy.wrappedSlides.s2Title, {topic: top1.topic})}</h2>
                     <p className="pulse-slide-summary">{top1.summary}</p>
                     <PulseSparkline values={top1.sparkline} trendsValues={top1.trends_sparkline} color={top1.category_color} large />
                     <div className="pulse-slide-stats">
@@ -595,6 +901,15 @@ export function MonthlyPulseStudio() {
                       >
                         {top1.trends_peak !== null ? copy.dualSignalPill : copy.wikiSurgePill}
                       </span>
+                      {isYearly && top1.months_active && (
+                        <span className="pulse-persistence-pill">
+                          {fill(copy.monthsActiveOf, {
+                            active: String(top1.months_active),
+                            total: String(top1.months_covered ?? 12),
+                          })}{' '}
+                          · {uiLocale === 'tr' ? top1.persistence_label_tr : top1.persistence_label_en}
+                        </span>
+                      )}
                       <span><strong>{copy.wikiLabel} {formatPulseViews(top1.views_total, uiLocale)}</strong> {copy.viewsUnit}</span>
                       {top1.trends_peak !== null && (
                         <span className="pulse-trends-delta">
@@ -604,7 +919,15 @@ export function MonthlyPulseStudio() {
                             : ''}
                         </span>
                       )}
-                      <span>· {copy.peakLabel}: <strong>{formatPulseShortDate(top1.peak_date, uiLocale)}</strong> ({top1.surge_ratio}×)</span>
+                      <span>
+                        · {copy.peakLabel}:{' '}
+                        <strong>
+                          {isYearly && (top1.peak_month_label_tr || top1.peak_month_label_en)
+                            ? (uiLocale === 'tr' ? top1.peak_month_label_tr : top1.peak_month_label_en)
+                            : formatPulseShortDate(top1.peak_date, uiLocale)}
+                        </strong>{' '}
+                        ({top1.surge_ratio}×)
+                      </span>
                     </div>
                     <div className="product-actions">
                       <button type="button" className="entry-action" onClick={() => void toggleExplain(top1)}>
@@ -620,83 +943,154 @@ export function MonthlyPulseStudio() {
 
                 {slideIdx === 2 && (
                   <div className="pulse-slide">
-                    <p className="obs-eyebrow">{copy.wrappedSlides.s3Eyebrow}</p>
-                    <h2>{copy.wrappedSlides.s3Title}</h2>
-                    <div className="pulse-podium-grid">
-                      {topics.slice(1, 4).map(item => (
-                        <div key={item.topic} className="pulse-podium-card">
-                          <span className="pulse-rank-badge">#{String(item.rank).padStart(2, '0')}</span>
-                          <h3>{item.topic}</h3>
-                          <p>{item.summary}</p>
-                          <PulseSparkline values={item.sparkline} color={item.category_color} />
-                          <small>
-                            {formatPulseViews(item.views_total, uiLocale)} {copy.viewsUnit} · {item.surge_ratio}×
-                          </small>
+                    {isYearly && monthlyTimeline.length > 0 ? (
+                      <>
+                        <p className="obs-eyebrow">{copy.annualSlides.s3Eyebrow}</p>
+                        <h2>{fill(copy.annualSlides.s3Title, {year: activeYear})}</h2>
+                        <div className="pulse-deck-champions-grid">
+                          {monthlyTimeline.map(item => (
+                            <button
+                              key={item.month_key}
+                              type="button"
+                              className="pulse-timeline-card"
+                              onClick={() => {setViewMode('grid'); selectPeriod(item.month_key);}}
+                            >
+                              <div className="pulse-timeline-top">
+                                <span className="pulse-timeline-month">
+                                  {uiLocale === 'tr' ? item.month_short_tr : item.month_short_en}
+                                </span>
+                                <i className="obs-dot" style={{background: item.category_color}} aria-hidden="true" />
+                              </div>
+                              <strong className="pulse-timeline-topic">{item.topic}</strong>
+                              <small className="pulse-timeline-views">
+                                {formatPulseViews(item.views_total, uiLocale)} {copy.viewsUnit}
+                              </small>
+                            </button>
+                          ))}
                         </div>
-                      ))}
-                    </div>
+                      </>
+                    ) : (
+                      <>
+                        <p className="obs-eyebrow">{copy.wrappedSlides.s3Eyebrow}</p>
+                        <h2>{copy.wrappedSlides.s3Title}</h2>
+                        <div className="pulse-podium-grid">
+                          {topics.slice(1, 4).map(item => (
+                            <div key={item.topic} className="pulse-podium-card">
+                              <span className="pulse-rank-badge">#{String(item.rank).padStart(2, '0')}</span>
+                              <h3>{item.topic}</h3>
+                              <p>{item.summary}</p>
+                              <PulseSparkline values={item.sparkline} color={item.category_color} />
+                              <small>
+                                {formatPulseViews(item.views_total, uiLocale)} {copy.viewsUnit} · {item.surge_ratio}×
+                              </small>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 
                 {slideIdx === 3 && top1 && (
                   <div className="pulse-slide">
-                    <p className="obs-eyebrow">{copy.wrappedSlides.s4Eyebrow}</p>
-                    <h2>{fill(copy.wrappedSlides.s4Title, {rank: '01', topic: top1.topic})}</h2>
-                    <p className="result-chart-note">{copy.streamIdleHint}</p>
-                    <div className="product-actions">
-                      <button
-                        type="button"
-                        className="entry-action"
-                        disabled={streamBusy}
-                        onClick={() => void loadStreamForTopic(top1.topic, false)}
-                      >
-                        {streamBusy ? copy.streamLoading : copy.streamLoadBtn}
-                      </button>
-                    </div>
-                    {activeStreamData?.collective_summary && (
-                      <div className="pulse-collective-card">
-                        <div className="pulse-collective-head">
-                          <strong className="pulse-icon-label"><PulseIcon kind="chat" /> {copy.collectiveHeading}</strong>
-                          {activeStreamData.collective_summary.model_used && (
-                            <span className="pulse-ai-chip">{activeStreamData.collective_summary.model_used}</span>
+                    {isYearly ? (
+                      <>
+                        <p className="obs-eyebrow">{copy.annualSlides.s4Eyebrow}</p>
+                        <h2>{copy.annualSlides.s4Title}</h2>
+                        <div className="pulse-annual-contrast-grid">
+                          {board.headline_stats.most_persistent_topic && (
+                            <div className="pulse-podium-card">
+                              <span className="pulse-persistence-pill">{copy.annualSlides.s4PersistentLabel}</span>
+                              <h3>{board.headline_stats.most_persistent_topic.topic}</h3>
+                              <p className="pulse-slide-summary">
+                                {fill(copy.monthsActiveOf, {
+                                  active: String(board.headline_stats.most_persistent_topic.months_active),
+                                  total: String(board.headline_stats.most_persistent_topic.months_covered),
+                                })}{' '}
+                                · {uiLocale === 'tr'
+                                  ? board.headline_stats.most_persistent_topic.persistence_label_tr
+                                  : board.headline_stats.most_persistent_topic.persistence_label_en}
+                              </p>
+                              <small>
+                                {formatPulseViews(board.headline_stats.most_persistent_topic.views_total, uiLocale)} {copy.viewsUnit}
+                              </small>
+                            </div>
+                          )}
+                          {board.headline_stats.fastest_rising && (
+                            <div className="pulse-podium-card">
+                              <span className="pulse-signal-pill is-wiki">{copy.annualSlides.s4SurgeLabel}</span>
+                              <h3>{board.headline_stats.fastest_rising.topic}</h3>
+                              <p className="pulse-slide-summary">
+                                {board.headline_stats.fastest_rising.surge_ratio}× ·{' '}
+                                {uiLocale === 'tr'
+                                  ? (board.headline_stats.fastest_rising.peak_month_label_tr ?? formatPulseShortDate(board.headline_stats.fastest_rising.peak_date, 'tr'))
+                                  : (board.headline_stats.fastest_rising.peak_month_label_en ?? formatPulseShortDate(board.headline_stats.fastest_rising.peak_date, 'en'))}
+                              </p>
+                            </div>
                           )}
                         </div>
-                        <p className="pulse-collective-summary">{activeStreamData.collective_summary.summary}</p>
-                      </div>
-                    )}
-                    {activeStreamData && activeStreamData.excerpts.length > 0 && (
-                      <ul className="discourse-excerpt-list pulse-slide-excerpts">
-                        {activeStreamData.excerpts.slice(0, 3).map(ex => (
-                          <li key={ex.id} className="discourse-excerpt-card">
-                            <div className="discourse-excerpt-meta">
-                              <span className="discourse-source-tag">{dCopy.sourceNames[ex.source] ?? ex.source}</span>
-                              <span className="discourse-excerpt-date">{formatPulseShortDate(ex.published_at, uiLocale)}</span>
-                              {ex.dimensions.map(dim => (
-                                <span key={dim} className={`hissiyat-pill is-${dim}`}>
-                                  {dCopy.dimensions[dim]?.label ?? dim}
-                                </span>
-                              ))}
+                      </>
+                    ) : (
+                      <>
+                        <p className="obs-eyebrow">{copy.wrappedSlides.s4Eyebrow}</p>
+                        <h2>{fill(copy.wrappedSlides.s4Title, {rank: '01', topic: top1.topic})}</h2>
+                        <p className="result-chart-note">{copy.streamIdleHint}</p>
+                        <div className="product-actions">
+                          <button
+                            type="button"
+                            className="entry-action"
+                            disabled={streamBusy}
+                            onClick={() => void loadStreamForTopic(top1.topic, false)}
+                          >
+                            {streamBusy ? copy.streamLoading : copy.streamLoadBtn}
+                          </button>
+                        </div>
+                        {activeStreamData?.collective_summary && (
+                          <div className="pulse-collective-card">
+                            <div className="pulse-collective-head">
+                              <strong className="pulse-icon-label"><PulseIcon kind="chat" /> {copy.collectiveHeading}</strong>
+                              {activeStreamData.collective_summary.model_used && (
+                                <span className="pulse-ai-chip">{activeStreamData.collective_summary.model_used}</span>
+                              )}
                             </div>
-                            <p className="discourse-excerpt-body">{ex.excerpt}</p>
-                          </li>
-                        ))}
-                      </ul>
+                            <p className="pulse-collective-summary">{activeStreamData.collective_summary.summary}</p>
+                          </div>
+                        )}
+                        {activeStreamData && activeStreamData.excerpts.length > 0 && (
+                          <ul className="discourse-excerpt-list pulse-slide-excerpts">
+                            {activeStreamData.excerpts.slice(0, 3).map(ex => (
+                              <li key={ex.id} className="discourse-excerpt-card">
+                                <div className="discourse-excerpt-meta">
+                                  <span className="discourse-source-tag">{dCopy.sourceNames[ex.source] ?? ex.source}</span>
+                                  <span className="discourse-excerpt-date">{formatPulseShortDate(ex.published_at, uiLocale)}</span>
+                                  {ex.dimensions.map(dim => (
+                                    <span key={dim} className={`hissiyat-pill is-${dim}`}>
+                                      {dCopy.dimensions[dim]?.label ?? dim}
+                                    </span>
+                                  ))}
+                                </div>
+                                <p className="discourse-excerpt-body">{ex.excerpt}</p>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
 
                 {slideIdx === 4 && (
                   <div className="pulse-slide is-cta">
-                    <p className="obs-eyebrow">{copy.wrappedSlides.s5Eyebrow}</p>
-                    <h2>{copy.wrappedSlides.s5Title}</h2>
-                    <p className="pulse-slide-summary">{copy.wrappedSlides.s5Body}</p>
+                    <p className="obs-eyebrow">{isYearly ? copy.annualSlides.s5Eyebrow : copy.wrappedSlides.s5Eyebrow}</p>
+                    <h2>{isYearly ? fill(copy.annualSlides.s5Title, {year: activeYear}) : copy.wrappedSlides.s5Title}</h2>
+                    <p className="pulse-slide-summary">{isYearly ? copy.annualSlides.s5Body : copy.wrappedSlides.s5Body}</p>
                     {topics.length >= 2 && (
                       <div className="product-actions">
                         <Link
                           className="entry-action"
                           href={pulseCompareTopicsHref(topics.slice(0, Math.min(3, topics.length)).map(t => t.topic), region)}
                         >
-                          {copy.wrappedSlides.s5Cta}
+                          {isYearly ? copy.annualSlides.s5Cta : copy.wrappedSlides.s5Cta}
                         </Link>
                         <button type="button" className="product-secondary" onClick={() => setViewMode('grid')}>
                           {copy.viewGrid}
@@ -734,12 +1128,21 @@ export function MonthlyPulseStudio() {
           {/* Studio Grid of Ranked Topic Cards */}
           {viewMode === 'grid' && (
             <>
-              <p className="pulse-grid-subtitle" data-testid="pulse-ranking-note">{copy.rankingSubtitle}</p>
-              <section className="pulse-topic-grid" aria-label={copy.title} data-testid="pulse-topic-grid">
+              <p className="pulse-grid-subtitle" data-testid="pulse-ranking-note">
+                {isYearly ? copy.annualRankingSubtitle : copy.rankingSubtitle}
+              </p>
+              <section className="pulse-topic-grid" aria-label={isYearly ? copy.titleYearly : copy.title} data-testid="pulse-topic-grid">
               {topics.map(item => {
                 const isOpen = openExplainTopic === item.topic;
                 const isPicked = selectedCompare.includes(item.topic);
                 const catLabel = uiLocale === 'tr' ? item.category_label_tr : item.category_label_en;
+                const peakDisplay = isYearly && (item.peak_month_label_tr || item.peak_month_label_en)
+                  ? (uiLocale === 'tr' ? item.peak_month_label_tr : item.peak_month_label_en)
+                  : formatPulseShortDate(item.peak_date, uiLocale);
+                const sparkDates = item.sparkline_dates ?? [];
+                const axisStart = sparkDates.length >= 3 ? formatPulseMonthShort(sparkDates[0], uiLocale) : null;
+                const axisMid = sparkDates.length >= 3 ? formatPulseMonthShort(sparkDates[Math.floor(sparkDates.length / 2)], uiLocale) : null;
+                const axisEnd = sparkDates.length >= 3 ? formatPulseMonthShort(sparkDates[sparkDates.length - 1], uiLocale) : null;
 
                 return (
                   <article
@@ -771,6 +1174,17 @@ export function MonthlyPulseStudio() {
                     </div>
 
                     <h2 className="pulse-card-title">{item.topic}</h2>
+                    {isYearly && item.months_active && (
+                      <div className="pulse-card-persistence-row">
+                        <span className={`pulse-persistence-pill is-${item.persistence_tier ?? 'multi_month'}`}>
+                          {fill(copy.monthsActiveOf, {
+                            active: String(item.months_active),
+                            total: String(item.months_covered ?? 12),
+                          })}{' '}
+                          · {uiLocale === 'tr' ? item.persistence_label_tr : item.persistence_label_en}
+                        </span>
+                      </div>
+                    )}
                     <p className="pulse-card-summary">{item.summary}</p>
 
                     <div className="pulse-card-visual">
@@ -780,6 +1194,13 @@ export function MonthlyPulseStudio() {
                           trendsValues={item.trends_sparkline}
                           color={item.category_color}
                         />
+                        {isYearly && axisStart && axisMid && axisEnd && (
+                          <span className="pulse-spark-axis" aria-hidden="true">
+                            <span>{axisStart}</span>
+                            <span>{axisMid}</span>
+                            <span>{axisEnd}</span>
+                          </span>
+                        )}
                         {item.trends_sparkline && item.trends_sparkline.length >= 2 && (
                           <span className="pulse-spark-legend" aria-hidden="true">
                             <span><i style={{background: item.category_color}} />{copy.wikiLabel}</span>
@@ -792,7 +1213,7 @@ export function MonthlyPulseStudio() {
                           {copy.wikiLabel} {formatPulseViews(item.views_total, uiLocale)}
                         </strong>
                         <span>
-                          {copy.peakLabel}: {formatPulseShortDate(item.peak_date, uiLocale)} · {item.surge_ratio}×
+                          {copy.peakLabel}: {peakDisplay} · {item.surge_ratio}×
                         </span>
                         {item.trends_peak !== null ? (
                           <span className="pulse-trends-delta">
@@ -907,9 +1328,20 @@ export function MonthlyPulseStudio() {
                     <p className="pulse-collective-summary">{activeStreamData.collective_summary.summary}</p>
                     {activeStreamData.collective_summary.key_tensions.length > 0 && (
                       <ul className="pulse-collective-tensions">
-                        {activeStreamData.collective_summary.key_tensions.map((item, idx) => (
-                          <li key={idx}>{item}</li>
-                        ))}
+                        {activeStreamData.collective_summary.key_tensions.map((item, idx) => {
+                          const part = splitLabeledBullet(item);
+                          return (
+                            <li key={idx}>
+                              {part.label ? (
+                                <>
+                                  <strong className="brief-bullet-label">{part.label}:</strong> {part.body}
+                                </>
+                              ) : (
+                                part.body
+                              )}
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                     <p className="pulse-caveat-note">ⓘ {activeStreamData.collective_summary.caveat}</p>

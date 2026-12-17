@@ -69,7 +69,7 @@ def get_cached_gemini_model(api_key: SecretStr | None, requested_model: str = DE
 
 
 def filter_and_rank_gemini_models(models_payload: list[dict]) -> list[str]:
-    """Filter ListModels entries to standard text generateContent models and rank flash-lite/flash newest stable first."""
+    """Filter ListModels entries to standard text generateContent models and rank newest stable Flash before Flash-Lite."""
     eligible: list[str] = []
     seen: set[str] = set()
     for item in models_payload:
@@ -96,8 +96,9 @@ def filter_and_rank_gemini_models(models_payload: list[dict]) -> list[str]:
         match = _VERSION_RE.search(lower)
         major = int(match.group(1)) if match else 0
         minor = int(match.group(2)) if (match and match.group(2) is not None) else 0
-        # Prefer flash-lite over standard flash within the same generation for better free-tier quota
-        lite_pref = 0 if is_lite else 1
+        # Prefer standard non-lite Flash first within the same generation for sharper editorial quality,
+        # cascading cleanly to Flash-Lite on rate/quota errors.
+        lite_pref = 1 if is_lite else 0
         is_dated = 1 if _DATED_SUFFIX_RE.search(lower) else 0
         return (is_preview, family_tier, -major, -minor, lite_pref, is_dated, lower)
 
@@ -702,6 +703,7 @@ def _system_prompt(language: str, mode: str) -> str:
         "5. Maintain strict measurement honesty: Wikipedia pageviews are NOT unique people; Google Trends values are relative search interest, NOT absolute search counts; temporal overlap is NOT proven causation.\n"
         "6. If the supplied `evidence` does not genuinely corroborate an event for this spike, set `abstained`: true and return an empty `hypotheses` list.\n"
         "7. SUSTAINED PLATEAU DISCIPLINE: Check `series_facts.wiki_edit_context`. When a Wikipedia spike has `is_sustained_plateau: true` (multi-day boxcar view surge) with minimal concurrent article edits (`sustained_plateau_low_edits: true`) and `evidence` lacks matching breaking news explaining the multi-day surge, explicitly state in `uncertainty_note` (and abstain if uncorroborated) that this sustained multi-day plateau with near-zero editorial activity resembles a non-news / platform referral / app-prefetch / automated traffic surge rather than a single breaking event.\n"
+        "8. PLAINSPOKEN DATA-JOURNALISM STYLE: Write short, direct, active sentences (max ~18–22 words each) naming concrete events, people, dates, and observed metrics. NEVER use bloated abstract filler ('dengeli bir görünüm sergiledi', 'yoğun tartışma yürütmektedir', 'kitle hareketliliği', 'portre odaklı', 'kanıtladı', 'merak uyandırdı', 'balanced landscape', 'dynamic interplay', 'underscores the growing').\n"
         "Return ONLY valid JSON with this exact schema:\n"
         "{\n"
         '  "headline": "concise 1-sentence executive takeaway",\n'

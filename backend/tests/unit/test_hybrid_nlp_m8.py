@@ -350,7 +350,7 @@ def test_m8_api_capabilities_discourse_text_lab_and_privacy_snapshot(monkeypatch
         caps = client.get("/api/v1/local/workspace/capabilities", headers=headers)
         assert caps.status_code == 200
         cdata = caps.json()
-        assert cdata["workspace_protocol"] == "research-workspace-v16"
+        assert cdata["workspace_protocol"] == "research-workspace-v17"
         assert cdata["nlp"]["active_engine"] == "hybrid_gpu_v2"
         assert cdata["nlp"]["gpu_available"] is True
         assert "RTX 3060" in cdata["nlp"]["gpu_name"]

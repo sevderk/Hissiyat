@@ -945,7 +945,7 @@ def test_explain_date_returns_http_200_with_evidence_and_sanitized_ai_error_on_g
     caps = client.get(ROOT + "/capabilities", headers=LOCAL)
     assert caps.status_code == 200
     assert caps.json()["gemini_api_configured"] is True
-    assert caps.json()["workspace_protocol"] == "research-workspace-v16"
+    assert caps.json()["workspace_protocol"] == "research-workspace-v17"
 
     # Seed an older M1-style completed wiki_trends run WITHOUT anomalies in session to verify backfill + fallback!
     created = client.post(ROOT + "/drafts", json={"source": "trends"}, headers=LOCAL)
@@ -1013,7 +1013,7 @@ def test_explain_date_returns_http_200_with_evidence_and_sanitized_ai_error_on_g
     assert session.event_analyses.get(run_id, {}) == {}
 
 
-def test_filter_and_rank_gemini_models_excludes_specialized_and_prefers_stable_flash_lite_and_flash():
+def test_filter_and_rank_gemini_models_excludes_specialized_and_prefers_stable_flash_before_flash_lite():
     models = [
         {"name": "models/gemini-omni-1.2-flash", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/gemini-2.5-flash-tts", "supportedGenerationMethods": ["generateContent"]},
@@ -1039,10 +1039,10 @@ def test_filter_and_rank_gemini_models_excludes_specialized_and_prefers_stable_f
     ]
     ranked = event_analyst.filter_and_rank_gemini_models(models)
     assert ranked == [
-        "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
-        "gemini-2.0-flash-lite",
+        "gemini-2.5-flash-lite",
         "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
         "gemini-2.5-pro",
         "gemini-3-flash-preview",
     ]
@@ -1087,7 +1087,7 @@ def test_gemini_provider_cascades_across_404_and_429_and_caches_working_model(mo
             if "gemini-2.5-flash-lite:generateContent" in req.full_url:
                 err = json.dumps({"error": {"status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded"}}).encode("utf-8")
                 raise HTTPError(req.full_url, 429, "Too Many Requests", {}, BytesIO(err))
-            if "gemini-2.0-flash-lite:generateContent" in req.full_url:
+            if "gemini-2.0-flash:generateContent" in req.full_url:
                 body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps({"headline": "Worked", "summary": "OK", "hypotheses": [], "abstained": True})}]}}]}
                 return FakeResp(json.dumps(body).encode("utf-8"))
             raise AssertionError(f"Unexpected model called: {req.full_url}")
@@ -1098,21 +1098,21 @@ def test_gemini_provider_cascades_across_404_and_429_and_caches_working_model(mo
     monkeypatch.setattr(event_analyst, "build_opener", fake_build_opener)
     secret = SecretStr("test-cascade-key-999")
 
-    # First call: 2.5-flash (404) -> ListModels -> 2.5-flash-lite (429) -> 2.0-flash-lite (200)
+    # First call: 2.5-flash (404) -> ListModels -> 2.5-flash-lite (429) -> 2.0-flash (200)
     provider1 = GeminiEventAnalystProvider(secret, model="gemini-2.5-flash")
     result1 = provider1.analyze("sys", {"k": "v"})
     assert result1["headline"] == "Worked"
-    assert provider1.model == "gemini-2.0-flash-lite"
+    assert provider1.model == "gemini-2.0-flash"
     assert not any("omni" in u or "tts" in u for u in urls_called)
 
-    # Second fresh provider instance for same key hits cached gemini-2.0-flash-lite directly (only 1 HTTP call!)
+    # Second fresh provider instance for same key hits cached gemini-2.0-flash directly (only 1 HTTP call!)
     urls_called.clear()
     provider2 = GeminiEventAnalystProvider(secret, model="gemini-2.5-flash")
     result2 = provider2.analyze("sys", {"k": "v2"})
     assert result2["headline"] == "Worked"
-    assert provider2.model == "gemini-2.0-flash-lite"
-    assert urls_called == ["https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-lite:generateContent"]
-    assert event_analyst.get_cached_gemini_model(secret, "gemini-2.5-flash") == "gemini-2.0-flash-lite"
+    assert provider2.model == "gemini-2.0-flash"
+    assert urls_called == ["https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"]
+    assert event_analyst.get_cached_gemini_model(secret, "gemini-2.5-flash") == "gemini-2.0-flash"
 
 
 def test_gemini_provider_cascade_caps_at_five_and_reports_tried_models_summary(monkeypatch):

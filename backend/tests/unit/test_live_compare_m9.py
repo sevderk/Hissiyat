@@ -439,7 +439,7 @@ def test_compare_live_fresh_session_e2e_and_child_runs_and_brief(monkeypatch):
 
     caps = client.get("/api/v1/local/workspace/capabilities", headers=headers)
     assert caps.status_code == 200
-    assert caps.json()["workspace_protocol"] == "research-workspace-v16"
+    assert caps.json()["workspace_protocol"] == "research-workspace-v17"
 
     res = client.post(
         "/api/v1/local/workspace/runs/compare-live",

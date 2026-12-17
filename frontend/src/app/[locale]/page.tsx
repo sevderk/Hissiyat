@@ -10,8 +10,8 @@ import {CaseStudyGallery} from '@/components/case-gallery';
 const homeCopy = {
   tr: {
     eyebrow: 'ÇEVRİM İÇİ GÜNDEM VE SÖYLEM ANALİZİ',
-    headline: 'Gündemdeki yükselişleri kaynaklarıyla inceleyin.',
-    intro: 'Google Trends aramalarını, Vikipedi okumalarını ve açık platformlardaki insan yorumlarını bir araya getirin; ilgi artışlarının nedenlerini ve kamuoyu tepkisini tek ekranda görün.',
+    headline: 'İnsanlar neyi, neden merak ediyor?',
+    intro: 'Google arama ilgisini, Vikipedi okumalarını ve açık platformlardaki insan yorumlarını bir araya getirin; ilgi artışlarının nedenlerini ve kamuoyu tepkisini tek ekranda görün.',
     primaryCta: '360° Konu Analizi Başlat',
     geoCta: 'Küresel Yayılım Haritası',
     casesCta: 'Vaka Galerisi',
@@ -26,8 +26,8 @@ const homeCopy = {
     featuredHeading: 'Seçili Vakalar',
     featuredSub: 'İklim, oyun, yapay zekâ ve piyasa gündeminden dört farklı örneği tek tıkla canlı çalıştırın.',
     allCases: 'Tüm 12 Vakayı Gör →',
-    pulsePromoBadge: 'AYLIK GÜNDEM NABZI',
-    pulsePromoTitle: 'Bu ay dünyada ve Türkiye’de en çok hangi konular öne çıktı?',
+    pulsePromoBadge: 'GÜNDEM NABZI · AYLIK & YILLIK',
+    pulsePromoTitle: 'Bu ay ve 2026 boyunca dünyada ve Türkiye\'de ne konuşuldu?',
     pulsePromoBody: 'Artışların nedenlerini, bağlantılı kavramları ve kamuoyu özetini tek ekranda inceleyin.',
     pulsePromoCta: 'Gündem Nabzını Aç →',
     engines: [
@@ -64,8 +64,8 @@ const homeCopy = {
   },
   en: {
     eyebrow: 'ONLINE ATTENTION & PUBLIC DISCOURSE',
-    headline: 'Trace why public attention spikes—with evidence.',
-    intro: 'Bring together Google Trends search interest, Wikipedia readership, and public human commentary to see why topics surge and how people respond.',
+    headline: 'What do people care about—and why?',
+    intro: 'Bring together Google search interest, Wikipedia readership, and public human commentary to see why topics surge and how people respond.',
     primaryCta: 'Launch 360° Study',
     geoCta: 'Global Spread Map',
     casesCta: 'Case Gallery',
@@ -80,9 +80,9 @@ const homeCopy = {
     featuredHeading: 'Featured Cases',
     featuredSub: 'Run live studies across four domains—climate, gaming, AI, and markets—in one click.',
     allCases: 'View All 12 Cases →',
-    pulsePromoBadge: 'MONTHLY PULSE',
-    pulsePromoTitle: 'What surged worldwide and by country this month?',
-    pulsePromoBody: 'See the month’s top-read topics, sourced explanations for each spike, connected concepts, and a public commentary summary on one screen.',
+    pulsePromoBadge: 'PULSE · MONTHLY & YEARLY',
+    pulsePromoTitle: 'What surged worldwide and by country this month—and across 2026?',
+    pulsePromoBody: 'See the month’s and 2026’s top-read topics, sourced explanations for each spike, connected concepts, and public commentary on one screen.',
     pulsePromoCta: 'Open Monthly Pulse →',
     engines: [
       {

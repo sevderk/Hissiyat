@@ -5,11 +5,16 @@ import test from 'node:test';
 
 import {
   PULSE_REGIONS,
+  annualPeriodYear,
+  formatPulseMonthShort,
+  formatPulsePeriodOptionLabel,
   formatPulseShortDate,
   formatPulseViews,
+  isAnnualPeriod,
   pulseCompareTopicsHref,
   pulseCopy,
   pulseUnified360Href,
+  splitLabeledBullet,
 } from '../src/lib/monthly-pulse.ts';
 import {excerptTranslateCopy, needsExcerptTranslation} from '../src/lib/excerpt-translate.ts';
 
@@ -54,9 +59,9 @@ test('Monthly Pulse routes, v16 protocol sync, nav/home links, and zero runtime 
   const pulseLib = readFileSync(resolve(import.meta.dirname, '../src/lib/monthly-pulse.ts'), 'utf8');
   const pulseUi = readFileSync(resolve(import.meta.dirname, '../src/components/monthly-pulse.tsx'), 'utf8');
 
-  assert.ok(ps1.includes("protocol = 'research-workspace-v16'"));
-  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v16'"));
-  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v16"'));
+  assert.ok(ps1.includes("protocol = 'research-workspace-v17'"));
+  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v17'"));
+  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v17"'));
   assert.ok(route.includes('pulse/explain') && route.includes('pulse/stream'));
   assert.ok(route.includes('pulseQueryKeys'));
 
@@ -109,4 +114,38 @@ test('Monthly Pulse routes, v16 protocol sync, nav/home links, and zero runtime 
   assert.equal(pulseCopy.tr.viewWrapped, 'Özet Slayt Modu');
   assert.equal(pulseCopy.tr.dualSourceBadge, 'Vikipedi + Google Trends');
   assert.ok(!/[🌍⚡🧭📊✦💬★⚖]/.test(JSON.stringify(pulseCopy)));
+
+  // M11: Yearly Pulse & 2026 Year in Review helpers, proxy allowlist, and UI elements
+  assert.equal(isAnnualPeriod('year-2026'), true);
+  assert.equal(isAnnualPeriod('year-2025'), true);
+  assert.equal(isAnnualPeriod('last30'), false);
+  assert.equal(isAnnualPeriod('2026-11'), false);
+  assert.equal(annualPeriodYear('year-2026'), '2026');
+  assert.equal(formatPulsePeriodOptionLabel('2026-03', 'tr'), 'Mart 2026');
+  assert.equal(formatPulsePeriodOptionLabel('2026-03', 'en'), 'March 2026');
+  assert.equal(formatPulseMonthShort('2026-11', 'tr'), 'Kas');
+  assert.equal(formatPulseMonthShort('2026-11', 'en'), 'Nov');
+  assert.ok(route.includes('pulse/annual-brief'));
+  assert.ok(pulseUi.includes('pulse-granularity-switch'));
+  assert.ok(pulseUi.includes('pulse-monthly-timeline'));
+  assert.ok(pulseUi.includes('pulse-annual-brief'));
+  assert.ok(css.includes('.pulse-granularity-seg') && css.includes('.pulse-timeline-grid') && css.includes('.pulse-persistence-pill'));
+
+  // M11 editorial polish: bold labeled bullets + sharp Home hero & Pulse callout copy
+  assert.deepEqual(
+    splitLabeledBullet('Yılın Zirvesi: Haziran ayında 2026 FIFA Dünya Kupası öne çıktı.'),
+    {label: 'Yılın Zirvesi', body: 'Haziran ayında 2026 FIFA Dünya Kupası öne çıktı.'},
+  );
+  assert.deepEqual(
+    splitLabeledBullet('Plain sentence without a prefix label.'),
+    {label: null, body: 'Plain sentence without a prefix label.'},
+  );
+  assert.ok(homePage.includes('İnsanlar neyi, neden merak ediyor?'));
+  assert.ok(homePage.includes('Google arama ilgisini, Vikipedi okumalarını'));
+  assert.ok(!homePage.includes('Google Trends aramalarını'));
+  assert.ok(homePage.includes('GÜNDEM NABZI · AYLIK & YILLIK'));
+  assert.ok(homePage.includes('What do people care about—and why?'));
+  assert.ok(homePage.includes('PULSE · MONTHLY & YEARLY'));
+  assert.ok(pulseUi.includes('brief-bullet-label'));
+  assert.ok(pulseUi.includes('pulse-annual-brief-evidence'));
 });
