@@ -4,6 +4,7 @@ import {useRef, useState, type DragEvent, type FormEvent} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {liveDiscourseCopy, type HissiyatDimensionId} from '@/lib/live-discourse';
+import {splitLabeledBullet} from '@/lib/monthly-pulse';
 import type {NlpEngineOption} from '@/lib/nlp-telemetry';
 import {
   FLOW_CHART_VIEWBOX,
@@ -606,7 +607,7 @@ export function TextLabResultView({
                     </span>
                   </div>
                   <div className="hissiyat-bar-track" aria-hidden="true">
-                    <span className="hissiyat-bar-fill" style={{width: `${width}%`}} />
+                    <span className={`hissiyat-bar-fill is-${dimId}`} style={{width: `${width}%`}} />
                   </div>
                 </li>
               );
@@ -711,7 +712,20 @@ export function TextLabResultView({
               <p className="event-analyst-summary">{brief.brief.summary}</p>
               {brief.brief.dominant_themes.length > 0 && (
                 <ul className="discourse-brief-themes">
-                  {brief.brief.dominant_themes.map(item => <li key={item}>{item}</li>)}
+                  {brief.brief.dominant_themes.map((item, idx) => {
+                    const part = splitLabeledBullet(item);
+                    return (
+                      <li key={idx}>
+                        {part.label ? (
+                          <>
+                            <strong className="brief-bullet-label">{part.label}:</strong> {part.body}
+                          </>
+                        ) : (
+                          part.body
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
               {brief.brief.caveat && <p className="event-analyst-uncertainty">{brief.brief.caveat}</p>}

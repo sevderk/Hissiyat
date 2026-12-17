@@ -445,16 +445,25 @@ def test_m8_api_capabilities_discourse_text_lab_and_privacy_snapshot(monkeypatch
             assert "positive_support" in classify_hissiyat_dimensions(praise), f"Missed praise: {praise}"
         assert "experience" in classify_hissiyat_dimensions("neyse arda güler izlemiş olduk en azından güzel oldu")
 
-        preserved = hn.classify_hissiyat_batch(
-            ["canlı ispanya seçimlerini izliyorum, arda güler de bu hafta çok iyi top oynadı tebrik ediyorum"],
+        # Semantic-first authority: Qwen2.5's communicative-intent verdict MUST replace lexical tags cleanly
+        # with ZERO legacy keyword union leaks (even when lexical regex matched positive_support or need_question)!
+        semantic_override = hn.classify_hissiyat_batch(
+            [
+                "canlı ispanya seçimlerini izliyorum, arda güler de bu hafta çok iyi top oynadı tebrik ediyorum",
+                "i need everyone to watch Avengers Doomsday not because it's a good movie (it's not)",
+            ],
             language="tr",
             topic="Arda Güler",
             requested_engine="hybrid_gpu",
             configured_mode="hybrid_gpu",
             without_model_mode=False,
-            neural_scorer=lambda batch: [{"is_news_or_bot": False, "labels": ["experience"]} for _ in batch],
+            neural_scorer=lambda batch: [
+                {"is_news_or_bot": False, "labels": ["experience"]},
+                {"is_news_or_bot": False, "labels": ["concern_critique"]},
+            ][: len(batch)],
         )
-        assert set(preserved["segment_labels"][0]) == {"experience", "positive_support"}
+        assert semantic_override["segment_labels"][0] == ["experience"]
+        assert semantic_override["segment_labels"][1] == ["concern_critique"]
         seen_batch_len = {"n": 0}
 
         def _count_scorer(batch):

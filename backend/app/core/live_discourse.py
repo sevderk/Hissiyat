@@ -3,6 +3,7 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import UTC, datetime
+from hashlib import sha256
 import re
 import threading
 import time
@@ -12,7 +13,11 @@ from urllib.parse import quote
 import warnings
 
 from app.core.event_analyst import AnalystError, EventAnalystProvider, sanitize_detail
-from app.core.expression_signals import classify_hissiyat_dimensions, hissiyat_profile
+from app.core.expression_signals import (
+    classify_hissiyat_dimensions,
+    hissiyat_profile,
+    is_pure_emotional_indecision,
+)
 from app.core.hybrid_nlp import NlpEngineRequest, classify_hissiyat_batch, configured_nlp_engine_mode
 from app.core.pii_scrub import redact_author, scrub_pii
 from app.core.research import (
@@ -29,6 +34,8 @@ from app.core.topic_model import combined_stop_words, fit_nmf, fit_tfidf
 from app.core.wikimedia_discussion import USER_AGENT as WIKI_UA, fetch_article_talk
 
 DISCOURSE_CACHE_TTL = 10 * 60
+CURATION_CACHE_TTL = 15 * 60
+CURATION_CACHE_MAX_ENTRIES = 128
 PUBLIC_DISCOURSE_SOURCES = ("bluesky", "mastodon", "lemmy", "hackernews")
 DISCOURSE_SOURCES = (*PUBLIC_DISCOURSE_SOURCES, "wikimedia_talk")
 DiscourseSourceName = Literal["bluesky", "mastodon", "lemmy", "hackernews", "wikimedia_talk"]
@@ -49,7 +56,8 @@ EXCERPT_MAX_CHARS = 280
 USER_AGENT = "HissiyatResearch/1.0 (https://github.com/sevderk/Hissiyat; academic research)"
 
 _CACHE_LOCK = threading.Lock()
-_DISCOURSE_CACHE: dict[tuple[str, str, tuple[str, ...], str], tuple[float, dict]] = {}
+_DISCOURSE_CACHE: dict[tuple, tuple[float, dict]] = {}
+_COLLECTIVE_CURATION_CACHE: dict[tuple, tuple[float, tuple[dict, list[tuple[int, str]] | None]]] = {}
 
 # Exclusive Turkish letters (never appear in English, German, French, or Spanish).
 _TR_EXCLUSIVE_CHARS = frozenset("ğĞıİşŞ")
@@ -109,6 +117,7 @@ _OTHER_EURO_WORDS = frozenset({
 def clear_discourse_cache() -> None:
     with _CACHE_LOCK:
         _DISCOURSE_CACHE.clear()
+        _COLLECTIVE_CURATION_CACHE.clear()
 
 
 def _tokenize_lower(text: str) -> list[str]:
@@ -1683,53 +1692,402 @@ def _select_diverse_excerpts(excerpts: list[dict], limit: int = 18) -> list[dict
     return chosen
 
 
-def _discourse_brief_prompt(language: Literal["tr", "en"], sample_size: int) -> str:
-    if language == "tr":
+_ABBREV_END_RE = re.compile(r"(?:\b(?:d|jr|sr|dr|st|mr|mrs|ms|prof|vs|vb|ö|m\.ö|m\.s)\.|,\s*jr\.)$", re.IGNORECASE)
+_VALID_CURATED_DIMS = frozenset({"positive_support", "concern_critique", "need_question", "experience", "neutral"})
+
+
+def _trim_clean(text: str, max_chars: int = 220) -> str:
+    """Trim text cleanly at a sentence or word boundary — NEVER cuts mid-word or at abbreviations."""
+    cleaned = " ".join(str(text or "").split()).strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) <= max_chars:
+        return cleaned
+    window = cleaned[:max_chars]
+    min_sentence_pos = int(max_chars * 0.45)
+    best_end = -1
+    for punct in (". ", "! ", "? "):
+        search_to = len(window)
+        while search_to > min_sentence_pos:
+            pos = window.rfind(punct, 0, search_to)
+            if pos < min_sentence_pos:
+                break
+            candidate = window[: pos + 1].strip()
+            if not _ABBREV_END_RE.search(candidate):
+                if pos + 1 > best_end:
+                    best_end = pos + 1
+                break
+            search_to = pos
+    if best_end > 0:
+        return window[:best_end].strip()
+    if window[-1] in ".!?" and not _ABBREV_END_RE.search(window):
+        return window.strip()
+    word_cut = window.rsplit(" ", 1)[0].strip()
+    if not word_cut:
+        word_cut = window
+    return word_cut.rstrip(" ,;:-–—(") + "…"
+
+
+def _normalize_punctuation(text: str) -> str:
+    """Clean accidental double punctuation (e.g. ',,', '..' when not ellipsis, stray spaces before commas)."""
+    cleaned = " ".join(str(text or "").split()).strip()
+    if not cleaned:
+        return ""
+    cleaned = re.sub(r",{2,}", ",", cleaned)
+    cleaned = re.sub(r";{2,}", ";", cleaned)
+    cleaned = re.sub(r"(?<!\.)\.\.(?!\.)", ".", cleaned)
+    cleaned = re.sub(r"\s+([,.;!?])", r"\1", cleaned)
+    cleaned = re.sub(r"([,;:])\s*[.,;]+", r"\1", cleaned)
+    return cleaned.strip()
+
+
+def _collective_discourse_prompt(ui_locale: Literal["tr", "en"], topic: str, max_curated: int = 8) -> str:
+    if ui_locale == "tr":
         return (
-            "Sen Hissiyat'ın Kamuoyu ve Söylem Araştırma Analistisin. TÜM alanları %100 doğal, akıcı ve "
-            "gazetecilik/araştırma kalitesinde Türkçe yaz.\n"
-            "KESİN YAZIM VE KALİTE KURALLARI:\n"
-            "1. İSTATİSTİK PAPAĞANLIĞI YASAK: Üstteki grafiklerde zaten gösterilen yüzdeleri, kategori sayılarını veya "
-            "platform adetlerini ASLA cümle içinde tekrarlama (örneğin ASLA '%51 nötr', '26 paylaşım', '12 gönderi', "
-            "'Bluesky'da 37 paylaşım' gibi robotik veri dökümü yazma). Genel havayı en fazla yarım cümlede nitel olarak belirt.\n"
-            "2. İNGİLİZCE ETİKET SIZINTISI YASAK: Türkçe metnin içine ASLA 'Need & Question', 'Positive & Support', "
-            "'Concern & Critique', 'Experience', 'unclassified' gibi İngilizce terimler veya parantez içi çeviriler karıştırma.\n"
-            "3. SOMUT İÇERİK SENTEZİ: Sana verilen anonim paylaşım örneklerini ve tema kümelerini dikkatle oku; insanların "
-            "gerçekte HANGİ somut olayları, gündem maddelerini, tartışmaları, eleştirileri, beklentileri veya deneyimleri "
-            "konuştuğunu 3–4 keskin, akıcı ve anlamlı cümlede sentezle. `dominant_themes` alanında 3–4 net konu başlığı ver.\n"
-            "4. UYDURMA YASAK: Girdide yer almayan hiçbir olayı, kişiyi, tarihi, bağlantıyı (URL) veya iddiayı uydurma.\n"
-            f"5. ÖRNEKLEM NOTU: Örneklem büyüklüğünü (N={sample_size} paylaşım) ve genel nüfusu temsil etmediği uyarısını "
-            "YALNIZCA `caveat` alanına tek bir sade cümle olarak yaz; `summary` paragrafını bununla boğma.\n"
-            "YALNIZCA bu şemaya uygun geçerli JSON döndür:\n"
+            f"Sen Hissiyat'ın sade ve doğrudan yazan Veri Gazeteciliği Editörüsün. '{topic}' hakkında "
+            "açık platformlarda toplanan gerçek insan yorumlarını, 4 boyutlu söylem dağılımını ve temaları "
+            "kısa, somut ve akıcı bir Türkçe ile özetle; ayrıca aday yorumlar arasından YALNIZCA en nitelikli "
+            "bireysel görüşleri seç ve her birinin İLETİŞİM AMACINA (anahtar kelimelere değil!) göre doğru etiketini belirle.\n"
+            "KESİN KURALLAR:\n"
+            "1. İSTATİSTİK PAPAĞANLIĞI YASAK (`summary`): Tam 2–3 kısa, etken cümle (her cümle en fazla ~18–22 kelime). "
+            "İnsanların tam olarak neyi övdüğünü, neye itiraz ettiğini veya neyi sorduğunu somut başlıklarla yaz; "
+            "grafik yüzdelerini, oranları veya ham sayımları ASLA cümle içinde tekrarlama. "
+            "Türkçe cümlelere 'Need & Question', 'Concern & Critique', 'Positive & Support', 'Experience' gibi İngilizce etiketler KARIŞTIRMA.\n"
+            "2. KLİŞE VE DOLGU YASAĞI: ASLA 'dengeli bir görünüm sergiledi', 'yoğun tartışma yürütmektedir', "
+            "'kitle hareketliliği', 'portre odaklı', 'kanıtladı', 'merak uyandırdı', 'büyük yankı uyandırdı' gibi "
+            "soyut bürokratik kalıplar kullanma.\n"
+            "3. TARANABİLİR MADDELER (`key_tensions`): Tam 2–3 kısa madde ver ve her maddeyi mutlaka "
+            "'Kısa Etiket: tek cümlelik somut tespit' biçiminde yaz (ör. 'Destek Odağı: ...', 'Eleştiri Ekseni: ...').\n"
+            "4. SAYGINLIK VE TEMİZ DİL: Kaynak yorumlarda hakaret, küfür veya kaba ifade olsa bile asla tekrarlama; "
+            "nesnel biçimde 'sert eleştiri' veya 'tepkili yorumlar' olarak özetle.\n"
+            f"5. ANLAMSAL KÜRASYON VE ETİKET DOĞRULAMA (`curated_voices`): `candidate_excerpts` listesinden en fazla {max_curated} adet, "
+            "gerçekten kişisel, özgün ve nitelikli insan görüşü seç (`index` ve iletişim amacına göre doğrulanmış `dimension`: "
+            "positive_support | concern_critique | need_question | experience | neutral). "
+            "ANAHTAR KELİME TUZAKLARINA DÜŞME: "
+            "(a) Alaycı veya retorik 'I need everyone to watch...', 'maybe I need to start following...' gibi günlük ifadeleri ASLA `need_question` yapma (eleştiri veya `neutral` yap). "
+            "(b) Olumsuzlanan övgüyü ('not because it's a good movie (it's not)', 'iyi bir film değil') ASLA `positive_support` yapma, `concern_critique` yap. "
+            "(c) Duygusal kararsızlığı ('Still don't know how I feel', 'mixed feelings', 'kararsızım') ASLA `need_question` yapma, `neutral` yap. "
+            "(d) `experience` YALNIZCA yazarın kendi ilk elden deneyimi/izlemesi içindir ('izledim', 'kullandım', 'I watched', 'I tried'). "
+            "(e) ASLA haber başlığı, transfer duyumu ('Duyum |'), basın/röportaj alıntısı, spam veya hakaret içeren satırları seçme; "
+            "gerçekten nitelikli bireysel yorum 2'den azsa yalnızca geçerli olanları (veya boş liste `[]`) döndür.\n"
+            "6. BİLİMSEL SINIR: Genel nüfusu temsil etmediğini belirten 1 kısa cümlelik dürüst uyarı yaz.\n"
+            "YALNIZCA bu JSON şemasını döndür:\n"
             "{\n"
-            '  "headline": "Söylemin ana eksenini özetleyen çarpıcı, doğal 1 cümlelik başlık",\n'
-            '  "summary": "İnsanların gerçekte hangi somut konuları, tartışmaları ve tepkileri konuştuğunu anlatan 3-4 cümlelik nitel sentez (sayı/yüzde dökümü olmadan)",\n'
-            '  "dominant_themes": ["Somut gündem/tartışma başlığı 1", "Somut gündem/tartışma başlığı 2", "Somut gündem/tartışma başlığı 3"],\n'
-            '  "caveat": "1 cümlelik örneklem büyüklüğü (N) ve temsil edicilik sınırı notu"\n'
+            '  "headline": "Kısa ve somut 1 satırlık söylem başlığı",\n'
+            '  "summary": "2–3 kısa, somut ve etken Türkçe cümlelik kamuoyu özeti.",\n'
+            '  "key_tensions": ["Destek Odağı: Somut 1 cümlelik bulgu.", "Eleştiri Ekseni: Somut 1 cümlelik bulgu."],\n'
+            '  "caveat": "1 kısa cümlelik temsiliyet uyarısı",\n'
+            '  "curated_voices": [{"index": 0, "dimension": "positive_support"}]\n'
             "}"
         )
     return (
-        "You are Hissiyat's Public Discourse Research Analyst. Write ALL fields strictly in natural, fluent, "
-        "journalistic English.\n"
-        "STRICT WRITING & QUALITY RULES:\n"
-        "1. NO METRIC RECITATION: NEVER recite percentages, category post counts, or per-platform counts that are "
-        "already displayed in the UI bars above (e.g., NEVER write '51% neutral', '12 posts in Need & Question', "
-        "or '37 Bluesky posts'). At most characterize the overall mood qualitatively in half a clause.\n"
-        "2. NO FOREIGN UI LABELS: Write 100% clean English without raw internal field names or Turkish labels.\n"
-        "3. CONCRETE CONTENT SYNTHESIS: Read the supplied anonymized post excerpts and theme clusters closely, and "
-        "synthesize WHAT concrete events, debates, everyday reactions, criticisms, or expectations people are actually "
-        "discussing in 3–4 sharp, human-readable sentences, plus 3–4 crisp topic takeaways in `dominant_themes`.\n"
-        "4. ZERO HALLUCINATION: Never invent events, people, dates, URLs, or claims absent from the supplied posts.\n"
-        f"5. SAMPLE CAVEAT PLACEMENT: Keep the 1-sentence sample-size (N={sample_size} posts) and non-representativeness "
-        "note strictly inside `caveat`, never cluttering `summary`.\n"
-        "Return ONLY valid JSON with this exact schema:\n"
+        f"You are Hissiyat's plainspoken Data-Journalism Editor. Synthesize what everyday people are actually saying "
+        f"about '{topic}' based on the supplied 4-dimension discourse profile, theme clusters, and candidate excerpts, "
+        "and curate ONLY genuinely personal, articulate human voices with semantically verified communicative-intent labels.\n"
+        "STRICT RULES:\n"
+        "1. NO METRIC RECITATION (`summary`): Write strictly 2–3 short, active sentences (max ~18–22 words each). "
+        "Name the actual points of praise, critique, or curiosity—never recite raw percentages, bar counts, or platform totals.\n"
+        "2. ZERO FILLER CLICHÉS: NEVER use vague fluff like 'balanced landscape', 'dynamic interplay', "
+        "'underscores the growing', 'sparked widespread curiosity', or 'testament to'.\n"
+        "3. SCANNABLE TAKEAWAYS (`key_tensions`): Return 2–3 crisp bullets formatted strictly as "
+        "'Short Label: concrete 1-sentence takeaway' (e.g., 'Main Praise: ...', 'Key Critique: ...').\n"
+        "4. DIGNITY & CLEAN LANGUAGE: NEVER repeat or quote profanity, slurs, or vulgar insults; "
+        "describe intense reactions objectively as 'strong criticism' or 'frustrated reactions'.\n"
+        f"5. SEMANTIC VOICE CURATION & LABEL VERIFICATION (`curated_voices`): Select up to {max_curated} indices from `candidate_excerpts` "
+        "that are genuinely personal, articulate, non-news, non-rumor, non-toxic human opinions, each paired with its "
+        "verified communicative-intent `dimension` (positive_support | concern_critique | need_question | experience | neutral). "
+        "AVOID SURFACE KEYWORD TRAPS: "
+        "(a) Rhetorical/conversational 'I need everyone to watch...' or 'maybe I need to start following...' is opinion/critique or `neutral`, NEVER `need_question`. "
+        "(b) Negated praise ('not because it's a good movie (it's not)', 'not great') is `concern_critique`, NEVER `positive_support`. "
+        "(c) Emotional ambivalence ('don't know how I feel', 'mixed feelings', 'on the fence', 'kararsızım') is `neutral`, NEVER `need_question`. "
+        "(d) `experience` is ONLY for the author's explicit firsthand viewing/usage ('I watched', 'I tried', 'izledim'). "
+        "(e) NEVER select news headlines, transfer rumors, press interview quotes, or toxic insults; if fewer than 2 genuine human opinions exist, "
+        "return only the truly valid ones (or an empty list `[]`).\n"
+        "6. SCIENTIFIC HONESTY: Include a concise 1-sentence representativeness caveat.\n"
+        "Return ONLY valid JSON matching:\n"
         "{\n"
-        '  "headline": "Crisp 1-sentence editorial takeaway capturing what the discourse centers on",\n'
-        '  "summary": "3-4 concrete, journalistic sentences explaining the real topics, debates, and reactions in the posts (without reciting bar-chart percentages)",\n'
-        '  "dominant_themes": ["Concrete topic/debate takeaway 1", "Concrete topic/debate takeaway 2", "Concrete topic/debate takeaway 3"],\n'
-        '  "caveat": "1-sentence sample size (N) and non-representativeness caveat"\n'
+        '  "headline": "Sharp, concrete 1-line discourse headline",\n'
+        '  "summary": "2–3 short, active English sentences summarizing public commentary.",\n'
+        '  "key_tensions": ["Main Praise: Concrete 1-sentence takeaway.", "Key Critique: Concrete 1-sentence takeaway."],\n'
+        '  "caveat": "1-sentence representativeness caveat",\n'
+        '  "curated_voices": [{"index": 0, "dimension": "positive_support"}]\n'
         "}"
     )
+
+
+def build_collective_discourse_curation(
+    topic: str,
+    ui_locale: Literal["tr", "en"],
+    sample_size: int,
+    profile: dict | None,
+    themes: list[dict],
+    clean_excerpts: list[dict],
+    *,
+    provider: EventAnalystProvider | None = None,
+    provider_error: AnalystError | None = None,
+    max_curated: int = 8,
+) -> tuple[dict, list[tuple[int, str]] | None, dict | None]:
+    """Single Source of Truth for collective AI discourse synthesis + semantic voice curation (15-min RAM TTL cache)."""
+    lang: Literal["tr", "en"] = "tr" if ui_locale == "tr" else "en"
+    candidate_slice = clean_excerpts[:18]
+    digest_input = "\n".join(str(ex.get("excerpt") or "")[:160] for ex in candidate_slice)
+    digest = sha256(digest_input.encode("utf-8")).hexdigest()[:16]
+    prov_tag = getattr(provider, "model", None) or ("err" if provider_error is not None else "none")
+    cache_key = (topic.casefold(), lang, sample_size, max_curated, prov_tag, digest)
+
+    if provider_error is None and provider is not None:
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            cached = _COLLECTIVE_CURATION_CACHE.get(cache_key)
+            if cached is not None and now < cached[0]:
+                cached_summary, cached_voices = cached[1]
+                return dict(cached_summary), (list(cached_voices) if cached_voices is not None else None), None
+
+    default_caveat = (
+        f"Bu özet açık platformlardaki N={sample_size} anonimleştirilmiş insan yorumuna dayanır; genel nüfusun istatistiksel temsilcisi değildir."
+        if lang == "tr"
+        else f"This synthesis reflects N={sample_size} anonymized public human comments and is not a statistically representative poll."
+    )
+    dim_labels_tr = {
+        "positive_support": "olumlu destek ve beğeni",
+        "concern_critique": "endişe ve eleştiri",
+        "need_question": "soru ve bilgi arayışı",
+        "experience": "kişisel deneyim ve gözlem",
+    }
+    dim_labels_en = {
+        "positive_support": "positive support and admiration",
+        "concern_critique": "concern and critique",
+        "need_question": "questions and curiosity",
+        "experience": "firsthand experience and observation",
+    }
+
+    ai_status: Literal["verified", "key_missing", "provider_error"] = "key_missing"
+    model_used: str | None = None
+    ai_error: dict | None = None
+    headline = ""
+    summary = ""
+    key_tensions: list[str] = []
+    caveat = ""
+    gemini_curated: list[tuple[int, str]] | None = None
+
+    if sample_size > 0 and provider_error is not None:
+        ai_status = "provider_error"
+        model_used = getattr(provider, "model", None)
+        ai_error = provider_error.public(model=model_used)
+    elif sample_size > 0 and provider is not None:
+        # Deliberately omit preliminary keyword `dimensions`, `source_counts`, and raw `hissiyat_profile`
+        # so Gemini classifies purely from semantic communicative intent and never recites raw bar stats!
+        candidate_entries = [
+            {
+                "index": idx,
+                "source": ex.get("source"),
+                "text": str(ex.get("excerpt") or "")[:240],
+            }
+            for idx, ex in enumerate(candidate_slice)
+        ]
+        llm_payload = {
+            "topic": topic[:120],
+            "sample_size": sample_size,
+            "themes": [t.get("label") for t in themes[:4] if isinstance(t, dict) and t.get("label")],
+            "candidate_excerpts": candidate_entries,
+            "representative_posts": [entry["text"] for entry in candidate_entries],
+        }
+        try:
+            raw = provider.analyze(_collective_discourse_prompt(lang, topic, max_curated=max_curated), llm_payload)
+            cand_headline = _normalize_punctuation(_trim_clean(_sanitize_monolingual_prose(scrub_pii(str(raw.get("headline") or "")), lang), 150))
+            cand_summary = _normalize_punctuation(_trim_clean(_sanitize_monolingual_prose(scrub_pii(str(raw.get("summary") or "")), lang), 720))
+            raw_tensions = raw.get("key_tensions") or raw.get("dominant_themes")
+            if isinstance(raw_tensions, list):
+                key_tensions = [
+                    _normalize_punctuation(_trim_clean(_sanitize_monolingual_prose(scrub_pii(str(t)), lang), 180))
+                    for t in raw_tensions[:4]
+                    if isinstance(t, str) and t.strip() and not contains_profanity_or_vulgarity(t)
+                ]
+            cand_caveat = _normalize_punctuation(_trim_clean(_sanitize_monolingual_prose(scrub_pii(str(raw.get("caveat") or "")), lang), 260))
+            if cand_summary and not contains_profanity_or_vulgarity(cand_summary):
+                headline = cand_headline if not contains_profanity_or_vulgarity(cand_headline) else ""
+                summary = cand_summary
+                caveat = cand_caveat if not contains_profanity_or_vulgarity(cand_caveat) else ""
+                ai_status = "verified"
+                model_used = provider.model
+                if "curated_voices" in raw and isinstance(raw.get("curated_voices"), list):
+                    parsed_voices: list[tuple[int, str]] = []
+                    seen_idx: set[int] = set()
+                    for entry in raw["curated_voices"]:
+                        if not isinstance(entry, dict):
+                            continue
+                        idx_val = entry.get("index")
+                        if not isinstance(idx_val, int) or idx_val < 0 or idx_val >= len(candidate_slice) or idx_val in seen_idx:
+                            continue
+                        dim_val = str(entry.get("dimension") or "neutral").strip().lower()
+                        if dim_val not in _VALID_CURATED_DIMS:
+                            dim_val = "neutral"
+                        seen_idx.add(idx_val)
+                        parsed_voices.append((idx_val, dim_val))
+                        if len(parsed_voices) >= max_curated:
+                            break
+                    gemini_curated = parsed_voices
+            else:
+                ai_status = "provider_error"
+                model_used = provider.model
+                ai_error = {"code": "gemini_invalid_output", "http_status": 200, "detail": "Empty discourse summary.", "model": provider.model}
+        except AnalystError as err:
+            ai_status = "provider_error"
+            model_used = provider.model
+            ai_error = err.public(model=provider.model)
+        except Exception as err:
+            ai_status = "provider_error"
+            model_used = getattr(provider, "model", None)
+            secret = provider._secret() if hasattr(provider, "_secret") else None
+            ai_error = AnalystError("gemini_unavailable", 502, detail=sanitize_detail(f"{type(err).__name__}: {err}", secret)).public(model=model_used)
+
+    if not summary:
+        dims = (profile or {}).get("dimensions") if isinstance(profile, dict) else []
+        top_dim = max(dims, key=lambda d: int(d.get("count") or 0), default=None) if isinstance(dims, list) and dims else None
+        theme_labels = [str(t.get("label")) for t in themes[:2] if isinstance(t, dict) and t.get("label")]
+        if sample_size == 0:
+            headline = (
+                f"{topic} için yeterli bireysel insan yorumu bulunamadı"
+                if lang == "tr"
+                else f"Limited individual human commentary found for {topic}"
+            )
+            summary = (
+                f"{topic} aramasında açık akışların büyük bölümü haber botu, ajans paylaşımı veya alıntılardan oluştuğu için temiz insan yorumu örneklemi sınırlı kaldı."
+                if lang == "tr"
+                else f"Public posts matching {topic} were largely automated news wires, press relays, or standalone quotes, leaving too few authentic human opinions to summarize."
+            )
+        else:
+            has_signal = isinstance(top_dim, dict) and int(top_dim.get("count") or 0) > 0
+            if lang == "tr":
+                dom_txt = dim_labels_tr.get(str(top_dim.get("id")), "nötr değerlendirme") if has_signal else "nötr ve bilgilendirici yorum"
+                theme_txt = f" Tartışmalar özellikle {', '.join(theme_labels)} ekseninde yoğunlaşıyor." if theme_labels else ""
+                headline = f"{topic} söyleminde {dom_txt} öne çıkıyor"
+                summary = (
+                    f"{topic} hakkında derlenen N={sample_size} insan yorumunda en belirgin eğilim {dom_txt} oldu.{theme_txt} "
+                    "Otomatik haber akışları, botlar ve niteliksiz paylaşımlar ayıklanarak yalnızca bireysel görüşler değerlendirildi."
+                )
+            else:
+                dom_txt = dim_labels_en.get(str(top_dim.get("id")), "neutral commentary") if has_signal else "neutral, observational commentary"
+                theme_txt = f" Conversations cluster around {', '.join(theme_labels)}." if theme_labels else ""
+                headline = f"{dom_txt.capitalize()} leads public discourse on {topic}"
+                summary = (
+                    f"Across N={sample_size} authentic human posts on {topic}, the clearest recurring tone is {dom_txt}.{theme_txt} "
+                    "Automated news wires, quote bots, and low-quality posts were filtered out prior to synthesis."
+                )
+
+    summary_obj = {
+        "headline": headline or (f"{topic} Kamuoyu Özeti" if lang == "tr" else f"{topic} Public Discourse Synthesis"),
+        "summary": summary,
+        "key_tensions": key_tensions,
+        "caveat": caveat or default_caveat,
+        "ai_status": ai_status,
+        "model_used": model_used,
+    }
+    if ai_status == "verified":
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            if len(_COLLECTIVE_CURATION_CACHE) >= CURATION_CACHE_MAX_ENTRIES:
+                expired = [k for k, (exp, _) in _COLLECTIVE_CURATION_CACHE.items() if now >= exp]
+                for k in expired:
+                    _COLLECTIVE_CURATION_CACHE.pop(k, None)
+                if len(_COLLECTIVE_CURATION_CACHE) >= CURATION_CACHE_MAX_ENTRIES:
+                    oldest = min(_COLLECTIVE_CURATION_CACHE.items(), key=lambda pair: pair[1][0])[0]
+                    _COLLECTIVE_CURATION_CACHE.pop(oldest, None)
+            _COLLECTIVE_CURATION_CACHE[cache_key] = (
+                now + CURATION_CACHE_TTL,
+                (dict(summary_obj), list(gemini_curated) if gemini_curated is not None else None),
+            )
+    return summary_obj, gemini_curated, ai_error
+
+
+def enrich_discourse_with_semantic_curation(
+    discourse: dict,
+    *,
+    ui_locale: Literal["tr", "en"] | None = None,
+    provider: EventAnalystProvider | None = None,
+    provider_error: AnalystError | None = None,
+    max_curated: int = 8,
+    preserve_full_excerpts_when_no_provider: bool = True,
+) -> dict:
+    """Apply the unified SSOT profanity shield, Gemini collective summary, and semantic voice curation to any discourse payload."""
+    topic = str(discourse.get("query") or discourse.get("topic") or "")
+    discourse_lang: Literal["tr", "en"] = "tr" if discourse.get("language") == "tr" else "en"
+    resolved_locale: Literal["tr", "en"] = "tr" if (ui_locale or discourse_lang) == "tr" else "en"
+
+    funnel = dict(discourse.get("filtering_funnel") or {})
+    hidden_profane = int(funnel.get("hidden_low_quality_or_profane") or 0)
+
+    clean_candidates: list[dict] = []
+    for ex in discourse.get("excerpts") or []:
+        if not isinstance(ex, dict) or not ex.get("excerpt"):
+            continue
+        text = str(ex.get("excerpt") or "")
+        if contains_profanity_or_vulgarity(text):
+            hidden_profane += 1
+            continue
+        clean_candidates.append({
+            "id": ex.get("id"),
+            "source": ex.get("source"),
+            "published_at": ex.get("published_at"),
+            "dimensions": list(ex.get("dimensions") or []),
+            **({"provenance": ex["provenance"]} if "provenance" in ex else {}),
+            "excerpt": text,
+        })
+
+    clean_candidates.sort(
+        key=lambda item: (
+            score_excerpt_quality(item["excerpt"], item["dimensions"]),
+            str(item.get("published_at") or ""),
+        ),
+        reverse=True,
+    )
+    funnel["hidden_low_quality_or_profane"] = hidden_profane
+
+    sample_size = int(discourse.get("sample_size") or 0)
+    collective_summary, gemini_curated, _ai_err = build_collective_discourse_curation(
+        topic,
+        resolved_locale,
+        sample_size,
+        discourse.get("hissiyat_profile"),
+        list(discourse.get("themes") or []),
+        clean_candidates,
+        provider=provider,
+        provider_error=provider_error,
+        max_curated=max_curated,
+    )
+
+    if gemini_curated is not None:
+        # Semantic AI authority: Gemini's verified communicative-intent label completely replaces
+        # any preliminary lexical/rule tags on every displayed curated excerpt!
+        curated_excerpts = []
+        for idx_val, dim_val in gemini_curated:
+            base_ex = clean_candidates[idx_val]
+            verified_dim = (
+                "neutral"
+                if (dim_val == "need_question" and is_pure_emotional_indecision(base_ex["excerpt"]))
+                else dim_val
+            )
+            curated_excerpts.append({
+                **base_ex,
+                "dimensions": [] if verified_dim == "neutral" else [verified_dim],
+                "provenance": "neural" if verified_dim != "neutral" else "neutral",
+            })
+        semantic_curated = True
+    else:
+        limit = MAX_EXCERPTS if preserve_full_excerpts_when_no_provider else max_curated
+        curated_excerpts = clean_candidates[:limit]
+        semantic_curated = False
+
+    return {
+        **discourse,
+        "filtering_funnel": funnel,
+        "hidden_low_quality_or_profane": hidden_profane,
+        "collective_summary": collective_summary,
+        "excerpts": curated_excerpts,
+        "semantic_curated": semantic_curated,
+        "sparse_curated_voices": len(curated_excerpts) < 2,
+        "privacy_mode": "ram_only",
+    }
 
 
 def generate_discourse_brief(
@@ -1739,7 +2097,7 @@ def generate_discourse_brief(
     provider: EventAnalystProvider | None = None,
     provider_error: AnalystError | None = None,
 ) -> dict:
-    """Optional Gemini synthesis over anonymized live-discourse aggregates (reuses hardened Gemini cascade)."""
+    """Unified SSOT Gemini discourse brief (reuses collective curation prompt & 15-min RAM cache)."""
     started = time.perf_counter()
     lang: Literal["tr", "en"] = "tr" if language == "tr" else "en"
     raw_result = run.get("result") or {}
@@ -1787,63 +2145,31 @@ def generate_discourse_brief(
             "timing_ms": _timing(),
         }
 
-    llm_input = {
-        "topic": str(data.get("query") or "")[:120],
-        "study_language": data.get("language") or lang,
-        "sample_size": sample_size,
-        "theme_clusters": [
-            {
-                "label": str(t.get("label") or "")[:80],
-                "keywords": (t.get("keywords") or [])[:5],
-            }
-            for t in (data.get("themes") or [])[:4]
-        ],
-        "top_keywords": [item.get("term") for item in (data.get("top_keywords") or [])[:12] if item.get("term")],
-        "representative_posts": _select_diverse_excerpts(data.get("excerpts") or [], limit=18),
-    }
+    clean_excerpts = [
+        ex for ex in (data.get("excerpts") or [])
+        if isinstance(ex, dict) and ex.get("excerpt") and not contains_profanity_or_vulgarity(str(ex.get("excerpt") or ""))
+    ]
 
     llm_start = time.perf_counter()
-    try:
-        raw = provider.analyze(_discourse_brief_prompt(lang, sample_size), llm_input)
-        llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
-    except AnalystError as error:
-        llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
-        return {
-            **base,
-            "ai_status": "provider_error",
-            "model_used": provider.model,
-            "ai_error": error.public(model=provider.model),
-            "brief": None,
-            "timing_ms": _timing(llm_ms),
-        }
-    except Exception as error:
-        llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
-        secret = provider._secret() if hasattr(provider, "_secret") else None
-        fallback = AnalystError("gemini_unavailable", 502, detail=sanitize_detail(f"{type(error).__name__}: {error}", secret))
-        return {
-            **base,
-            "ai_status": "provider_error",
-            "model_used": provider.model,
-            "ai_error": fallback.public(model=provider.model),
-            "brief": None,
-            "timing_ms": _timing(llm_ms),
-        }
+    summary_obj, _curated, ai_err = build_collective_discourse_curation(
+        str(data.get("query") or "")[:120],
+        lang,
+        sample_size,
+        data.get("hissiyat_profile"),
+        list(data.get("themes") or []),
+        clean_excerpts,
+        provider=provider,
+        provider_error=provider_error,
+        max_curated=8,
+    )
+    llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
 
-    headline = _sanitize_monolingual_prose(scrub_pii(str(raw.get("headline") or "")), lang)[:240]
-    summary = _sanitize_monolingual_prose(scrub_pii(str(raw.get("summary") or "")), lang)[:1200]
-    dominant = [
-        _sanitize_monolingual_prose(scrub_pii(str(item)), lang)[:160]
-        for item in (raw.get("dominant_themes") or [])
-        if isinstance(item, str) and item.strip()
-    ][:5]
-    caveat = _sanitize_monolingual_prose(scrub_pii(str(raw.get("caveat") or "")), lang)[:400] or data.get("caveat", "")
-
-    if not summary:
+    if summary_obj.get("ai_status") != "verified":
         return {
             **base,
             "ai_status": "provider_error",
-            "model_used": provider.model,
-            "ai_error": {"code": "gemini_invalid_output", "http_status": 200, "detail": "Empty discourse summary.", "model": provider.model},
+            "model_used": summary_obj.get("model_used") or provider.model,
+            "ai_error": ai_err or {"code": "gemini_invalid_output", "http_status": 200, "detail": "Empty discourse summary.", "model": provider.model},
             "brief": None,
             "timing_ms": _timing(llm_ms),
         }
@@ -1851,13 +2177,13 @@ def generate_discourse_brief(
     return {
         **base,
         "ai_status": "verified",
-        "model_used": provider.model,
+        "model_used": summary_obj.get("model_used") or provider.model,
         "ai_error": None,
         "brief": {
-            "headline": headline or (f"{data.get('query', '')} — Söylem Özeti" if lang == "tr" else f"{data.get('query', '')} — Discourse Brief"),
-            "summary": summary,
-            "dominant_themes": dominant,
-            "caveat": caveat,
+            "headline": summary_obj["headline"],
+            "summary": summary_obj["summary"],
+            "dominant_themes": list(summary_obj.get("key_tensions") or []),
+            "caveat": summary_obj["caveat"],
         },
         "timing_ms": _timing(llm_ms),
     }

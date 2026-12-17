@@ -6,8 +6,9 @@ import {Link, useRouter} from '@/i18n/navigation';
 import {QUICK_PICK_TOPICS} from '@/lib/case-gallery';
 import {
   liveDiscourseCopy, validDiscourseQuery,
-  type DiscourseBriefResponse, type DiscourseFilteringFunnel, type DiscourseScope, type DiscourseSourceId, type HissiyatDimensionId, type LiveDiscourseResult,
+  type CollectiveDiscourseSummary, type DiscourseBriefResponse, type DiscourseFilteringFunnel, type DiscourseScope, type DiscourseSourceId, type HissiyatDimensionId, type LiveDiscourseResult,
 } from '@/lib/live-discourse';
+import {splitLabeledBullet} from '@/lib/monthly-pulse';
 import type {NlpEngineOption} from '@/lib/nlp-telemetry';
 import type {JourneyScope} from '@/lib/research-journey-scope';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type Draft, type Run} from '@/lib/research-workspace';
@@ -24,15 +25,72 @@ function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{([a-z]+)\}/g, (match, key: string) => values[key] ?? match);
 }
 
+export function CollectiveDiscourseCard({
+  summary,
+  compact = false,
+  testId = 'collective-discourse-summary',
+}: {
+  summary?: CollectiveDiscourseSummary | null;
+  compact?: boolean;
+  testId?: string;
+}) {
+  const uiLocale = useLocale() === 'tr' ? 'tr' : 'en';
+  const copy = liveDiscourseCopy[uiLocale];
+  if (!summary || (!summary.summary && !summary.headline)) return null;
+
+  return (
+    <div
+      className={compact ? 'pulse-collective-card is-compact' : 'pulse-collective-card'}
+      data-testid={testId}
+    >
+      <div className="pulse-collective-head">
+        <strong className="pulse-icon-label">
+          <svg className="ui-inline-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>{' '}
+          {copy.collectiveHeading}
+        </strong>
+        {summary.ai_status === 'verified' && summary.model_used && (
+          <span className="pulse-ai-chip">{summary.model_used}</span>
+        )}
+      </div>
+      {summary.headline && <h3 className="pulse-collective-headline">{summary.headline}</h3>}
+      {summary.summary && <p className="pulse-collective-summary">{summary.summary}</p>}
+      {summary.key_tensions.length > 0 && (
+        <ul className="pulse-collective-tensions">
+          {summary.key_tensions.map((item, idx) => {
+            const part = splitLabeledBullet(item);
+            return (
+              <li key={idx}>
+                {part.label ? (
+                  <>
+                    <strong className="brief-bullet-label">{part.label}:</strong> {part.body}
+                  </>
+                ) : (
+                  part.body
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {summary.caveat && <p className="pulse-caveat-note">{summary.caveat}</p>}
+    </div>
+  );
+}
+
 export function DiscourseFunnelBanner({
   funnel,
   lowHumanSample,
+  hiddenProfane,
 }: {
   funnel?: DiscourseFilteringFunnel;
   lowHumanSample?: boolean;
+  hiddenProfane?: number;
 }) {
   const uiLocale = useLocale() === 'tr' ? 'tr' : 'en';
-  const fCopy = liveDiscourseCopy[uiLocale].funnel;
+  const dCopy = liveDiscourseCopy[uiLocale];
+  const fCopy = dCopy.funnel;
   const number = new Intl.NumberFormat(uiLocale, {maximumFractionDigits: 0});
 
   if (!funnel || funnel.raw_fetched <= 0) return null;
@@ -41,6 +99,7 @@ export function DiscourseFunnelBanner({
   const totalNews = detNews + neuralNews;
   const irrel = funnel.excluded_irrelevant ?? 0;
   const human = funnel.human_sample_n ?? 0;
+  const profaneCount = hiddenProfane ?? funnel.hidden_low_quality_or_profane ?? 0;
   const showLowNotice = Boolean(lowHumanSample || (human < 5 && totalNews > 0));
   const newsTooltip = neuralNews > 0
     ? fill(fCopy.neuralDetail, {det: number.format(detNews), neural: number.format(neuralNews)})
@@ -64,6 +123,11 @@ export function DiscourseFunnelBanner({
               − {fill(fCopy.irrelevantFiltered, {count: number.format(irrel)})}
             </span>
           )}
+          {profaneCount > 0 && (
+            <span className="funnel-stat-chip is-muted">
+              − {fill(dCopy.hiddenProfaneNote, {count: number.format(profaneCount)})}
+            </span>
+          )}
           <span className="funnel-stat-chip is-human">
             → {fill(fCopy.humanKept, {count: number.format(human)})}
           </span>
@@ -71,7 +135,7 @@ export function DiscourseFunnelBanner({
       </div>
       {showLowNotice && (
         <aside className="low-human-notice" role="status" data-testid="low-human-sample-notice">
-          <strong>ⓘ {fCopy.lowSampleTitle}</strong>
+          <strong>{fCopy.lowSampleTitle}</strong>
           <p>{fill(fCopy.lowSampleBody, {news: number.format(totalNews), human: number.format(human)})}</p>
         </aside>
       )}
@@ -413,7 +477,11 @@ export function LiveDiscourseResultView({
         },
       ]} />
 
-      <DiscourseFunnelBanner funnel={data.filtering_funnel} lowHumanSample={data.low_human_sample} />
+      <DiscourseFunnelBanner
+        funnel={data.filtering_funnel}
+        lowHumanSample={data.low_human_sample}
+        hiddenProfane={data.hidden_low_quality_or_profane}
+      />
 
       {data.sample_size === 0 ? (
         <section className="product-result-card study-panel">
@@ -421,6 +489,8 @@ export function LiveDiscourseResultView({
         </section>
       ) : (
         <>
+          <CollectiveDiscourseCard summary={data.collective_summary} />
+
           <section className="product-result-card hissiyat-profile-card" aria-labelledby="hissiyat-profile-heading">
             <header className="hissiyat-card-head">
               <h2 id="hissiyat-profile-heading">{copy.profileTitle}</h2>
@@ -441,7 +511,7 @@ export function LiveDiscourseResultView({
                       </span>
                     </div>
                     <div className="hissiyat-bar-track" aria-hidden="true">
-                      <span className="hissiyat-bar-fill" style={{width: `${barWidth}%`}} />
+                      <span className={`hissiyat-bar-fill is-${dimId}`} style={{width: `${barWidth}%`}} />
                     </div>
                     <p className="hissiyat-bar-note">{meta.note}</p>
                   </li>
@@ -570,7 +640,20 @@ export function LiveDiscourseResultView({
                   <div>
                     <p className="event-analyst-section-label">{copy.aiDominantThemes}</p>
                     <ul className="discourse-brief-themes">
-                      {brief.brief.dominant_themes.map((item, idx) => <li key={idx}>{item}</li>)}
+                      {brief.brief.dominant_themes.map((item, idx) => {
+                        const part = splitLabeledBullet(item);
+                        return (
+                          <li key={idx}>
+                            {part.label ? (
+                              <>
+                                <strong className="brief-bullet-label">{part.label}:</strong> {part.body}
+                              </>
+                            ) : (
+                              part.body
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}
@@ -593,6 +676,9 @@ export function LiveDiscourseResultView({
                     <p className="result-chart-note">{copy.excerptsPrivacy}</p>
                     <ExcerptTranslateControl state={excerptTranslation} uiLocale={uiLocale} />
                   </div>
+                  {data.sparse_curated_voices && (
+                    <p className="entry-note">{copy.sparseVoicesNote}</p>
+                  )}
                   <ul className="discourse-excerpt-list">
                     {data.excerpts.map((item, idx) => {
                       const shown = excerptTranslation.getText(idx, item.excerpt);

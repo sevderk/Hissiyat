@@ -20,8 +20,12 @@ _BARE_DOMAIN_RE = re.compile(
     r"(?:\.[a-z]{2})?(?:/[^\s<>()\"']*)?\b",
     re.IGNORECASE,
 )
+# General ReDoS-safe bare URL / shortlink pattern (strictly O(N), zero nested quantifiers).
+# Catches arbitrary domain.tld/path shortlinks (e.g. boxd.it/hPy1RN, share.google/abc, t.co/xyz, nyti.ms/4ab)
+# without touching decimals (3.14/2), abbreviations (e.g./foo), or normal prose (and/or).
 _BARE_SHORTLINK_RE = re.compile(
-    r"\b(?:youtu\.be|t\.co|bit\.ly|tinyurl\.com|goo\.gl|ow\.ly|buff\.ly|dlvr\.it|share\.google)/[A-Za-z0-9_.-]+(?:\?[^\s<>()\"']*)?",
+    r"(?<![\w@.-])[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?)?"
+    r"\.[a-z]{2,12}/[A-Za-z0-9_~./%+?&=:#-]{2,160}",
     re.IGNORECASE,
 )
 _STRAY_SCHEME_RE = re.compile(r"\bhttps?\b\s*:?\s*(?://)?", re.IGNORECASE)

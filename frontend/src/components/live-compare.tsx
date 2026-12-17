@@ -30,6 +30,7 @@ import {firstWikiDay, lastWikiDay} from '@/lib/wiki-pageviews';
 import {NlpTelemetryBadge, NlpEngineSelector} from './nlp-telemetry';
 import {ExcerptTranslateControl, useExcerptTranslation} from './excerpt-translator';
 import {useRegisterDiscourseBrief} from './export-toolbar';
+import {CollectiveDiscourseCard} from './live-discourse';
 
 function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{([a-zA-Z]+)\}/g, (match, key: string) => values[key] ?? match);
@@ -646,11 +647,20 @@ function CompareSideExcerptsList({
   });
 
   if (side.excerpts.length === 0) {
-    return <p className="result-chart-note">{emptyLabel}</p>;
+    return (
+      <>
+        <CollectiveDiscourseCard summary={side.collective_summary} compact />
+        <p className="result-chart-note">{emptyLabel}</p>
+      </>
+    );
   }
 
   return (
     <>
+      <CollectiveDiscourseCard summary={side.collective_summary} compact />
+      {side.sparse_curated_voices && (
+        <p className="entry-note">{dCopy.sparseVoicesNote}</p>
+      )}
       <ExcerptTranslateControl state={translation} uiLocale={uiLocale} />
       <ul className="discourse-excerpt-list cmp-excerpt-scroll">
         {side.excerpts.map((ex, idx) => {
@@ -933,7 +943,7 @@ export function LiveCompareResultView({
 
         {/* Highlighted Shared Themes Strip */}
         <div className="cmp-theme-col is-shared cmp-shared-strip">
-          <h3>✦ {copy.sharedCenter}</h3>
+          <h3>{copy.sharedCenter}</h3>
           {data.theme_diff.shared_themes.length > 0 ? (
             <ul className="cmp-theme-pills">
               {data.theme_diff.shared_themes.map(t => {

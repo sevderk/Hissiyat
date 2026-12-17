@@ -22,7 +22,11 @@ from app.core.event_analyst import (
 from app.core.global_attention import build_global_attention_map, extract_geo_map_params_from_run
 from app.core.hybrid_nlp import get_nlp_capabilities
 from app.core.live_compare import LiveCompareScope, generate_compare_brief, run_live_compare_study
-from app.core.live_discourse import collect_live_discourse, generate_discourse_brief
+from app.core.live_discourse import (
+    collect_live_discourse,
+    enrich_discourse_with_semantic_curation,
+    generate_discourse_brief,
+)
 from app.core.monthly_pulse import (
     REGION_CONFIG as PULSE_REGION_CONFIG,
     PulseAnnualBriefInput,
@@ -443,15 +447,22 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
         elif isinstance(scope, DiscourseScope):
             nlp_cfg = request.app.state.settings.nlp_engine
             nlp_off = nlp_cfg == "lexical"
+            ai_provider, _ = event_analyst_provider(request)
             discourse_data = await run_in_threadpool(
-                lambda: collect_live_discourse(
-                    scope.query,
-                    scope.language,
-                    list(scope.sources),
-                    wiki_title=scope.wiki_title,
-                    nlp_engine=scope.nlp_engine,
-                    configured_nlp_mode=nlp_cfg,
-                    without_model_mode=nlp_off,
+                lambda: enrich_discourse_with_semantic_curation(
+                    collect_live_discourse(
+                        scope.query,
+                        scope.language,
+                        list(scope.sources),
+                        wiki_title=scope.wiki_title,
+                        nlp_engine=scope.nlp_engine,
+                        configured_nlp_mode=nlp_cfg,
+                        without_model_mode=nlp_off,
+                    ),
+                    ui_locale=scope.language,
+                    provider=ai_provider,
+                    max_curated=10,
+                    preserve_full_excerpts_when_no_provider=True,
                 )
             )
             result = {"kind": "discourse", "data": discourse_data}
@@ -459,6 +470,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
         elif isinstance(scope, Unified360Scope):
             nlp_cfg = request.app.state.settings.nlp_engine
             nlp_off = nlp_cfg == "lexical"
+            ai_provider, _ = event_analyst_provider(request)
             unified_data = await run_in_threadpool(
                 lambda: run_unified_360(
                     scope,
@@ -466,6 +478,7 @@ async def complete(request, session, run, scope, csv, key, text, pilot, related,
                     fixture_transport=workspace.fixture_transport,
                     configured_nlp_mode=nlp_cfg,
                     without_model_mode=nlp_off,
+                    provider=ai_provider,
                 )
             )
             result = {"kind": "unified_360", "data": unified_data}
@@ -672,6 +685,7 @@ async def start_unified_360_run(request: Request):
     try:
         nlp_cfg = request.app.state.settings.nlp_engine
         nlp_off = nlp_cfg == "lexical"
+        ai_provider, _ = event_analyst_provider(request)
         data = await asyncio.wait_for(
             run_in_threadpool(
                 lambda: run_unified_360(
@@ -680,6 +694,7 @@ async def start_unified_360_run(request: Request):
                     fixture_transport=workspace.fixture_transport,
                     configured_nlp_mode=nlp_cfg,
                     without_model_mode=nlp_off,
+                    provider=ai_provider,
                 )
             ),
             timeout=50.0,
@@ -800,6 +815,7 @@ async def start_compare_live_run(request: Request):
     nlp_off = nlp_cfg == "lexical"
     gpu_active = (not nlp_off) and scope.nlp_engine != "lexical" and (nlp_cfg in ("hybrid_gpu", "auto") or scope.nlp_engine == "hybrid_gpu")
     outer_timeout = 115.0 if gpu_active else 50.0
+    ai_provider, _ = event_analyst_provider(request)
     try:
         data = await asyncio.wait_for(
             run_in_threadpool(
@@ -809,6 +825,7 @@ async def start_compare_live_run(request: Request):
                     fixture_transport=workspace.fixture_transport,
                     configured_nlp_mode=nlp_cfg,
                     without_model_mode=nlp_off,
+                    provider=ai_provider,
                 )
             ),
             timeout=outer_timeout,

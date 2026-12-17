@@ -109,7 +109,7 @@ export const unified360Copy = {
     tabs: {
       overview: 'Genel Bakış & Grafikler',
       events: 'AI Olay Dedektifi',
-      discourse: 'Canlı Hissiyat & Söylem',
+      discourse: 'Canlı İnsan Söylemi',
       geo: 'Küresel Harita',
       geoBadge: 'Dünya',
       spikesBadge: '{count} zirve',
@@ -148,8 +148,8 @@ export const unified360Copy = {
       wikiUnavailable: 'Wikimedia API geçici olarak erişilemedi.',
     },
     sectionB: {
-      title: 'Bölüm B — Canlı Kamuoyu Hissiyatı ve Söylem',
-      subtitle: 'Anonimleştirilmiş kamuya açık paylaşımlardan 4 boyutlu Hissiyat profili, temalar ve gazetecilik kalitesinde Gemini özeti.',
+      title: 'Bölüm B — Canlı İnsan Söylemi',
+      subtitle: 'Anonimleştirilmiş kamuya açık paylaşımlardan 4 boyutlu söylem profili, temalar ve gazetecilik kalitesinde Gemini özeti.',
       empty: 'Seçilen açık kaynaklarda bu konu ve dil için son paylaşımlar arasında eşleşen içerik bulunamadı.',
       unavailable: 'Canlı söylem kaynaklarına geçici olarak erişilemedi.',
     },
@@ -196,7 +196,7 @@ export const unified360Copy = {
     tabs: {
       overview: 'Overview & Charts',
       events: 'AI Event Detective',
-      discourse: 'Live Hissiyat & Discourse',
+      discourse: 'Live Human Discourse',
       geo: 'Global Map',
       geoBadge: 'World',
       spikesBadge: '{count} spikes',
@@ -235,8 +235,8 @@ export const unified360Copy = {
       wikiUnavailable: 'Wikimedia API was temporarily unavailable.',
     },
     sectionB: {
-      title: 'Section B — Live Public Hissiyat & Discourse',
-      subtitle: '4-dimension Hissiyat profile, bilingual theme clusters, and journalistic Gemini summary from PII-scrubbed public posts.',
+      title: 'Section B — Live Human Discourse',
+      subtitle: '4-dimension discourse profile, bilingual theme clusters, and journalistic Gemini summary from PII-scrubbed public posts.',
       empty: 'No recent public posts matched this topic and language across the selected open sources.',
       unavailable: 'Live discourse sources were temporarily unavailable.',
     },

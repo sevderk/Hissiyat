@@ -376,7 +376,10 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
           aria-pressed={pinnedOnly}
           onClick={() => setPinnedOnly(value => !value)}
         >
-          ★ {hCopy.pinnedOnly}
+          <svg className="ui-inline-icon" width="13" height="13" viewBox="0 0 24 24" fill={pinnedOnly ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+          </svg>{' '}
+          {hCopy.pinnedOnly}
         </button>
       </div>
       <div className="history-kind-pills" role="group" aria-label={hCopy.allTypes}>
@@ -451,7 +454,14 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
                       <div className="entry-source-copy">
                         <div className="history-card-top">
                           <p className="entry-meta">
-                            {isPinned && <span className="history-pinned-pill">★ {hCopy.pinnedBadge}</span>}
+                            {isPinned && (
+                              <span className="history-pinned-pill">
+                                <svg className="ui-inline-icon" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                                </svg>{' '}
+                                {hCopy.pinnedBadge}
+                              </span>
+                            )}
                             <span>{sourceLabel(item)}</span>
                             {item.language && <span> · {item.language.toUpperCase()}</span>}
                             <span> · {copy.states[item.status]}</span>
@@ -490,7 +500,10 @@ export function ResearchRunList({copy, savedPilot = false}: {copy: WorkspaceCopy
                             disabled={busyId === item.id}
                             onClick={() => void togglePin(item)}
                           >
-                            {isPinned ? `★ ${hCopy.unpin}` : `☆ ${hCopy.pin}`}
+                            <svg className="ui-inline-icon" width="12" height="12" viewBox="0 0 24 24" fill={isPinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                            </svg>{' '}
+                            {isPinned ? hCopy.unpin : hCopy.pin}
                           </button>
                           <button
                             type="button"

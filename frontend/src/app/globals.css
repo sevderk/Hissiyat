@@ -736,8 +736,8 @@ a:focus-visible {
 .event-analyst {
   display: grid;
   gap: 1rem;
-  border-color: #c5d9cd;
-  background: linear-gradient(180deg, #fafdfb 0%, #ffffff 100%);
+  border-color: var(--obs-border-strong);
+  background: var(--obs-surface);
 }
 .event-analyst-header {
   display: flex;
@@ -748,13 +748,13 @@ a:focus-visible {
 }
 .event-analyst-header h3 {
   margin: 0;
-  color: #163d30;
-  font-size: 1.15rem;
-  font-weight: 750;
+  color: var(--obs-ink);
+  font-size: 1.12rem;
+  font-weight: 700;
 }
 .event-analyst-subtitle {
   margin-top: .25rem;
-  color: #466055;
+  color: var(--obs-ink-muted);
   font-size: .9rem;
   max-width: 72ch;
 }
@@ -763,9 +763,9 @@ a:focus-visible {
   align-items: center;
   padding: .22rem .6rem;
   border-radius: 999px;
-  background: #e6f2ec;
-  border: 1px solid #bfd8cb;
-  color: #1c5442;
+  background: var(--obs-surface-2);
+  border: 1px solid var(--obs-border-strong);
+  color: var(--obs-ink-2);
   font-size: .78rem;
   font-weight: 650;
   white-space: nowrap;
@@ -1252,11 +1252,11 @@ a:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: .75rem 1.25rem;
-  border-color: #c2dacd;
-  background: linear-gradient(90deg, #f3faf6 0%, #ffffff 100%);
+  border-color: var(--obs-border-strong);
+  background: var(--obs-surface);
 }
 .discourse-followup-callout strong {
-  color: #164234;
+  color: var(--obs-ink);
   font-size: 1rem;
 }
 .discourse-source-checks {
@@ -1264,23 +1264,23 @@ a:focus-visible {
   gap: .55rem;
   margin-block: .5rem;
   padding: .8rem .95rem;
-  border: 1px solid #d2e0d7;
+  border: 1px solid var(--obs-border);
   border-radius: .55rem;
-  background: #f9fcfa;
+  background: var(--obs-surface-2);
 }
 .discourse-source-checks.is-editorial {
   border-style: dashed;
-  border-color: #c5d3cb;
-  background: #f6f8f7;
+  border-color: var(--obs-border-strong);
+  background: var(--obs-surface);
 }
 .editorial-disclosure {
   margin-top: .5rem;
   padding-top: .65rem;
-  border-top: 1px dashed #d4e0d8;
+  border-top: 1px dashed var(--obs-border-strong);
 }
 .discourse-source-checks legend {
   font-weight: 700;
-  color: #1b4839;
+  color: var(--obs-ink);
   padding-inline: .3rem;
 }
 .discourse-source-option {
@@ -1292,7 +1292,7 @@ a:focus-visible {
   gap: .12rem;
 }
 .discourse-source-option small {
-  color: #496559;
+  color: var(--obs-ink-muted);
   font-weight: 400;
   font-size: .84rem;
 }
@@ -1305,9 +1305,14 @@ a:focus-visible {
 .hissiyat-card-head h2,
 .hissiyat-themes-card h2 {
   margin: 0;
-  color: #174435;
+  color: var(--obs-ink);
   font-size: 1.15rem;
-  font-weight: 750;
+  font-weight: 700;
+}
+.ui-inline-icon {
+  display: inline-block;
+  vertical-align: -2px;
+  flex-shrink: 0;
 }
 .hissiyat-bars {
   display: grid;
@@ -5505,6 +5510,16 @@ table th {
   gap: .28rem;
   font-size: .84rem;
   color: var(--obs-ink-soft);
+}
+.pulse-collective-card.is-compact {
+  padding: .8rem .95rem;
+  margin-bottom: .75rem;
+}
+.pulse-collective-card.is-compact .pulse-collective-headline {
+  font-size: .95rem;
+}
+.pulse-collective-card.is-compact .pulse-collective-summary {
+  font-size: .86rem;
 }
 .pulse-shield-pill {
   font-size: .76rem;

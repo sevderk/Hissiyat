@@ -67,9 +67,9 @@ export function formatDurationCompact(ms: number, locale: 'tr' | 'en'): string {
 /** Plain-language primary badge shown to everyday users in result views. */
 export function formatSimpleEnginePill(telemetry: NlpTelemetry, locale: 'tr' | 'en'): string {
   if (telemetry.gpu_accelerated && isHybridGpuEngine(telemetry.engine)) {
-    return locale === 'tr' ? '✦ Derin Yapay Zeka Analizi' : '✦ Deep AI Analysis';
+    return locale === 'tr' ? 'Derin Yapay Zeka Analizi' : 'Deep AI Analysis';
   }
-  return locale === 'tr' ? '⚡ Hızlı Temel Analiz' : '⚡ Fast Basic Analysis';
+  return locale === 'tr' ? 'Hızlı Temel Analiz' : 'Fast Basic Analysis';
 }
 
 /** Discreet technical summary shown inside collapsible Technical Details (for thesis jury / exports). */
@@ -99,9 +99,9 @@ export function formatEngineBadgeText(telemetry: NlpTelemetry, locale: 'tr' | 'e
     const gpu = shortGpuName(telemetry.device);
     const model = shortModelTag(telemetry.model_id);
     if (model) {
-      return locale === 'tr' ? `⚡ Hibrit GPU · ${model} (${gpu})` : `⚡ Hybrid GPU · ${model} (${gpu})`;
+      return locale === 'tr' ? `Hibrit GPU · ${model} (${gpu})` : `Hybrid GPU · ${model} (${gpu})`;
     }
-    return locale === 'tr' ? `⚡ Hibrit GPU · ${gpu}` : `⚡ Hybrid GPU · ${gpu}`;
+    return locale === 'tr' ? `Hibrit GPU · ${gpu}` : `Hybrid GPU · ${gpu}`;
   }
   return locale === 'tr' ? 'Hızlı Temel Analiz (Sözlük v1)' : 'Fast Basic Analysis (Lexical v1)';
 }

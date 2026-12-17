@@ -35,7 +35,7 @@ export function needsExcerptTranslation(
 
 export const excerptTranslateCopy = {
   tr: {
-    translateBtn: '🌐 Türkçeye Çevir',
+    translateBtn: 'Türkçeye Çevir',
     showOriginalBtn: 'Orijinali Göster',
     translating: 'Çevriliyor…',
     translatedTag: 'Çevrildi',
@@ -43,7 +43,7 @@ export const excerptTranslateCopy = {
     failed: 'Çeviri şu anda tamamlanamadı.',
   },
   en: {
-    translateBtn: '🌐 Translate to English',
+    translateBtn: 'Translate to English',
     showOriginalBtn: 'Show Original',
     translating: 'Translating…',
     translatedTag: 'Translated',

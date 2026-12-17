@@ -14,6 +14,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from app.core.trends_capabilities import normalize_trends_term, valid_term
+
 MAX_BODY_BYTES = 4096
 MAX_POSTS = 25
 MAX_RESPONSE_BYTES = 512 * 1024
@@ -104,12 +106,13 @@ class ResearchRequest(BaseModel):
             raise ValueError("Invalid date range.")
         if self.source == "google_trends":
             month_distance = (self.end_date.year - self.start_date.year) * 12 + self.end_date.month - self.start_date.month
+            raw_q = self.query.strip()
             if (self.start_date.day != 1 or self.end_date.day != 1
                     or self.end_date >= today.replace(day=1) or month_distance >= 12
                     or self.geography not in TRENDS_COUNTRIES
                     or self.language is not None or self.content is not None or self.analyze_discussion
-                    or not all(character.isalnum() or category(character).startswith("M") or character in " -'’"
-                               for character in self.query)):
+                    or "," in raw_q or bool(re.match(r"^/[mg]/", raw_q, re.IGNORECASE))
+                    or not valid_term(normalize_trends_term(raw_q))):
                 raise ValueError("Invalid Google Trends term, country or month range.")
             return self
         if self.source in POLIS_SOURCES:

@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.event_analyst import AnalystError, EventAnalystProvider, sanitize_detail
 from app.core.hybrid_nlp import NlpEngineRequest, classify_hissiyat_batch
 from app.core.live_discourse import (
+    _normalize_punctuation,
     _sanitize_monolingual_prose,
     detect_language,
     extract_bilingual_themes,
@@ -687,10 +688,12 @@ def _text_brief_prompt(language: Literal["tr", "en"], n_segments: int, seg_mode:
             "'18 segment', 'Bölüm 3'te %60' gibi mekanik sayı dökümü yazma). Metnin ton değişimini nitel ve akıcı anlat.\n"
             "2. İNGİLİZCE ETİKET SIZINTISI YASAK: Türkçe cümlelerin içine ASLA 'Experience', 'Need & Question', "
             "'Concern & Critique', 'Positive & Support', 'neutral_informational' gibi İngilizce terimler karıştırma.\n"
-            "3. SOMUT İÇERİK & AKIŞ SENTEZİ: Sana verilen anonim segment örneklerini, tema kümelerini ve metin içi "
-            "akış özetini okuyarak bu metnin/derlemenin gerçekte hangi ana argümanları, gerilimleri, soruları, "
-            "deneyimleri veya çözüm önerilerini ortaya koyduğunu ve tonun başlangıçtan sona nasıl evrildiğini "
-            "3–4 keskin, akıcı cümlede sentezle. `dominant_themes` alanında 3–4 somut bulgu/gerilim maddesi ver.\n"
+            "3. SOMUT İÇERİK & AKIŞ SENTEZİ: Kısa, sade ve aktif cümleler (en fazla ~20 sözcük) kullan. "
+            "Sana verilen anonim segment örneklerini, tema kümelerini ve metin içi akış özetini okuyarak bu metnin "
+            "gerçekte hangi ana argümanları, gerilimleri, soruları veya deneyimleri ortaya koyduğunu ve tonun "
+            "başlangıçtan sona nasıl değiştiğini 2–3 somut cümlede özetle. `dominant_themes` alanında her biri "
+            "`Kısa Etiket: tek cümlelik somut bulgu` biçiminde 3 taranabilir madde yaz. "
+            "'dengeli bir görünüm sergiledi', 'yoğun tartışma yürütmektedir', 'merak uyandırdı', 'kanıtladı' gibi soyut dolgu kalıplarını YASAKLA.\n"
             "4. UYDURMA YASAK: Verilen metinde geçmeyen hiçbir bilgi, kişi, tarih veya kaynağı uydurma.\n"
             f"5. SINIR NOTU: Örneklem büyüklüğünü (N={n_segments} segment) ve bağlam sınırını YALNIZCA `caveat` alanına "
             "tek bir sade cümle olarak yaz.\n"
@@ -711,10 +714,12 @@ def _text_brief_prompt(language: Literal["tr", "en"], n_segments: int, seg_mode:
         "cards and charts above (e.g. NEVER write '45% concern', '18 segments', or '60% in Section 3'). Describe tonal "
         "shifts qualitatively in crisp prose.\n"
         "2. NO INTERNAL LABELS OR FOREIGN TERMS: Never leak raw internal field names or Turkish labels into English.\n"
-        "3. CONCRETE CONTENT & ARC SYNTHESIS: Read the supplied anonymized segment excerpts, theme clusters, and "
-        "document progression flow closely. Synthesize the core arguments, recurring tensions, lived experiences, "
-        "questions, and how the tone evolves from opening to closing in 3–4 fluent sentences, plus 3–4 key findings "
-        "or tensions in `dominant_themes`.\n"
+        "3. CONCRETE CONTENT & ARC SYNTHESIS: Use short, plainspoken active sentences (max ~20 words). "
+        "Read the supplied anonymized segment excerpts, theme clusters, and document progression flow closely. "
+        "Synthesize the core arguments, recurring tensions, lived experiences, and tonal shift from opening to closing "
+        "in 2–3 concrete sentences, plus 3 scannable bullets in `dominant_themes` formatted strictly as "
+        "`Short Label: one-sentence concrete takeaway`. "
+        "BAN filler clichés ('balanced landscape', 'dynamic interplay', 'underscores the growing', 'sparked widespread discussion').\n"
         "4. ZERO HALLUCINATION: Never invent facts, people, dates, URLs, or claims absent from the supplied text.\n"
         f"5. CAVEAT PLACEMENT: Keep the 1-sentence scope/sample boundary (N={n_segments} segments) strictly inside `caveat`.\n"
         "Return ONLY valid JSON with this exact schema:\n"
@@ -836,14 +841,14 @@ def generate_text_lab_brief(
             "timing_ms": _timing(llm_ms),
         }
 
-    headline = _sanitize_monolingual_prose(scrub_pii(str(raw.get("headline") or "")), lang)[:240]
-    summary = _sanitize_monolingual_prose(scrub_pii(str(raw.get("summary") or "")), lang)[:1400]
+    headline = _normalize_punctuation(_sanitize_monolingual_prose(scrub_pii(str(raw.get("headline") or "")), lang))[:240]
+    summary = _normalize_punctuation(_sanitize_monolingual_prose(scrub_pii(str(raw.get("summary") or "")), lang))[:1400]
     dominant = [
-        _sanitize_monolingual_prose(scrub_pii(str(item)), lang)[:180]
+        _normalize_punctuation(_sanitize_monolingual_prose(scrub_pii(str(item)), lang))[:200]
         for item in (raw.get("dominant_themes") or [])
         if isinstance(item, str) and item.strip()
     ][:5]
-    caveat = _sanitize_monolingual_prose(scrub_pii(str(raw.get("caveat") or "")), lang)[:400] or data.get("caveat", "")
+    caveat = _normalize_punctuation(_sanitize_monolingual_prose(scrub_pii(str(raw.get("caveat") or "")), lang))[:400] or data.get("caveat", "")
 
     if not summary:
         return {

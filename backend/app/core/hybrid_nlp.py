@@ -74,48 +74,46 @@ _COMPACT_LABEL_MAP: dict[str, str] = {
     "experience": "experience",
 }
 
-_DOCUMENT_SYSTEM_PROMPT = """Classify one Turkish or English text segment into strict JSON:
+_DOCUMENT_SYSTEM_PROMPT = """Classify one Turkish or English text segment by communicative intent (NOT surface keywords) into strict JSON:
 {"is_news_or_bot": false, "labels": []}
 
 1. "is_news_or_bot": true ONLY for news headlines, contract/transfer announcements ("2032'ye kadar Real Madrid'de!", "resmi hesabından paylaşımı"), press-quote relays ("Mourinho: \"...\""), stat sheets ("15 G/A", "🅰️"), match headlines ("Elche 2-3 Real Madrid"), highlight promos, or gambling/ad spam. Set false for ANY human opinion, praise, critique, question, or experience.
 2. "labels": 0–2 items from ["positive_support", "concern_critique", "need_question", "experience"] ([] if is_news_or_bot is true or neutral):
-- "positive_support": Praise, pride, admiration, awe, gratitude, excitement. TR idioms: "göğsüm kabarıyor", "utanmasam ağlıcam", "gurur", "ayrıcalık", "helal olsun", "çok iyi top oynadı", "tebrik". EN idioms: "not of this earth", "top two ... not second", "excellent game", "incredibly proud", "ripped ... open".
-- "concern_critique": Author's own criticism, frustration, anger, worry, or complaint ("starting ... is insane", "doomed to failure", "sinir bozucu", "berbat").
-- "need_question": Author's genuine factual/help question or advice request ("Sizce ... mı?", "Should he start?"). NEVER use for emotional indecision/ambivalence ("Still don't know how I feel", "mixed feelings", "on the fence", "ne hissedeceğimi bilmiyorum", "kararsızım", "emin değilim") — those are neutral [].
-- "experience": STRICT! ONLY when author explicitly describes their OWN firsthand activity/viewing/usage ("izledim", "izliyorum", "gittim", "denedim", "kullandım", "I watched", "I tried", "I used", "I went"). NEVER use "experience" for general opinions, praise, pride, or commentary!
+- "positive_support": Genuine praise, pride, admiration, awe, gratitude, or excitement. NEVER trigger on negated praise ("not because it's a good movie (it's not)", "iyi bir film değil") or sarcasm — those are "concern_critique".
+- "concern_critique": Author's own criticism, skepticism, frustration, sarcasm, anger, worry, or complaint ("starting ... is insane", "not a good movie (it's not)", "sinir bozucu", "berbat").
+- "need_question": ONLY genuine factual questions, help/advice requests, or polls ("Sizce ... mı?", "Should he start?", "Anyone know where to watch?"). NEVER use for rhetorical/conversational "I need everyone to..." or "maybe I need to start following..." (those are opinion/critique or neutral []), and NEVER use for emotional ambivalence ("don't know how I feel", "mixed feelings", "kararsızım").
+- "experience": STRICT! ONLY when author explicitly narrates their OWN firsthand activity/viewing/usage ("izledim", "izliyorum", "gittim", "denedim", "kullandım", "I watched", "I tried", "I used", "I went"). NEVER use "experience" for general opinions, praise, or commentary!
 
 Examples:
 "Ulan haberleri okudukça göğsüm kabarıyor utanmasam ağlıcam" -> {"is_news_or_bot": false, "labels": ["positive_support"]}
-"Arda Guler is top two chance creator itw and he is not second" -> {"is_news_or_bot": false, "labels": ["positive_support"]}
+"i need everyone to watch this not because it's a good movie (it's not)" -> {"is_news_or_bot": false, "labels": ["concern_critique"]}
+"Okay maybe I need to start following these markets more closely." -> {"is_news_or_bot": false, "labels": []}
 "canlı maçı izliyorum, arda çok iyi top oynadı tebrik ediyorum" -> {"is_news_or_bot": false, "labels": ["experience", "positive_support"]}
 "Arda Güler, 2032'ye kadar Real Madrid'de!" -> {"is_news_or_bot": true, "labels": []}
 Output ONLY the JSON object."""
 
-_TOPIC_SYSTEM_PROMPT = """Classify one Turkish or English post for the given Topic. Output ONLY strict JSON:
+_TOPIC_SYSTEM_PROMPT = """Classify one Turkish or English post for the given Topic by communicative intent (NOT surface keywords). Output ONLY strict JSON:
 {"kind": "human_about_topic", "labels": []}
 
 1. "kind" MUST be one of:
 - "news_or_bot": News headlines, contract/transfer posts ("2032'ye kadar Real Madrid'de!"), journalist interview relays ("Asked X about...: \"...\""), press quotes ("Name: \"...\""), stat sheets ("15 G/A"), match scores, or ad/gambling spam.
-- "off_topic_analogy": The main subject is NOT Topic — even if the author has a strong opinion ("Unpopular take:", complaint, hypothetical) about ANOTHER subject (FSD/self-driving, AI, Lemmy/Fediverse, unrelated celebrities like "Jim Carrey ... or X designing clothes" or "Elon Musk ... I imagine X", or whether the author could drive a race car) and only mentions Topic as a passing metaphor ("equivalent of a X"), analogy, or side list item ("two dozen X subs").
+- "off_topic_analogy": The main subject is NOT Topic — even if the author has a strong opinion about ANOTHER subject (FSD/self-driving, AI, Lemmy/Fediverse, unrelated celebrities) and only mentions Topic as a passing metaphor, analogy, or side list item.
 - "human_about_topic": Genuine human praise, critique, question, experience, or direct remark actually ABOUT Topic itself.
 
-2. "labels": 0–2 from ["positive_support", "concern_critique", "need_question", "experience"] scored ONLY toward Topic. MUST be [] if kind != "human_about_topic" OR if the post is a plain neutral remark ("X said something like that too I think.").
-- "positive_support": Praise, pride, awe, admiration ABOUT Topic (TR: "göğsüm kabarıyor", "utanmasam ağlıcam", "ayrıcalık", "bu ayrıcalığı idrak edebildiğimizi düşünmüyorum", "çok iyi top oynadı", "tebrik"; EN: "not of this earth", "top two ... not second", "excellent game", "masterclass").
-- "concern_critique": Criticism, disappointment, frustration, worry ABOUT Topic. NEVER use for neutral match predictions, polls, or head-to-head questions ("One point separates ... Who finishes higher on Sunday?").
-- "need_question": Genuine factual/help question, poll, or prediction prompt ABOUT Topic ("Who finishes higher on Sunday?", "Sizce ... mı?"). NEVER use for emotional indecision or ambivalence ("Still don't know how I feel about X", "mixed feelings", "on the fence", "torn between", "ne hissedeceğimi bilmiyorum", "kararsızım", "emin değilim", "kafam karışık") — return [] instead.
-- "experience": ONLY author's explicit firsthand viewing/usage involving Topic ("izledim", "izliyorum", "izlemiş olduk", "I watched", "I went"). NEVER for opinions or hypotheticals.
+2. "labels": 0–2 from ["positive_support", "concern_critique", "need_question", "experience"] scored ONLY toward Topic by communicative intent. MUST be [] if kind != "human_about_topic" OR if the post is a plain neutral remark.
+- "positive_support": Genuine praise, pride, awe, admiration ABOUT Topic (TR: "göğsüm kabarıyor", "utanmasam ağlıcam", "ayrıcalık", "çok iyi top oynadı", "tebrik"; EN: "not of this earth", "top two ... not second", "excellent game", "masterclass"). NEVER use for negated praise ("not because it's a good movie (it's not)", "iyi değil") or sarcasm!
+- "concern_critique": Criticism, sarcasm, negated praise, disappointment, frustration, or worry ABOUT Topic. NEVER use for neutral match predictions, polls, or head-to-head questions.
+- "need_question": ONLY genuine factual/help questions, advice requests, or polls ABOUT Topic ("Who finishes higher on Sunday?", "Sizce ... mı?"). NEVER use for conversational/rhetorical "I need everyone to..." or "maybe I need to start following..." (those are opinion/critique or neutral []), and NEVER use for emotional ambivalence ("don't know how I feel", "mixed feelings", "kararsızım", "emin değilim").
+- "experience": ONLY author's explicit firsthand viewing/usage involving Topic ("izledim", "izliyorum", "I watched", "I went"). NEVER for opinions or hypotheticals.
 
 Examples:
 Topic: Arda Güler | Post: "Ulan haberleri okudukça göğsüm kabarıyor utanmasam ağlıcam" -> {"kind": "human_about_topic", "labels": ["positive_support"]}
-Topic: Arda Güler | Post: "neyse arda güler izlemiş olduk en azından güzel oldu" -> {"kind": "human_about_topic", "labels": ["experience", "positive_support"]}
-Topic: Kimi Antonelli | Post: "Honestly Antonelli's qualifying pace has been really disappointing this season." -> {"kind": "human_about_topic", "labels": ["concern_critique"]}
+Topic: Avengers: Doomsday | Post: "i need everyone to watch this not because it's a good movie (it's not)" -> {"kind": "human_about_topic", "labels": ["concern_critique"]}
+Topic: Avengers: Doomsday | Post: "Okay maybe I need to start following box office markets for Avengers: Doomsday." -> {"kind": "human_about_topic", "labels": []}
+Topic: Avengers: Doomsday | Post: "Still don't know how I feel about Avengers: Doomsday honestly." -> {"kind": "human_about_topic", "labels": []}
 Topic: Kimi Antonelli | Post: "One point separates Antonelli and Russell in the standings. Who finishes higher on Sunday?" -> {"kind": "human_about_topic", "labels": ["need_question"]}
 Topic: Max Verstappen | Post: "Asked Max Verstappen about his recent trip: \"We need urgent action.\"" -> {"kind": "news_or_bot", "labels": []}
-Topic: Max Verstappen | Post: "Unpopular take: Even with perfect FSD (robotic equivalent of a Max Verstappen in every car), crashes still happen." -> {"kind": "off_topic_analogy", "labels": []}
-Topic: Max Verstappen | Post: "Jim Carrey painting or Max Verstappen designing clothes — celebrities trying random hobbies." -> {"kind": "off_topic_analogy", "labels": []}
-Topic: Max Verstappen | Post: "On Lemmy you can enjoy: broken federation and two dozen Max Verstappen subs" -> {"kind": "off_topic_analogy", "labels": []}
-Topic: Max Verstappen | Post: "Max Verstappen said something like that too I think." -> {"kind": "human_about_topic", "labels": []}
-Topic: Avengers: Doomsday | Post: "Still don't know how I feel about Avengers: Doomsday honestly." -> {"kind": "human_about_topic", "labels": []}"""
+Topic: Max Verstappen | Post: "Unpopular take: Even with perfect FSD (robotic equivalent of a Max Verstappen in every car), crashes still happen." -> {"kind": "off_topic_analogy", "labels": []}"""
 
 _SYSTEM_PROMPT = _DOCUMENT_SYSTEM_PROMPT
 
@@ -779,28 +777,18 @@ def classify_hissiyat_batch(
                         excluded_news_indices.append(idx)
                     continue
 
-                # Authoritative pragmatic judgment: Qwen2.5 promotes nuanced human stance and vetoes
-                # misleading lexical false positives, while preserving high-precision lexical
-                # `positive_support` on verified genuine human posts when not contradicted by critique.
-                merged_dims = list(qwen_dims)
-                if (
-                    "positive_support" in lex_set
-                    and "positive_support" not in qwen_set
-                    and "concern_critique" not in qwen_set
-                ):
-                    if len(merged_dims) >= 2:
-                        merged_dims = [merged_dims[0], "positive_support"]
-                    else:
-                        merged_dims.append("positive_support")
-                merged_set = set(merged_dims)
+                # Semantic-first authority: Qwen2.5's communicative-intent verdict completely replaces
+                # preliminary lexical keyword tags — NEVER union legacy lexical matches back in.
+                final_dims = list(qwen_dims)
+                final_set = set(final_dims)
 
-                final_labels[idx] = merged_dims
-                if lex_set - merged_set:
+                final_labels[idx] = final_dims
+                if lex_set - final_set:
                     lexical_vetoed_count += 1
 
-                if not merged_dims:
+                if not final_dims:
                     provenances[idx] = "neutral"
-                elif lex_set & merged_set:
+                elif lex_set & final_set:
                     provenances[idx] = "hybrid"
                 else:
                     provenances[idx] = "neural"

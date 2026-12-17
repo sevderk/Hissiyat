@@ -1,5 +1,12 @@
 import type {AiErrorInfo, StageTimingMs} from './event-analyst.ts';
-import type {DiscourseExcerpt, DiscourseSourceId, DiscourseTheme, HissiyatDimensionId, HissiyatProfile} from './live-discourse.ts';
+import type {
+  CollectiveDiscourseSummary,
+  DiscourseExcerpt,
+  DiscourseSourceId,
+  DiscourseTheme,
+  HissiyatDimensionId,
+  HissiyatProfile,
+} from './live-discourse.ts';
 import type {NlpEngineOption, NlpTelemetry} from './nlp-telemetry.ts';
 import type {PeakLag} from './series-analysis.ts';
 import type {Unified360Result, Unified360Window} from './unified-360.ts';
@@ -109,6 +116,10 @@ export type CompareSideEntry = {
   sub_status?: Unified360Result['sub_status'];
   excerpts: DiscourseExcerpt[];
   excerpts_stripped_on_save?: boolean;
+  collective_summary?: CollectiveDiscourseSummary | null;
+  semantic_curated?: boolean;
+  sparse_curated_voices?: boolean;
+  hidden_low_quality_or_profane?: number;
 };
 
 export type CompareKpiMatrix = {

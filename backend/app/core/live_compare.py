@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 
 from app.core.event_analyst import AnalystError, EventAnalystProvider, sanitize_detail
 from app.core.hybrid_nlp import NlpEngineRequest, release_cuda_cache
-from app.core.live_discourse import _sanitize_monolingual_prose, _select_diverse_excerpts
+from app.core.live_discourse import _normalize_punctuation, _sanitize_monolingual_prose, _select_diverse_excerpts
 from app.core.pii_scrub import scrub_pii
 from app.core.topic_model import combined_stop_words
 from app.core.unified_study import (
@@ -543,7 +543,11 @@ def _compact_side_entry(slot: str, topic: str, study: dict, kpi: dict) -> dict:
         "themes": discourse.get("themes") or [],
         "top_keywords": discourse.get("top_keywords") or [],
         "filtering_funnel": discourse.get("filtering_funnel"),
+        "hidden_low_quality_or_profane": int(discourse.get("hidden_low_quality_or_profane") or 0),
         "nlp_telemetry": discourse.get("nlp_telemetry"),
+        "collective_summary": discourse.get("collective_summary"),
+        "semantic_curated": bool(discourse.get("semantic_curated")),
+        "sparse_curated_voices": bool(discourse.get("sparse_curated_voices")),
         "sub_status": study.get("sub_status"),
         "excerpts": discourse.get("excerpts") or [],
         "excerpts_stripped_on_save": False,
@@ -560,6 +564,7 @@ def run_live_compare_study(
     configured_nlp_mode: NlpEngineRequest | None = None,
     without_model_mode: bool = False,
     max_neural_segments_per_side: int | None = None,
+    provider: EventAnalystProvider | None = None,
 ) -> dict:
     """Execute 2–4 360° studies concurrently with bounded GPU budget (<= 42 total) and structured diffs."""
     child_scopes = scope.child_scopes()
@@ -594,6 +599,7 @@ def run_live_compare_study(
             configured_nlp_mode=configured_nlp_mode,
             without_model_mode=without_model_mode,
             max_neural_segments=effective_cap,
+            provider=provider,
         )
 
     def _fallback_side(child_scope: Unified360Scope, error_code: str) -> dict:
@@ -861,14 +867,14 @@ def generate_compare_brief(
             "timing_ms": _timing(llm_ms),
         }
 
-    headline = _sanitize_monolingual_prose(scrub_pii(str(raw.get("headline") or "")), lang)[:240]
-    summary = _sanitize_monolingual_prose(scrub_pii(str(raw.get("summary") or "")), lang)[:1200]
+    headline = _normalize_punctuation(_sanitize_monolingual_prose(scrub_pii(str(raw.get("headline") or "")), lang))[:240]
+    summary = _normalize_punctuation(_sanitize_monolingual_prose(scrub_pii(str(raw.get("summary") or "")), lang))[:1200]
     bullets = [
-        _sanitize_monolingual_prose(scrub_pii(str(item)), lang)[:220]
+        _normalize_punctuation(_sanitize_monolingual_prose(scrub_pii(str(item)), lang))[:220]
         for item in (raw.get("contrast_bullets") or [])
         if isinstance(item, str) and item.strip()
     ][:4]
-    caveat = _sanitize_monolingual_prose(scrub_pii(str(raw.get("caveat") or "")), lang)[:400]
+    caveat = _normalize_punctuation(_sanitize_monolingual_prose(scrub_pii(str(raw.get("caveat") or "")), lang))[:400]
 
     if not summary:
         return {

@@ -15,8 +15,9 @@ import unicodedata
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from app.core.cross_study import TRENDS_API, compare_wiki_trends
+from app.core.event_analyst import EventAnalystProvider
 from app.core.hybrid_nlp import NlpEngineRequest
-from app.core.live_discourse import collect_live_discourse
+from app.core.live_discourse import collect_live_discourse, enrich_discourse_with_semantic_curation
 from app.core.research import ResearchError
 from app.core.series_analysis import analyze_series
 from app.core.wiki_pageviews import (
@@ -235,6 +236,7 @@ def _default_discourse_runner(
     configured_nlp_mode: NlpEngineRequest | None = None,
     without_model_mode: bool = False,
     max_neural_segments: int | None = None,
+    provider: EventAnalystProvider | None = None,
 ) -> dict:
     try:
         data = collect_live_discourse(
@@ -247,6 +249,13 @@ def _default_discourse_runner(
             configured_nlp_mode=configured_nlp_mode,
             without_model_mode=without_model_mode,
             max_neural_segments=max_neural_segments,
+        )
+        data = enrich_discourse_with_semantic_curation(
+            data,
+            ui_locale=scope.language,
+            provider=provider,
+            max_curated=10,
+            preserve_full_excerpts_when_no_provider=True,
         )
         status = "ok" if int(data.get("sample_size") or 0) > 0 else "empty"
         return {"status": status, "data": data, "error": None}
@@ -333,6 +342,7 @@ def run_unified_360(
     configured_nlp_mode: NlpEngineRequest | None = None,
     without_model_mode: bool = False,
     max_neural_segments: int | None = None,
+    provider: EventAnalystProvider | None = None,
 ) -> dict:
     """Execute Wikipedia, Live Google Trends, and Live Discourse in parallel with strict wall-clock deadline."""
     if deadline_seconds is None:
@@ -355,6 +365,7 @@ def run_unified_360(
             configured_nlp_mode=configured_nlp_mode,
             without_model_mode=without_model_mode,
             max_neural_segments=max_neural_segments,
+            provider=provider,
         )
     )
 

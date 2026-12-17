@@ -26,6 +26,7 @@ import {
 } from '@/lib/monthly-pulse';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError} from '@/lib/research-workspace';
 import {ExcerptTranslateControl, useExcerptTranslation} from './excerpt-translator';
+import {CollectiveDiscourseCard} from './live-discourse';
 import {NlpTelemetryBadge} from './nlp-telemetry';
 
 function fill(template: string, values: Record<string, string>) {
@@ -1316,37 +1317,10 @@ export function MonthlyPulseStudio() {
 
             {!streamBusy && activeStreamData && (
               <div className="pulse-stream-body">
-                {activeStreamData.collective_summary && (
-                  <div className="pulse-collective-card" data-testid="pulse-collective-summary">
-                    <div className="pulse-collective-head">
-                      <strong className="pulse-icon-label"><PulseIcon kind="chat" /> {copy.collectiveHeading}</strong>
-                      {activeStreamData.collective_summary.ai_status === 'verified' && activeStreamData.collective_summary.model_used && (
-                        <span className="pulse-ai-chip">{activeStreamData.collective_summary.model_used}</span>
-                      )}
-                    </div>
-                    <h3 className="pulse-collective-headline">{activeStreamData.collective_summary.headline}</h3>
-                    <p className="pulse-collective-summary">{activeStreamData.collective_summary.summary}</p>
-                    {activeStreamData.collective_summary.key_tensions.length > 0 && (
-                      <ul className="pulse-collective-tensions">
-                        {activeStreamData.collective_summary.key_tensions.map((item, idx) => {
-                          const part = splitLabeledBullet(item);
-                          return (
-                            <li key={idx}>
-                              {part.label ? (
-                                <>
-                                  <strong className="brief-bullet-label">{part.label}:</strong> {part.body}
-                                </>
-                              ) : (
-                                part.body
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                    <p className="pulse-caveat-note">ⓘ {activeStreamData.collective_summary.caveat}</p>
-                  </div>
-                )}
+                <CollectiveDiscourseCard
+                  summary={activeStreamData.collective_summary}
+                  testId="pulse-collective-summary"
+                />
 
                 <div className="pulse-stream-meta-row">
                   {activeStreamData.filtering_funnel && (

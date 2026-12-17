@@ -57,11 +57,11 @@ test('plain-language NLP pills, collapsible technical details, and TR/EN copy pa
   assert.equal(formatDurationCompact(4800, 'en'), '4.8 s');
   assert.equal(formatDurationCompact(6, 'tr'), '6 ms');
 
-  // Plain-language primary badges
-  assert.equal(formatSimpleEnginePill(gpuTelemetry, 'tr'), '✦ Derin Yapay Zeka Analizi');
-  assert.equal(formatSimpleEnginePill(gpuTelemetry, 'en'), '✦ Deep AI Analysis');
-  assert.equal(formatSimpleEnginePill(cpuTelemetry, 'tr'), '⚡ Hızlı Temel Analiz');
-  assert.equal(formatSimpleEnginePill(cpuTelemetry, 'en'), '⚡ Fast Basic Analysis');
+  // Plain-language primary badges (zero decorative emojis)
+  assert.equal(formatSimpleEnginePill(gpuTelemetry, 'tr'), 'Derin Yapay Zeka Analizi');
+  assert.equal(formatSimpleEnginePill(gpuTelemetry, 'en'), 'Deep AI Analysis');
+  assert.equal(formatSimpleEnginePill(cpuTelemetry, 'tr'), 'Hızlı Temel Analiz');
+  assert.equal(formatSimpleEnginePill(cpuTelemetry, 'en'), 'Fast Basic Analysis');
 
   // Discreet collapsible technical details (for thesis jury)
   assert.equal(
@@ -74,8 +74,8 @@ test('plain-language NLP pills, collapsible technical details, and TR/EN copy pa
   );
 
   // Full technical strings retained for Markdown exports
-  assert.equal(formatEngineBadgeText(gpuTelemetry, 'tr'), '⚡ Hibrit GPU · Qwen2.5-3B (RTX 3060)');
-  assert.equal(formatEngineBadgeText(gpuTelemetry, 'en'), '⚡ Hybrid GPU · Qwen2.5-3B (RTX 3060)');
+  assert.equal(formatEngineBadgeText(gpuTelemetry, 'tr'), 'Hibrit GPU · Qwen2.5-3B (RTX 3060)');
+  assert.equal(formatEngineBadgeText(gpuTelemetry, 'en'), 'Hybrid GPU · Qwen2.5-3B (RTX 3060)');
   assert.equal(
     formatNeuralLiftText(gpuTelemetry, 'tr'),
     'Sözlük: 4 · Yapay Zeka Katkısı: +9 segment · 2 düzeltme · 4800 ms',
@@ -169,7 +169,7 @@ test('Markdown and JSON exports embed Qwen2.5 telemetry & filtering_funnel while
   };
 
   const md = buildMarkdownBriefing(discourseRun, 'tr');
-  assert.ok(md.includes('⚡ Hibrit GPU · Qwen2.5-3B (RTX 3060)'));
+  assert.ok(md.includes('Hibrit GPU · Qwen2.5-3B (RTX 3060)'));
   assert.ok(md.includes('Qwen/Qwen2.5-3B-Instruct'));
   assert.ok(md.includes('4bit-nf4'));
   assert.ok(md.includes('İnsan Söylemi Süzgeci'));

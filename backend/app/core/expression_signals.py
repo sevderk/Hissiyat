@@ -130,11 +130,12 @@ _HISSIYAT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"bilen var mi|var mi\b|olur mu\b|mumkun mu\b|degil mi\b|gelir mi\b|yapilir mi\b|"
             r"soru(?:m|nuz|lar\w*|su|yu|ya)\b|"
             r"oneri(?:niz|si|ler\w*)?\b|tavsiye(?:niz|si|ler\w*)?\b|yardim(?:ci)?\b|"
-            r"ariyorum\b|lazim\b|ihtiyac(?:im|imiz)\b|merak ediyor\w*|ne dusunuyorsunuz|fikri olan|"
-            # English genuine inquiry, curiosity & advice-seeking phrases
+            r"(?:bilgi|tavsiye|oneri|yardim)\s+(?:ariyorum|lazim|ihtiyacim|istiyorum)\b|"
+            r"merak ediyor\w*|ne dusunuyorsunuz|fikri olan|"
+            # English genuine inquiry, curiosity & advice-seeking phrases (NEVER bare 'i need' / 'need to'!)
             r"anyone know|does anyone|can anyone|could someone|anybody know|"
             r"looking for (?:a|an|some|advice|recommendations?|tips|help|info)|"
-            r"any recommendations?|any tips|any advice|need (?:help|advice|guidance|info|information)|"
+            r"any recommendations?|any tips|any advice|need (?:help|advice|guidance|info|information)\b|"
             r"wonder(?:ing)? (?:if|whether|how|why|what|when)|curious (?:if|whether|how|why|about|to see)|"
             r"how (?:do|can|should|does) (?:i|you|we|he|she|they|his|this)|should (?:i|we|they|he|she)\b|eli5"
             r")\b"
@@ -255,12 +256,26 @@ def is_pure_emotional_indecision(text: str) -> bool:
     return not bool(_EXPLICIT_HELP_OR_QUESTION_RE.search(folded))
 
 
+_NEGATED_POSITIVE_RE = re.compile(
+    r"\b(?:"
+    r"(?:not|never|hardly|barely|isn['’]?t|wasn['’]?t|aren['’]?t|weren['’]?t|don['’]?t|didn['’]?t|doesn['’]?t|ain['’]?t)"
+    r"\s+(?:because\s+it['’]?s\s+|that\s+it['’]?s\s+|really\s+|very\s+|so\s+|a\s+|an\s+|particularly\s+|actually\s+){0,3}"
+    r"(?:good|great|awesome|amazing|love(?:d|s)?|impressive|impressed|proud|excited|exciting|helpful|excellent|"
+    r"promising|glad|fantastic|brilliant|wonderful|enjoy(?:ed|able)?|incredible|superb|stellar|phenomenal|deserved|deserves|outstanding|remarkable)|"
+    r"(?:harika|super|mukemmel|muhtesem|sahane|etkileyici|iyi|guzel|basarili|faydali|yararli|memnun|umutlu|keyifli|yetenekli)\s+degil\w*|"
+    r"begenmedim|begenmiyorum|sevmedim|sevmiyorum|memnun\s+kalmadim|desteklemiyorum"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 def classify_hissiyat_dimensions(text: str) -> list[str]:
-    """Return matching Hissiyat dimensions for one anonymized text (multi-label, TR+EN)."""
+    """Conservative high-precision offline/no-AI fallback classifier (multi-label, TR+EN)."""
     folded = _bilingual_fold(text)
     question_folded = _PRESS_QA_REPORTING_RE.sub(" ", folded)
     question_folded = _EMOTIONAL_INDECISION_RE.sub(" ", question_folded)
     critique_folded = _PRESS_CRITIQUE_REPORTING_RE.sub(" ", folded)
+    positive_folded = _NEGATED_POSITIVE_RE.sub(" ", folded)
     pure_indecision = is_pure_emotional_indecision(text)
     matched: list[str] = []
     for dim_id, pattern in _HISSIYAT_RULES:
@@ -270,10 +285,14 @@ def classify_hissiyat_dimensions(text: str) -> list[str]:
             target = question_folded
         elif dim_id == "concern_critique":
             target = critique_folded
+        elif dim_id == "positive_support":
+            target = positive_folded
         else:
             target = folded
         if pattern.search(target):
             matched.append(dim_id)
+    if _NEGATED_POSITIVE_RE.search(folded) and "concern_critique" not in matched:
+        matched.append("concern_critique")
     return matched
 
 

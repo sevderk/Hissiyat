@@ -13,6 +13,7 @@ import {formatPeakLagText} from '@/lib/event-analyst';
 import {
   liveDiscourseCopy, type DiscourseBriefResponse, type DiscourseSourceId, type HissiyatDimensionId,
 } from '@/lib/live-discourse';
+import {splitLabeledBullet} from '@/lib/monthly-pulse';
 import type {NlpEngineOption} from '@/lib/nlp-telemetry';
 import type {JourneyScope} from '@/lib/research-journey-scope';
 import {
@@ -22,7 +23,7 @@ import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type 
 import {EventAnalystPanel} from './event-analyst';
 import {ExcerptTranslateControl, useExcerptTranslation} from './excerpt-translator';
 import {useRegisterDiscourseBrief} from './export-toolbar';
-import {DiscourseFunnelBanner} from './live-discourse';
+import {CollectiveDiscourseCard, DiscourseFunnelBanner} from './live-discourse';
 import {NlpEngineSelector, NlpTelemetryBadge} from './nlp-telemetry';
 import {ResearchResultLayout} from './research-result-layout';
 import {TrendPlot} from './trend-plot';
@@ -147,7 +148,7 @@ export function Unified360Form({
     <section id="unified-360-study" aria-labelledby="unified-360-heading">
       {prefill?.topic && (
         <p className="studio-prefill-banner" role="status">
-          <strong>★ {prefill.topic}</strong> · {copy.prefillNote}
+          <strong>{prefill.topic}</strong> · {copy.prefillNote}
         </p>
       )}
       <form className="study-form studio-card-form" onSubmit={onSubmit} noValidate>
@@ -802,6 +803,7 @@ export function Unified360ResultView({
           <DiscourseFunnelBanner
             funnel={discourse.filtering_funnel}
             lowHumanSample={discourse.low_human_sample}
+            hiddenProfane={discourse.hidden_low_quality_or_profane}
           />
         )}
 
@@ -811,6 +813,8 @@ export function Unified360ResultView({
           </div>
         ) : (
           <>
+            <CollectiveDiscourseCard summary={discourse.collective_summary} />
+
             <section className="product-result-card hissiyat-profile-card" aria-labelledby="u360-hissiyat-heading">
               <header className="hissiyat-card-head">
                 <h3 id="u360-hissiyat-heading">{dCopy.profileTitle}</h3>
@@ -831,7 +835,7 @@ export function Unified360ResultView({
                         </span>
                       </div>
                       <div className="hissiyat-bar-track" aria-hidden="true">
-                        <span className="hissiyat-bar-fill" style={{width: `${barWidth}%`}} />
+                        <span className={`hissiyat-bar-fill is-${dimId}`} style={{width: `${barWidth}%`}} />
                       </div>
                       <p className="hissiyat-bar-note">{meta.note}</p>
                     </li>
@@ -917,7 +921,20 @@ export function Unified360ResultView({
                   <p className="event-analyst-summary">{brief.brief.summary}</p>
                   {brief.brief.dominant_themes.length > 0 && (
                     <ul className="discourse-brief-themes">
-                      {brief.brief.dominant_themes.map(item => <li key={item}>{item}</li>)}
+                      {brief.brief.dominant_themes.map((item, idx) => {
+                        const part = splitLabeledBullet(item);
+                        return (
+                          <li key={idx}>
+                            {part.label ? (
+                              <>
+                                <strong className="brief-bullet-label">{part.label}:</strong> {part.body}
+                              </>
+                            ) : (
+                              part.body
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                   {brief.brief.caveat && <p className="event-analyst-uncertainty">{brief.brief.caveat}</p>}
@@ -933,6 +950,9 @@ export function Unified360ResultView({
                   <ExcerptTranslateControl state={excerptTranslation} uiLocale={uiLocale} />
                 )}
               </div>
+              {!discourse.excerpts_stripped_on_save && discourse.sparse_curated_voices && (
+                <p className="entry-note">{dCopy.sparseVoicesNote}</p>
+              )}
               {discourse.excerpts_stripped_on_save ? (
                 <div className="entry-note">
                   <strong>{dCopy.excerptsStrippedTitle}</strong>

@@ -125,7 +125,12 @@ export function ExcerptTranslateControl({
         aria-pressed={state.showingTranslated}
         onClick={() => void state.toggle()}
       >
-        {state.busy ? copy.translating : state.showingTranslated ? copy.showOriginalBtn : copy.translateBtn}
+        <svg className="ui-inline-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M2.5 12h19" />
+          <path d="M12 2.5a14.5 14.5 0 0 1 0 19 14.5 14.5 0 0 1 0-19Z" />
+        </svg>
+        <span>{state.busy ? copy.translating : state.showingTranslated ? copy.showOriginalBtn : copy.translateBtn}</span>
       </button>
       {state.keyMissing && <span className="excerpt-translate-note">{copy.keyMissing}</span>}
       {state.error && <span className="excerpt-translate-err" role="alert">{state.error}</span>}

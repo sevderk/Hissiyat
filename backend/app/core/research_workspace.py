@@ -128,7 +128,7 @@ class OfficialScope(Input):
 
     def provider_scope(self):
         return ResearchRequest.model_validate({
-            "source": "google_trends", "mode": "topic", "query": self.term,
+            "source": "google_trends", "mode": "topic", "query": normalize_trends_term(self.term),
             "start_date": self.start + "-01", "end_date": self.end + "-01",
             "geography": self.geography if self.geography in ("TR", "US", "GB") else "TR",
         })

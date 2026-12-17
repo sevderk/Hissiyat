@@ -62,6 +62,15 @@ export type DiscourseFilteringFunnel = {
   human_sample_n: number;
 };
 
+export type CollectiveDiscourseSummary = {
+  headline: string;
+  summary: string;
+  key_tensions: string[];
+  caveat: string;
+  ai_status: 'verified' | 'key_missing' | 'provider_error' | 'fallback';
+  model_used: string | null;
+};
+
 export type LiveDiscourseResult = {
   query: string;
   language: 'tr' | 'en';
@@ -74,6 +83,7 @@ export type LiveDiscourseResult = {
   source_status: Record<string, DiscourseSourceStatus>;
   talk_page?: {talk_title?: string; page_url?: string} | null;
   filtering_funnel?: DiscourseFilteringFunnel;
+  hidden_low_quality_or_profane?: number;
   low_human_sample?: boolean;
   hissiyat_profile: HissiyatProfile;
   nlp_engine?: string;
@@ -87,6 +97,9 @@ export type LiveDiscourseResult = {
   excerpts: DiscourseExcerpt[];
   editorial_excerpts?: DiscourseExcerpt[];
   excerpts_stripped_on_save: boolean;
+  collective_summary?: CollectiveDiscourseSummary | null;
+  semantic_curated?: boolean;
+  sparse_curated_voices?: boolean;
   caveat: string;
   collected_at: string;
   cached?: boolean;
@@ -191,6 +204,9 @@ export const liveDiscourseCopy = {
     aiInsufficient: 'AI söylem özeti için en az 2 anonimleştirilmiş paylaşım gerekir.',
     aiDominantThemes: 'Öne Çıkan Söylem Başlıkları',
     aiRetry: 'Özeti Yeniden Dene',
+    collectiveHeading: 'Kamuoyu Ne Düşünüyor?',
+    hiddenProfaneNote: '{count} küfürlü/düşük nitelikli örnek gizlendi',
+    sparseVoicesNote: 'Kamuya açık akışta küfürlü/düşük nitelikli ve bot gönderiler elendikten sonra yalnızca sınırlı sayıda nitelikli bireysel yorum kaldı. Yukarıdaki toplu özet taranan tüm örneklemi yansıtır.',
     excerptsTitle: 'Anonimleştirilmiş Kamuoyu Örnekleri ({count})',
     editorialExcerptsTitle: 'Ansiklopedi Editör Tartışması ({count} · Kamuoyu Temalarından Ayrı Tutuldu)',
     editorialSeparatedNote: 'Wikipedia madde tartışmaları ansiklopedi yazım/kaynak notları içerdiğinden genel kamuoyu Hissiyat ve tema sayımlarına karıştırılmamıştır.',
@@ -289,6 +305,9 @@ export const liveDiscourseCopy = {
     aiInsufficient: 'At least 2 anonymized posts are required to generate an AI discourse brief.',
     aiDominantThemes: 'Dominant Discourse Themes',
     aiRetry: 'Retry Brief',
+    collectiveHeading: 'What Is the Public Saying?',
+    hiddenProfaneNote: '{count} profane/low-quality excerpts hidden',
+    sparseVoicesNote: 'After filtering bots and low-quality or profane posts, only a limited number of substantive public comments remained. The collective summary above reflects the full analyzed sample.',
     excerptsTitle: 'Anonymized Public Excerpts ({count})',
     editorialExcerptsTitle: 'Encyclopedia Editorial Talk ({count} · Kept Separate from Public Themes)',
     editorialSeparatedNote: 'Wikipedia Talk discussions focus on article editing and sourcing, so they are kept separate from public Hissiyat and theme counts.',

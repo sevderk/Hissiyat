@@ -82,7 +82,7 @@ export function NlpEngineSelector({
       </label>
       {caps && (
         <p className="nlp-selector-hint">
-          {gpuActive ? `✦ ${copy.gpuReadyHint}` : `ⓘ ${copy.withoutModelHint}`}
+          {gpuActive ? copy.gpuReadyHint : copy.withoutModelHint}
         </p>
       )}
     </div>
