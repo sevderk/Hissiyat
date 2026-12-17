@@ -991,4 +991,136 @@ def test_residual_bot_leaks_and_turkish_lang_calibration():
         assert matches_query_relevance("Lewis Hamilton", namesake) is False, f"Missed pet/namesake: {namesake}"
 
 
+def test_m10_share_google_quotes_profanity_shield_and_quality_ranking():
+    """Verify M10 discourse polish: share.google scrub, Devamı X'te, standalone quotes, profanity shield & quality sort."""
+    from app.core.live_discourse import (
+        collect_live_discourse,
+        contains_profanity_or_vulgarity,
+        is_news_or_ticker_post,
+        is_spam_or_ad_post,
+        score_excerpt_quality,
+    )
+    from app.core.pii_scrub import scrub_pii
+
+    # 1. share.google shortlink scrubbing
+    cleaned = scrub_pii("Bekir Bozdağ açıklaması share.google/AbCd123_xY detaylar")
+    assert "share.google" not in cleaned
+    assert "Bekir Bozdağ açıklaması" in cleaned
+
+    # 2. Devamı X'te / Devamı için news teasers
+    for teaser in (
+        "Bekir Bozdağ mecliste önemli açıklamalarda bulundu. Devamı X'te:",
+        "Gündem değerlendirmesi için tıklayın Devamı için: haber detayı",
+    ):
+        assert is_spam_or_ad_post(teaser, scrub_pii(teaser)) is True
+
+    # 3. Standalone attributed quote posts
+    for quote_post in (
+        '"You were only supposed to blow the bloody doors off!" — Michael Caine',
+        '"Some men just want to watch the world burn." --Michael Caine',
+    ):
+        assert is_news_or_ticker_post(quote_post, scrub_pii(quote_post)) is True
+
+    # 4. Bilingual profanity / vulgarity display shield (high precision, zero false positives)
+    for profane in (
+        "Bu kararın piçine dönen yorumlar kabul edilemez.",
+        "What a moron, total nonsense!",
+        "Weird joke about a genital cuff in that movie.",
+        "Absolute fucking disaster of a sequel.",
+        "Tırrık halen bulamadın mı komisyoncu buna kim bakıp ta 31 çekecek laoooo",
+        "Berke Özer Sen Türk Degil Vatan Hainisin",
+        "Bu kadar şerefsiz bir hamle görmedim.",
+    ):
+        assert contains_profanity_or_vulgarity(profane) is True, f"Expected profanity detected: {profane}"
+
+    for clean in (
+        "Great pic of Michael Caine at the festival!",
+        "We need a fair assessment of this classic performance.",
+        "Bu kararı daha ileri götürmek için yeni öneriler sunuldu.",
+        "Normal şartlarda malzeme maliyeti bu kadar hızlı artmaz.",
+        "Michael Caine delivered an unforgettable, moving performance in that scene.",
+    ):
+        assert contains_profanity_or_vulgarity(clean) is False, f"Unexpected false positive: {clean}"
+
+    # 4b. Pirate movie streaming SEO spam, automated bot footers, rumor/channel prefixes, interview quotes & bulletins
+    for spam_post in (
+        "Ölüm Odası (The Kill Room) 2023 Türkçe Dublaj HD İzle - tek parça izle",
+        "Regaip Kandili kutlama mesajı — bu gönderi yapay zeka ile üretilmiş ve yayınlanmıştır.",
+        "Otomatik olarak yayınlanmıştır: güncel gündem özeti",
+        "Watch online free full movie HD stream link",
+        "Duyum | Galatasaray Berke Özer ile görüştü. Oynamak istiyorum dedi.",
+        "Video & Bilgi: Berke Özer hakkında son gelişmeler",
+        "Son Dakika: G20 zirvesinde yeni karar alındı",
+    ):
+        assert is_spam_or_ad_post(spam_post, scrub_pii(spam_post)) is True, f"Missed spam/bot footer: {spam_post}"
+
+    for award_wire in (
+        "Yılın Sporcusu Ödülü düzenlenen geceyle törenle verildi.",
+        "Kültür Sanat Ödülü usta yönetmene verildi.",
+        "Berke Özer: — Evet benim yapmış olduğum bir hata var, sorumluluğu alıyorum.",
+        "G20'NİN ZİRVESİ: Liderler yeni ekonomi gündemini açıkladı.",
+        "Fransa Ligue 1 takımı Lille'de oynayan Berke Özer, ayın en iyi futbolcusu seçildi.",
+        "Putin'den G20'de müthiş hamle geldi..",
+    ):
+        assert is_news_or_ticker_post(award_wire, scrub_pii(award_wire)) is True, f"Missed press/interview/tabloid wire: {award_wire}"
+
+    # 5. Quality ranking + profanity hidden from displayed excerpts while aggregate N stays statistically honest
+    assert score_excerpt_quality(
+        "I genuinely think Michael Caine's nuanced acting in The Prestige elevated every single scene he was in.",
+        ["positive_support"],
+    ) > score_excerpt_quality("Michael Caine #f1 #movie #news #wow #viral", [])
+
+    def _fake_bsky(_ep, _prm):
+        return {
+            "posts": [
+                {
+                    "uri": f"at://did:plc:{'a' * 24}/app.bsky.feed.post/mc1",
+                    "author": {"handle": "fan1.bsky.social", "displayName": "Cinema Lover"},
+                    "record": {
+                        "$type": "app.bsky.feed.post",
+                        "text": "I genuinely loved Michael Caine's understated performance in Children of Men, it still gives me chills.",
+                        "langs": ["en"],
+                        "createdAt": "2026-12-09T10:00:00Z",
+                    },
+                },
+                {
+                    "uri": f"at://did:plc:{'b' * 24}/app.bsky.feed.post/mc2",
+                    "author": {"handle": "angry.bsky.social", "displayName": "Angry User"},
+                    "record": {
+                        "$type": "app.bsky.feed.post",
+                        "text": "Anyone doubting Michael Caine is a total moron and knows nothing about film.",
+                        "langs": ["en"],
+                        "createdAt": "2026-12-09T11:00:00Z",
+                    },
+                },
+                {
+                    "uri": f"at://did:plc:{'c' * 24}/app.bsky.feed.post/mc3",
+                    "author": {"handle": "quotefan.bsky.social", "displayName": "Film Quotes"},
+                    "record": {
+                        "$type": "app.bsky.feed.post",
+                        "text": '"Some men just want to watch the world burn." --Michael Caine',
+                        "langs": ["en"],
+                        "createdAt": "2026-12-09T12:00:00Z",
+                    },
+                },
+            ]
+        }
+
+    res = collect_live_discourse(
+        "Michael Caine",
+        "en",
+        ["bluesky"],
+        fetchers={"bluesky": _fake_bsky},
+        without_model_mode=True,
+    )
+    # Quote post is excluded as news/bot; profane post is counted in N=2 for statistical honesty
+    # but hidden from displayed excerpts with hidden_low_quality_or_profane=1!
+    assert res["sample_size"] == 2
+    assert res["filtering_funnel"]["hidden_low_quality_or_profane"] == 1
+    assert len(res["excerpts"]) == 1
+    assert "moron" not in res["excerpts"][0]["excerpt"].lower()
+    assert "Children of Men" in res["excerpts"][0]["excerpt"]
+
+
+
 

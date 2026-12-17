@@ -17,9 +17,9 @@ import {
   secondaryResearchMethods,
 } from '../src/lib/research-journey-scope.ts';
 
-test('Case Study Gallery ships 12 complete, zero-missing-field bilingual cases across all 6 categories', () => {
+test('Case Study Gallery ships 12 complete, zero-missing-field bilingual cases across all 7 categories', () => {
   assert.equal(CASE_GALLERY.length, 12);
-  assert.equal(CASE_CATEGORIES.length, 6);
+  assert.equal(CASE_CATEGORIES.length, 7);
 
   const ids = new Set();
   const usedCategories = new Set();
@@ -44,7 +44,7 @@ test('Case Study Gallery ships 12 complete, zero-missing-field bilingual cases a
     assert.ok(item.prefill.language === 'tr' || item.prefill.language === 'en');
     assert.ok(['30d', '60d', '90d'].includes(item.prefill.window));
   }
-  assert.equal(usedCategories.size, 6, 'all 6 categories must have at least one curated case');
+  assert.equal(usedCategories.size, 7, 'all 7 categories must have at least one curated case');
 
   // Verify TR/EN gallery copy parity
   assert.deepEqual(Object.keys(caseGalleryCopy.tr).sort(), Object.keys(caseGalleryCopy.en).sort());
@@ -60,9 +60,11 @@ test('Turkish-safe gallery search matches İ/ı/Ş/ğ/ö/ü and category filteri
   const istUpper = filterCaseGallery(CASE_GALLERY, {query: 'İSTANBUL'});
   assert.deepEqual(istUpper.map(c => c.id), istMatches.map(c => c.id));
 
-  const citySport = filterCaseGallery(CASE_GALLERY, {category: 'city_weather_sport'});
-  assert.equal(citySport.length, 2);
-  assert.deepEqual(citySport.map(c => c.id).sort(), ['hamilton-vs-verstappen', 'istanbul-yagis-plato']);
+  const cityWeather = filterCaseGallery(CASE_GALLERY, {category: 'city_weather'});
+  assert.deepEqual(cityWeather.map(c => c.id), ['istanbul-yagis-plato']);
+
+  const sports = filterCaseGallery(CASE_GALLERY, {category: 'sports'});
+  assert.deepEqual(sports.map(c => c.id), ['hamilton-vs-verstappen']);
 
   const ai = filterCaseGallery(CASE_GALLERY, {query: 'claude', category: 'tech_ai'});
   assert.deepEqual(ai.map(c => c.id), ['chatgpt-gemini-claude']);
@@ -101,8 +103,10 @@ test('caseLive360Href builds a prefilled unified-360 or 2–3 topic compare rese
   }
 });
 
-test('primary method bar showcases live engines including Compare Live, Explore CSV is demoted, and Fictional Research is removed', () => {
-  assert.deepEqual([...primaryResearchMethods], ['unified-360', 'compare', 'trends-live', 'pageviews', 'wiki-trends', 'discourse']);
+test('primary method bar showcases 4-card studio modes, secondary tools are collapsible, and Fictional Research is removed', () => {
+  assert.deepEqual([...primaryResearchMethods], ['unified-360', 'compare', 'geo-map']);
+  assert.ok(secondaryResearchMethods.includes('trends-live'));
+  assert.ok(secondaryResearchMethods.includes('discourse'));
   assert.ok(secondaryResearchMethods.includes('explore'));
   assert.ok(secondaryResearchMethods.includes('cross'));
   assert.ok(researchMethods.includes('explore'));

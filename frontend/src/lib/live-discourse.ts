@@ -58,6 +58,7 @@ export type DiscourseFilteringFunnel = {
   excluded_irrelevant: number;
   excluded_news_bots: number;
   excluded_neural_news: number;
+  hidden_low_quality_or_profane?: number;
   human_sample_n: number;
 };
 
@@ -123,9 +124,9 @@ export function validDiscourseQuery(value: string): boolean {
 
 export const liveDiscourseCopy = {
   tr: {
-    badge: 'Canlı İnsan Söylemi · Hissiyat',
-    title: 'Canlı İnsan Söylemi (Hissiyat)',
-    intro: 'Kamuya açık Bluesky, Mastodon, Lemmy ve Hacker News tartışmalarını hedef dil filtresi, 4 boyutlu Hissiyat profili ve temalarla inceleyin.',
+    badge: 'Canlı İnsan Söylemi',
+    title: 'Canlı İnsan Söylemi',
+    intro: 'Kamuya açık Bluesky, Mastodon, Lemmy ve Hacker News tartışmalarını hedef dil filtresi, 4 boyutlu söylem profili ve temalarla inceleyin.',
     questionLabel: 'Araştırma sorusu (isteğe bağlı)',
     topicLabel: 'Konu veya anahtar sözcük',
     topicPlaceholder: 'Örn. COP31, GTA VI, Spotify Wrapped, İstanbul yağış…',
@@ -158,10 +159,10 @@ export const liveDiscourseCopy = {
       themes: 'Saptanan tema',
       language: 'Çalışma dili',
     },
-    profileTitle: '4 Boyutlu Hissiyat Profili',
+    profileTitle: '4 Boyutlu Söylem Profili',
     profileNote: 'Tek bir yapay duygu puanı yerine çok etiketli 4 boyutlu profil (bir paylaşım birden fazla boyuta girebilir).',
-    neutralLabel: 'Nötr / Bilgi Paylaşımı',
-    neutralNote: 'Açık bir deneyim, soru, eleştiri veya övgü taşımayan sade insan gözlem ve bilgi paylaşımları (haber botları N dışında tutulur).',
+    neutralLabel: 'Nötr / Kararsız & Bilgi',
+    neutralNote: 'Açık bir deneyim, soru, eleştiri veya övgü taşımayan sade insan gözlemi, kararsızlık ve bilgi paylaşımları (haber botları N dışında tutulur).',
     funnel: {
       title: 'İnsan Söylemi Süzgeci',
       scanned: '{count} gönderi tarandı',
@@ -221,9 +222,9 @@ export const liveDiscourseCopy = {
     },
   },
   en: {
-    badge: 'Live Public Discourse · Hissiyat',
-    title: 'Live Public Discourse (Hissiyat)',
-    intro: 'Collect transient public discourse from Bluesky, Mastodon, Lemmy, and Hacker News with strict target-language filtering, a 4-dimension Hissiyat profile, and theme clustering.',
+    badge: 'Live Human Discourse',
+    title: 'Live Human Discourse',
+    intro: 'Collect transient public discourse from Bluesky, Mastodon, Lemmy, and Hacker News with strict target-language filtering, a 4-dimension discourse profile, and theme clustering.',
     questionLabel: 'Research question (optional)',
     topicLabel: 'Topic or keyword',
     topicPlaceholder: 'E.g. GTA VI, Spotify Wrapped, COP31, EU AI Act…',
@@ -256,10 +257,10 @@ export const liveDiscourseCopy = {
       themes: 'Extracted themes',
       language: 'Study language',
     },
-    profileTitle: '4-Dimension Hissiyat Profile',
+    profileTitle: '4-Dimension Discourse Profile',
     profileNote: 'Multi-label 4-dimension profile instead of a single synthetic sentiment score (one post can match multiple dimensions).',
-    neutralLabel: 'Neutral / Factual Remark',
-    neutralNote: 'Plain human observations or informational remarks without explicit experience, inquiry, critique, or praise (news wires and bots are excluded from N).',
+    neutralLabel: 'Neutral / Mixed & Info',
+    neutralNote: 'Plain observations, mixed/undecided remarks, or informational posts without explicit experience, inquiry, critique, or praise (news wires and bots are excluded from N).',
     funnel: {
       title: 'Human-Only Discourse Funnel',
       scanned: '{count} posts scanned',

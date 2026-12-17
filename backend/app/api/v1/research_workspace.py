@@ -23,6 +23,16 @@ from app.core.global_attention import build_global_attention_map, extract_geo_ma
 from app.core.hybrid_nlp import get_nlp_capabilities
 from app.core.live_compare import LiveCompareScope, generate_compare_brief, run_live_compare_study
 from app.core.live_discourse import collect_live_discourse, generate_discourse_brief
+from app.core.monthly_pulse import (
+    REGION_CONFIG as PULSE_REGION_CONFIG,
+    PulseExplainInput,
+    PulseStreamInput,
+    TranslateExcerptsInput,
+    build_monthly_pulse,
+    explain_pulse_topic,
+    stream_pulse_discourse,
+    translate_excerpts_batch,
+)
 from app.core.local_interpretation import InterpretationError, MODEL_ALIAS, PROMPT_VERSION, generate_interpretation, require_v2_plan
 from app.core.research import ResearchError, run_research
 from app.core.research_evidence import EvidencePackage, build_evidence
@@ -1601,6 +1611,115 @@ async def standalone_geo_map(request: Request):
                 )
             ),
             timeout=21.0,
+        )
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
+    return reply(200, result)
+
+
+@router.get("/pulse")
+async def monthly_pulse_board(request: Request):
+    """Fast, zero-GPU Monthly Pulse & Rewind board (Wikimedia Top API + sparklines + optional Trends delta)."""
+    access(request, allow_query=True)
+    allowed_params = {"region", "period", "locale"}
+    params = request.query_params
+    if any(key not in allowed_params for key in params.keys()):
+        return problem(400, "invalid_input")
+    region = (params.get("region") or "global").strip()
+    period = (params.get("period") or "last30").strip()
+    locale = (params.get("locale") or "tr").strip().lower()
+    if region not in PULSE_REGION_CONFIG or locale not in ("tr", "en") or len(period) > 16:
+        return problem(400, "invalid_input")
+    trends_key = configured_trends_key(request)
+    provider, _ = event_analyst_provider(request)
+    try:
+        result = await asyncio.wait_for(
+            run_in_threadpool(
+                lambda: build_monthly_pulse(
+                    region=region,  # type: ignore[arg-type]
+                    period=period,
+                    locale=locale,  # type: ignore[arg-type]
+                    trends_key=trends_key,
+                    provider=provider,
+                )
+            ),
+            timeout=26.0,
+        )
+    except ValueError:
+        return problem(400, "invalid_input")
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
+    return reply(200, result)
+
+
+@router.post("/pulse/explain")
+async def monthly_pulse_explain(request: Request):
+    """On-demand evidence-gated 'Why did interest spike?' + verified Ripple concepts."""
+    access(request)
+    try:
+        payload = await read_input(request, PulseExplainInput, 2048)
+    except ValueError as error:
+        return invalid(error)
+    provider, provider_error = event_analyst_provider(request)
+    try:
+        kwargs = {"provider": provider}
+        if provider_error is not None:
+            kwargs["provider_error"] = provider_error
+        result = await asyncio.wait_for(
+            run_in_threadpool(lambda: explain_pulse_topic(payload, **kwargs)),
+            timeout=46.0,
+        )
+    except ValueError:
+        return problem(400, "invalid_input")
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
+    return reply(200, result)
+
+
+@router.post("/pulse/stream")
+async def monthly_pulse_stream(request: Request):
+    """On-demand RAM-only Human Commentary Stream for a Pulse topic (<= 12 GPU segments, top 3-5 clean voices, 15-min TTL)."""
+    access(request)
+    try:
+        payload = await read_input(request, PulseStreamInput, 1024)
+    except ValueError as error:
+        return invalid(error)
+    nlp_cfg = request.app.state.settings.nlp_engine
+    nlp_off = nlp_cfg == "lexical"
+    provider, provider_error = event_analyst_provider(request)
+    try:
+        kwargs: dict = {
+            "configured_nlp_mode": nlp_cfg,
+            "without_model_mode": nlp_off,
+            "provider": provider,
+        }
+        if provider_error is not None:
+            kwargs["provider_error"] = provider_error
+        result = await asyncio.wait_for(
+            run_in_threadpool(lambda: stream_pulse_discourse(payload, **kwargs)),
+            timeout=58.0,
+        )
+    except TimeoutError:
+        return problem(504, "upstream_timeout")
+    return reply(200, result)
+
+
+@router.post("/translate-excerpts")
+async def translate_excerpts(request: Request):
+    """RAM-only on-demand batch translation for up to 15 anonymized excerpts (15-min TTL, never persisted)."""
+    access(request)
+    try:
+        payload = await read_input(request, TranslateExcerptsInput, 16384)
+    except ValueError as error:
+        return invalid(error)
+    provider, provider_error = event_analyst_provider(request)
+    try:
+        kwargs: dict = {"provider": provider}
+        if provider_error is not None:
+            kwargs["provider_error"] = provider_error
+        result = await asyncio.wait_for(
+            run_in_threadpool(lambda: translate_excerpts_batch(payload, **kwargs)),
+            timeout=28.0,
         )
     except TimeoutError:
         return problem(504, "upstream_timeout")

@@ -393,8 +393,8 @@ export function StandaloneGlobalMapForm({
           <p>{copy.subtitle}</p>
         </div>
         <fieldset disabled={loading}>
-          <div className="study-months">
-            <label htmlFor="geomap-topic" style={{flex: '2 1 240px'}}>
+          <div className="studio-form-row-3">
+            <label htmlFor="geomap-topic">
               {locale === 'tr' ? 'Konu' : 'Topic'}
               <input
                 id="geomap-topic"
@@ -407,7 +407,7 @@ export function StandaloneGlobalMapForm({
               />
             </label>
             <label htmlFor="geomap-lang">
-              {locale === 'tr' ? 'Başlangıç Wikipedia Dili' : 'Base Wikipedia'}
+              {locale === 'tr' ? 'Vikipedi Dili' : 'Base Wikipedia'}
               <select id="geomap-lang" value={language} onChange={e => setLanguage(e.target.value as 'tr' | 'en')}>
                 <option value="tr">TR</option>
                 <option value="en">EN</option>

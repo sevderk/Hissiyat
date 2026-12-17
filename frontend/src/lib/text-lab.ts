@@ -161,7 +161,7 @@ export const FLOW_DIMENSION_META = [
   {id: 'need_question', color: '#FBBF24', tr: 'İhtiyaç & Soru', en: 'Need & Question'},
   {id: 'concern_critique', color: '#FB7185', tr: 'Endişe & Eleştiri', en: 'Concern & Critique'},
   {id: 'positive_support', color: '#34D399', tr: 'Olumlu & Destek', en: 'Positive & Support'},
-  {id: 'neutral_informational', color: '#64748B', tr: 'Nötr / Bilgi', en: 'Neutral'},
+  {id: 'neutral_informational', color: '#64748B', tr: 'Nötr / Kararsız & Bilgi', en: 'Neutral / Mixed & Info'},
 ] as const;
 
 export type FlowChartColumn = {
@@ -284,7 +284,7 @@ export const textLabCopy = {
     flowTitle: 'Metin Boyunca Hissiyat Akışı (Başlangıç → Bitiş)',
     flowSubtitle: 'Her sütun belgenin veya derlemenin ilgili bölümündeki Hissiyat ton dağılımını gösterir. Ayrıntı için sütunların üzerine gelin.',
     flowHoverHint: 'Bölüm ayrıntısını görmek için bir sütunun üzerine gelin veya odaklanın.',
-    hissiyatTitle: '4 Boyutlu Hissiyat Profili',
+    hissiyatTitle: '4 Boyutlu Söylem Profili',
     themesTitle: 'Baskın Tema Kümeleri (TF-IDF / NMF)',
     keywordsTitle: 'Öne Çıkan Anlamlı Anahtar Sözcükler',
     aiTitle: 'AI Metin & Makale Sentezi (Gemini)',
@@ -357,7 +357,7 @@ export const textLabCopy = {
     flowTitle: 'Hissiyat Progression Flow (Beginning → End)',
     flowSubtitle: 'Each bar shows how Experience, Need, Concern, Support, and Neutral signals shift across sections of the document or corpus. Hover any column to inspect.',
     flowHoverHint: 'Hover or focus any section bar above to inspect exact counts.',
-    hissiyatTitle: '4-Dimension Hissiyat Profile',
+    hissiyatTitle: '4-Dimension Discourse Profile',
     themesTitle: 'Dominant Theme Clusters (TF-IDF / NMF)',
     keywordsTitle: 'Top Meaningful Keywords',
     aiTitle: 'AI Text & Article Synthesis (Gemini)',

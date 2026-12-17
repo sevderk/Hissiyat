@@ -350,7 +350,7 @@ def test_m8_api_capabilities_discourse_text_lab_and_privacy_snapshot(monkeypatch
         caps = client.get("/api/v1/local/workspace/capabilities", headers=headers)
         assert caps.status_code == 200
         cdata = caps.json()
-        assert cdata["workspace_protocol"] == "research-workspace-v15"
+        assert cdata["workspace_protocol"] == "research-workspace-v16"
         assert cdata["nlp"]["active_engine"] == "hybrid_gpu_v2"
         assert cdata["nlp"]["gpu_available"] is True
         assert "RTX 3060" in cdata["nlp"]["gpu_name"]
@@ -518,3 +518,36 @@ def test_m8_api_capabilities_discourse_text_lab_and_privacy_snapshot(monkeypatch
     finally:
         hn.set_test_neural_scorer(None)
         clear_discourse_cache()
+
+
+def test_emotional_indecision_excluded_from_need_question_lexical_and_hybrid():
+    """Verify emotional indecision / ambivalence routes to neutral instead of need_question."""
+    from app.core.expression_signals import classify_hissiyat_dimensions, is_pure_emotional_indecision
+
+    indecisive = [
+        "Still don't know how I feel about Avengers: Doomsday honestly.",
+        "I'm really on the fence and have mixed feelings about this reboot.",
+        "Bu film hakkında ne hissedeceğimi bilmiyorum, biraz kararsızım.",
+        "Açıkçası kafam karışık ve iki arada kaldım, emin değilim.",
+    ]
+    for sample in indecisive:
+        assert is_pure_emotional_indecision(sample) is True, f"Expected pure indecision: {sample}"
+        assert "need_question" not in classify_hissiyat_dimensions(sample), f"Misclassified as need_question: {sample}"
+
+    # Explicit factual / help questions MUST still classify as need_question even if paired with uncertainty
+    explicit_q = "Kararsızım, sizce Avengers: Doomsday için IMAX biletleri nereden alınır?"
+    assert is_pure_emotional_indecision(explicit_q) is False
+    assert "need_question" in classify_hissiyat_dimensions(explicit_q)
+
+    # Even if a neural scorer mistakenly returns need_question on pure indecision, hybrid fusion vetoes it to neutral!
+    res = hn.classify_hissiyat_batch(
+        ["Still don't know how I feel about avengers doomsday"],
+        language="en",
+        topic="Avengers: Doomsday",
+        requested_engine="hybrid_gpu",
+        configured_mode="hybrid_gpu",
+        without_model_mode=False,
+        neural_scorer=lambda batch: [{"is_news_or_bot": False, "labels": ["need_question"]} for _ in batch],
+    )
+    assert res["segment_labels"] == [[]]
+

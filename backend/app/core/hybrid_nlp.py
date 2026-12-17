@@ -28,7 +28,11 @@ import threading
 import time
 from typing import Literal
 
-from app.core.expression_signals import _HISSIYAT_RULES, classify_hissiyat_dimensions
+from app.core.expression_signals import (
+    _HISSIYAT_RULES,
+    classify_hissiyat_dimensions,
+    is_pure_emotional_indecision,
+)
 
 DEFAULT_HYBRID_MODEL_ID = "Qwen/Qwen2.5-3B-Instruct"
 FALLBACK_FP16_MODEL_ID = "Qwen/Qwen2.5-1.5B-Instruct"
@@ -77,7 +81,7 @@ _DOCUMENT_SYSTEM_PROMPT = """Classify one Turkish or English text segment into s
 2. "labels": 0–2 items from ["positive_support", "concern_critique", "need_question", "experience"] ([] if is_news_or_bot is true or neutral):
 - "positive_support": Praise, pride, admiration, awe, gratitude, excitement. TR idioms: "göğsüm kabarıyor", "utanmasam ağlıcam", "gurur", "ayrıcalık", "helal olsun", "çok iyi top oynadı", "tebrik". EN idioms: "not of this earth", "top two ... not second", "excellent game", "incredibly proud", "ripped ... open".
 - "concern_critique": Author's own criticism, frustration, anger, worry, or complaint ("starting ... is insane", "doomed to failure", "sinir bozucu", "berbat").
-- "need_question": Author's genuine question, curiosity, or advice request ("Sizce ... mı?", "Should he start?").
+- "need_question": Author's genuine factual/help question or advice request ("Sizce ... mı?", "Should he start?"). NEVER use for emotional indecision/ambivalence ("Still don't know how I feel", "mixed feelings", "on the fence", "ne hissedeceğimi bilmiyorum", "kararsızım", "emin değilim") — those are neutral [].
 - "experience": STRICT! ONLY when author explicitly describes their OWN firsthand activity/viewing/usage ("izledim", "izliyorum", "gittim", "denedim", "kullandım", "I watched", "I tried", "I used", "I went"). NEVER use "experience" for general opinions, praise, pride, or commentary!
 
 Examples:
@@ -98,7 +102,7 @@ _TOPIC_SYSTEM_PROMPT = """Classify one Turkish or English post for the given Top
 2. "labels": 0–2 from ["positive_support", "concern_critique", "need_question", "experience"] scored ONLY toward Topic. MUST be [] if kind != "human_about_topic" OR if the post is a plain neutral remark ("X said something like that too I think.").
 - "positive_support": Praise, pride, awe, admiration ABOUT Topic (TR: "göğsüm kabarıyor", "utanmasam ağlıcam", "ayrıcalık", "bu ayrıcalığı idrak edebildiğimizi düşünmüyorum", "çok iyi top oynadı", "tebrik"; EN: "not of this earth", "top two ... not second", "excellent game", "masterclass").
 - "concern_critique": Criticism, disappointment, frustration, worry ABOUT Topic. NEVER use for neutral match predictions, polls, or head-to-head questions ("One point separates ... Who finishes higher on Sunday?").
-- "need_question": Genuine question, poll, or prediction prompt ABOUT Topic ("Who finishes higher on Sunday?", "Sizce ... mı?").
+- "need_question": Genuine factual/help question, poll, or prediction prompt ABOUT Topic ("Who finishes higher on Sunday?", "Sizce ... mı?"). NEVER use for emotional indecision or ambivalence ("Still don't know how I feel about X", "mixed feelings", "on the fence", "torn between", "ne hissedeceğimi bilmiyorum", "kararsızım", "emin değilim", "kafam karışık") — return [] instead.
 - "experience": ONLY author's explicit firsthand viewing/usage involving Topic ("izledim", "izliyorum", "izlemiş olduk", "I watched", "I went"). NEVER for opinions or hypotheticals.
 
 Examples:
@@ -110,7 +114,8 @@ Topic: Max Verstappen | Post: "Asked Max Verstappen about his recent trip: \"We 
 Topic: Max Verstappen | Post: "Unpopular take: Even with perfect FSD (robotic equivalent of a Max Verstappen in every car), crashes still happen." -> {"kind": "off_topic_analogy", "labels": []}
 Topic: Max Verstappen | Post: "Jim Carrey painting or Max Verstappen designing clothes — celebrities trying random hobbies." -> {"kind": "off_topic_analogy", "labels": []}
 Topic: Max Verstappen | Post: "On Lemmy you can enjoy: broken federation and two dozen Max Verstappen subs" -> {"kind": "off_topic_analogy", "labels": []}
-Topic: Max Verstappen | Post: "Max Verstappen said something like that too I think." -> {"kind": "human_about_topic", "labels": []}"""
+Topic: Max Verstappen | Post: "Max Verstappen said something like that too I think." -> {"kind": "human_about_topic", "labels": []}
+Topic: Avengers: Doomsday | Post: "Still don't know how I feel about Avengers: Doomsday honestly." -> {"kind": "human_about_topic", "labels": []}"""
 
 _SYSTEM_PROMPT = _DOCUMENT_SYSTEM_PROMPT
 
@@ -758,6 +763,8 @@ def classify_hissiyat_batch(
                     d for d in HYBRID_DIMENSIONS
                     if d in {str(x).strip().lower() for x in raw_lbls}
                 ][:2]
+                if "need_question" in qwen_dims and is_pure_emotional_indecision(text_list[idx]):
+                    qwen_dims = [d for d in qwen_dims if d != "need_question"]
                 lex_dims = lexical_labels[idx]
                 lex_set = set(lex_dims)
                 qwen_set = set(qwen_dims)

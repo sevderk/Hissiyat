@@ -222,15 +222,51 @@ _PRESS_CRITIQUE_REPORTING_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Emotional indecision / ambivalence expressions that belong in Neutral / Mixed rather than
+# `need_question` (information/advice seeking), unless paired with an explicit factual/help question.
+_EMOTIONAL_INDECISION_RE = re.compile(
+    r"\b(?:"
+    r"(?:still\s+)?don['’]?t\s+know\s+(?:how\s+i\s+feel|what\s+to\s+think|what\s+to\s+feel)|"
+    r"(?:still\s+)?not\s+sure\s+(?:how\s+i\s+feel|what\s+to\s+think|about\s+(?:this|it))|"
+    r"still\s+undecided|mixed\s+feelings|on\s+the\s+fence|torn\s+between|"
+    r"can['’]?t\s+decide\s+(?:how\s+i\s+feel|what\s+to\s+think)|"
+    r"ne\s+hissedecegimi\s+bilmiyorum|ne\s+dusunecegimi\s+bilmiyorum|ne\s+diyecegimi\s+bilmiyorum|"
+    r"kararsizim|emin\s+degilim|kafam\s+karisik|iki\s+arada\s+kaldim"
+    r")\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_HELP_OR_QUESTION_RE = re.compile(
+    r"\?|"
+    r"\b(?:"
+    r"anyone\s+know|does\s+anyone|can\s+anyone|could\s+someone|anybody\s+know|"
+    r"any\s+(?:advice|tips|recommendations?)|need\s+(?:help|advice|guidance|info|information)|"
+    r"looking\s+for\s+(?:advice|recommendations?|tips|help|info)|"
+    r"bilen\s+var\s+mi|yardim(?:ci)?|tavsiye(?:niz)?|oneri(?:niz)?|sizce|nereden|hangisi"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_pure_emotional_indecision(text: str) -> bool:
+    """Return True if text expresses emotional ambivalence/indecision without asking a factual/help question."""
+    folded = _bilingual_fold(text)
+    if not _EMOTIONAL_INDECISION_RE.search(folded):
+        return False
+    return not bool(_EXPLICIT_HELP_OR_QUESTION_RE.search(folded))
+
 
 def classify_hissiyat_dimensions(text: str) -> list[str]:
     """Return matching Hissiyat dimensions for one anonymized text (multi-label, TR+EN)."""
     folded = _bilingual_fold(text)
     question_folded = _PRESS_QA_REPORTING_RE.sub(" ", folded)
+    question_folded = _EMOTIONAL_INDECISION_RE.sub(" ", question_folded)
     critique_folded = _PRESS_CRITIQUE_REPORTING_RE.sub(" ", folded)
+    pure_indecision = is_pure_emotional_indecision(text)
     matched: list[str] = []
     for dim_id, pattern in _HISSIYAT_RULES:
         if dim_id == "need_question":
+            if pure_indecision:
+                continue
             target = question_folded
         elif dim_id == "concern_critique":
             target = critique_folded

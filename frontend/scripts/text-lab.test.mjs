@@ -184,9 +184,9 @@ test('M7 protocol v13, 7.3 MB upload proxy route, print segment exclusion, and C
   const trMsg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../messages/workspace-tr.json'), 'utf8'));
   const enMsg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../messages/workspace-en.json'), 'utf8'));
 
-  assert.ok(ps1.includes("protocol = 'research-workspace-v15'"));
-  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v15'"));
-  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v15"'));
+  assert.ok(ps1.includes("protocol = 'research-workspace-v16'"));
+  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v16'"));
+  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v16"'));
   assert.ok(route.includes('runs/text-lab'));
   assert.ok(route.includes('text-brief'));
   assert.ok(route.includes('7_300_000'));

@@ -13,7 +13,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
-$protocol = 'research-workspace-v15'
+$protocol = 'research-workspace-v16'
 $nlpEngine = if ($EnableGpuNlp) {
     'hybrid_gpu'
 } elseif ($PSBoundParameters.ContainsKey('WithoutModel') -and $WithoutModel) {

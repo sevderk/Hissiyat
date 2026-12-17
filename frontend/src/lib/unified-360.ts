@@ -164,7 +164,7 @@ export const unified360Copy = {
       postsUnit: 'paylaşım',
       anomaliesCount: '{count} anomali',
       simultaneous: 'Eş zamanlı zirve',
-      neutralLabel: 'Nötr / Bilgi Paylaşımı',
+      neutralLabel: 'Nötr / Kararsız & Bilgi',
     },
     sourceLabels: {
       wiki: 'Wikipedia',
@@ -251,7 +251,7 @@ export const unified360Copy = {
       postsUnit: 'posts',
       anomaliesCount: '{count} anomalies',
       simultaneous: 'Same-day peak',
-      neutralLabel: 'Neutral / Informational',
+      neutralLabel: 'Neutral / Mixed & Info',
     },
     sourceLabels: {
       wiki: 'Wikipedia',

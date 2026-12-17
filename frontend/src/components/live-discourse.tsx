@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect, useRef, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {QUICK_PICK_TOPICS} from '@/lib/case-gallery';
@@ -12,6 +12,7 @@ import type {NlpEngineOption} from '@/lib/nlp-telemetry';
 import type {JourneyScope} from '@/lib/research-journey-scope';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type Draft, type Run} from '@/lib/research-workspace';
 import {useRegisterDiscourseBrief} from './export-toolbar';
+import {ExcerptTranslateControl, useExcerptTranslation} from './excerpt-translator';
 import {NlpEngineSelector, NlpTelemetryBadge} from './nlp-telemetry';
 import {ResearchResultLayout, ResultMetrics} from './research-result-layout';
 
@@ -306,6 +307,12 @@ export function LiveDiscourseResultView({
   const [briefLoading, setBriefLoading] = useState(false);
   const [briefError, setBriefError] = useState<string | null>(null);
   const activeReq = useRef<AbortController | null>(null);
+  const discourseExcerptTexts = useMemo(() => data.excerpts.map(item => item.excerpt), [data.excerpts]);
+  const excerptTranslation = useExcerptTranslation({
+    texts: discourseExcerptTexts,
+    uiLocale,
+    declaredLang: data.language,
+  });
 
   useEffect(() => () => activeReq.current?.abort(), [runId]);
 
@@ -582,22 +589,31 @@ export function LiveDiscourseResultView({
               <>
                 <details className="product-disclosure">
                   <summary>{fill(copy.excerptsTitle, {count: number.format(data.excerpts.length)})}</summary>
-                  <p className="result-chart-note">{copy.excerptsPrivacy}</p>
+                  <div className="excerpt-section-bar">
+                    <p className="result-chart-note">{copy.excerptsPrivacy}</p>
+                    <ExcerptTranslateControl state={excerptTranslation} uiLocale={uiLocale} />
+                  </div>
                   <ul className="discourse-excerpt-list">
-                    {data.excerpts.map(item => (
-                      <li key={item.id}>
-                        <div className="evidence-item-meta">
-                          <span className="evidence-type-tag">{copy.sourceNames[item.source] ?? item.source}</span>
-                          <time dateTime={item.published_at}>{dateFmt.format(new Date(item.published_at))}</time>
-                          {item.dimensions.map(dim => (
-                            <span key={dim} className={`discourse-dim-pill is-${dim}`}>
-                              {copy.dimensions[dim].label}
-                            </span>
-                          ))}
-                        </div>
-                        <p className="discourse-excerpt-body">{item.excerpt}</p>
-                      </li>
-                    ))}
+                    {data.excerpts.map((item, idx) => {
+                      const shown = excerptTranslation.getText(idx, item.excerpt);
+                      return (
+                        <li key={item.id}>
+                          <div className="evidence-item-meta">
+                            <span className="evidence-type-tag">{copy.sourceNames[item.source] ?? item.source}</span>
+                            <time dateTime={item.published_at}>{dateFmt.format(new Date(item.published_at))}</time>
+                            {item.dimensions.map(dim => (
+                              <span key={dim} className={`discourse-dim-pill is-${dim}`}>
+                                {copy.dimensions[dim].label}
+                              </span>
+                            ))}
+                            {shown.isTranslated && (
+                              <span className="excerpt-translated-tag">{excerptTranslation.translatedTag}</span>
+                            )}
+                          </div>
+                          <p className="discourse-excerpt-body">{shown.text}</p>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </details>
 

@@ -21,7 +21,7 @@ _BARE_DOMAIN_RE = re.compile(
     re.IGNORECASE,
 )
 _BARE_SHORTLINK_RE = re.compile(
-    r"\b(?:youtu\.be|t\.co|bit\.ly|tinyurl\.com|goo\.gl|ow\.ly|buff\.ly|dlvr\.it)/[A-Za-z0-9_.-]+(?:\?[^\s<>()\"']*)?",
+    r"\b(?:youtu\.be|t\.co|bit\.ly|tinyurl\.com|goo\.gl|ow\.ly|buff\.ly|dlvr\.it|share\.google)/[A-Za-z0-9_.-]+(?:\?[^\s<>()\"']*)?",
     re.IGNORECASE,
 )
 _STRAY_SCHEME_RE = re.compile(r"\bhttps?\b\s*:?\s*(?://)?", re.IGNORECASE)

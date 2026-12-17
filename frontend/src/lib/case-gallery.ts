@@ -4,7 +4,8 @@ export type CaseCategoryId =
   | 'gaming_culture'
   | 'cinema_media'
   | 'economy_markets'
-  | 'city_weather_sport';
+  | 'city_weather'
+  | 'sports';
 
 export type CaseStudyMode = 'unified_360' | 'compare';
 
@@ -53,7 +54,8 @@ export const CASE_CATEGORIES: {
   {id: 'gaming_culture', accent: '#38BDF8', label: {tr: 'Oyun & Kültür', en: 'Gaming & Culture'}},
   {id: 'cinema_media', accent: '#EC4899', label: {tr: 'Sinema & Medya', en: 'Cinema & Media'}},
   {id: 'economy_markets', accent: '#F59E0B', label: {tr: 'Ekonomi & Piyasalar', en: 'Economy & Markets'}},
-  {id: 'city_weather_sport', accent: '#FB7185', label: {tr: 'Kent, Hava & Spor', en: 'City, Weather & Sports'}},
+  {id: 'city_weather', accent: '#0EA5E9', label: {tr: 'Kent & Hava', en: 'City & Weather'}},
+  {id: 'sports', accent: '#FB7185', label: {tr: 'Spor', en: 'Sports'}},
 ];
 
 // First 4 items power the Home showcase (4 distinct domains, ZERO F1 dominance:
@@ -526,12 +528,12 @@ export const CASE_GALLERY: CaseStudyItem[] = [
       window: '30d',
     },
   },
-  // 11. City, Weather & Sports — 360° Methodological Plateau Case (TR/TR)
+  // 11. City & Weather — 360° Methodological Plateau Case (TR/TR)
   {
     id: 'istanbul-yagis-plato',
     mode: 'unified_360',
-    category: 'city_weather_sport',
-    accent: '#FB7185',
+    category: 'city_weather',
+    accent: '#0EA5E9',
     title: {
       tr: 'İstanbul Yağış & Soğuk Hava (Plato vs. Olay)',
       en: 'Istanbul Rain & Cold Snap (Plateau vs. Event)',
@@ -570,11 +572,11 @@ export const CASE_GALLERY: CaseStudyItem[] = [
       window: '30d',
     },
   },
-  // 12. City, Weather & Sports — Compare Live A vs. B (EN/Global — 1 balanced sports card, NOT on Home)
+  // 12. Sports — Compare Live A vs. B (EN/Global — 1 balanced sports card, NOT on Home)
   {
     id: 'hamilton-vs-verstappen',
     mode: 'compare',
-    category: 'city_weather_sport',
+    category: 'sports',
     accent: '#FB7185',
     title: {
       tr: 'Lewis Hamilton vs. Max Verstappen',

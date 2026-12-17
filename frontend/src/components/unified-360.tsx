@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect, useRef, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {useLocale} from 'next-intl';
 import {Link, useRouter} from '@/i18n/navigation';
 import {QUICK_PICK_TOPICS} from '@/lib/case-gallery';
@@ -20,6 +20,7 @@ import {
 } from '@/lib/unified-360';
 import {workspaceCopy, workspaceMessage, workspaceRequest, WorkspaceError, type Draft, type Run} from '@/lib/research-workspace';
 import {EventAnalystPanel} from './event-analyst';
+import {ExcerptTranslateControl, useExcerptTranslation} from './excerpt-translator';
 import {useRegisterDiscourseBrief} from './export-toolbar';
 import {DiscourseFunnelBanner} from './live-discourse';
 import {NlpEngineSelector, NlpTelemetryBadge} from './nlp-telemetry';
@@ -394,6 +395,15 @@ export function Unified360ResultView({
   }
 
   const geoLabel = formatTrendsGeography(data.geo, uiLocale);
+  const u360ExcerptTexts = useMemo(
+    () => (data.discourse?.excerpts ?? []).map(item => item.excerpt),
+    [data.discourse],
+  );
+  const excerptTranslation = useExcerptTranslation({
+    texts: u360ExcerptTexts,
+    uiLocale,
+    declaredLang: data.discourse?.language ?? data.language,
+  });
   const allOk = data.sub_status.wiki.status === 'ok'
     && data.sub_status.trends.status === 'ok'
     && data.sub_status.discourse.status === 'ok';
@@ -917,7 +927,12 @@ export function Unified360ResultView({
 
             <details className="product-disclosure no-print">
               <summary>{fill(dCopy.excerptsTitle, {count: number.format(discourse.excerpts.length)})}</summary>
-              <p className="result-chart-note">{dCopy.excerptsPrivacy}</p>
+              <div className="excerpt-section-bar">
+                <p className="result-chart-note">{dCopy.excerptsPrivacy}</p>
+                {!discourse.excerpts_stripped_on_save && (
+                  <ExcerptTranslateControl state={excerptTranslation} uiLocale={uiLocale} />
+                )}
+              </div>
               {discourse.excerpts_stripped_on_save ? (
                 <div className="entry-note">
                   <strong>{dCopy.excerptsStrippedTitle}</strong>
@@ -927,19 +942,25 @@ export function Unified360ResultView({
                 <p className="result-chart-note">{dCopy.emptyBody}</p>
               ) : (
                 <ul className="discourse-excerpts">
-                  {discourse.excerpts.map(item => (
-                    <li key={item.id} className="discourse-excerpt-card">
-                      <div className="discourse-excerpt-meta">
-                        <span className="discourse-source-tag">{dCopy.sourceNames[item.source] ?? item.source}</span>
-                        {item.dimensions.map(dim => (
-                          <span key={dim} className={`hissiyat-pill is-${dim}`}>
-                            {dCopy.dimensions[dim].label}
-                          </span>
-                        ))}
-                      </div>
-                      <p>{item.excerpt}</p>
-                    </li>
-                  ))}
+                  {discourse.excerpts.map((item, idx) => {
+                    const shown = excerptTranslation.getText(idx, item.excerpt);
+                    return (
+                      <li key={item.id} className="discourse-excerpt-card">
+                        <div className="discourse-excerpt-meta">
+                          <span className="discourse-source-tag">{dCopy.sourceNames[item.source] ?? item.source}</span>
+                          {item.dimensions.map(dim => (
+                            <span key={dim} className={`hissiyat-pill is-${dim}`}>
+                              {dCopy.dimensions[dim].label}
+                            </span>
+                          ))}
+                          {shown.isTranslated && (
+                            <span className="excerpt-translated-tag">{excerptTranslation.translatedTag}</span>
+                          )}
+                        </div>
+                        <p>{shown.text}</p>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </details>

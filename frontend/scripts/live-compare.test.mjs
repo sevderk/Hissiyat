@@ -15,7 +15,7 @@ import {buildJsonExport, buildMarkdownBriefing} from '../src/lib/research-export
 
 test('12-case gallery enforces multi-domain diversity, 3-way AI showcase, and Turkish Bitcoin vs. Altın localization', () => {
   assert.equal(CASE_GALLERY.length, 12);
-  assert.equal(CASE_CATEGORIES.length, 6);
+  assert.equal(CASE_CATEGORIES.length, 7);
 
   const singles = CASE_GALLERY.filter(c => c.mode === 'unified_360');
   const compares = CASE_GALLERY.filter(c => c.mode === 'compare');
@@ -222,20 +222,20 @@ test('3-way compare_live Markdown & JSON exports include all 3 topics and strip 
   assert.ok(!jsonStr.includes('AIzaSyFakeKey'));
 });
 
-test('Next.js proxy forwards Set-Cookie for runs/compare-live and keeps protocol research-workspace-v15 synced', () => {
+test('Next.js proxy forwards Set-Cookie for runs/compare-live and keeps protocol research-workspace-v16 synced', () => {
   const ps1 = readFileSync(resolve(import.meta.dirname, '../../scripts/start-workspace.ps1'), 'utf8');
   const nextConfig = readFileSync(resolve(import.meta.dirname, '../next.config.ts'), 'utf8');
   const route = readFileSync(resolve(import.meta.dirname, '../src/app/api/research/[...workspace]/route.ts'), 'utf8');
   const backend = readFileSync(resolve(import.meta.dirname, '../../backend/app/core/research_workspace.py'), 'utf8');
 
-  assert.ok(ps1.includes("protocol = 'research-workspace-v15'"));
+  assert.ok(ps1.includes("protocol = 'research-workspace-v16'"));
   assert.ok(ps1.includes('Remove-Item -LiteralPath $workspaceDistDir -Recurse -Force'));
   assert.ok(ps1.includes('[switch]$RestartWeb'));
   assert.ok(nextConfig.includes('turbopackFileSystemCacheForDev: false'));
-  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v15'"));
+  assert.ok(route.includes("workspaceProtocol = 'research-workspace-v16'"));
   assert.ok(route.includes("const sessionCreatePaths = new Set(['drafts', 'runs/unified-360', 'runs/text-lab', 'runs/compare-live'])"));
   assert.ok(route.includes('sessionCreatePaths.has(path)'));
   assert.ok(route.includes('compare-brief'));
   assert.ok(route.includes('125000'));
-  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v15"'));
+  assert.ok(backend.includes('WORKSPACE_PROTOCOL = "research-workspace-v16"'));
 });

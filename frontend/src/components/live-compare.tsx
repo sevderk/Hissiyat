@@ -27,6 +27,7 @@ import {allTrendsGeographies, featuredGeographies, formatTrendsGeography} from '
 import {type Unified360Window} from '@/lib/unified-360';
 import {firstWikiDay, lastWikiDay} from '@/lib/wiki-pageviews';
 import {NlpTelemetryBadge, NlpEngineSelector} from './nlp-telemetry';
+import {ExcerptTranslateControl, useExcerptTranslation} from './excerpt-translator';
 import {useRegisterDiscourseBrief} from './export-toolbar';
 
 function fill(template: string, values: Record<string, string>) {
@@ -622,6 +623,60 @@ export function LiveCompareForm({
   );
 }
 
+function CompareSideExcerptsList({
+  side,
+  studyLanguage,
+  uiLocale,
+  emptyLabel,
+  fmtDay,
+}: {
+  side: CompareSideEntry;
+  studyLanguage: 'tr' | 'en';
+  uiLocale: 'tr' | 'en';
+  emptyLabel: string;
+  fmtDay: (iso: string) => string;
+}) {
+  const dCopy = liveDiscourseCopy[uiLocale];
+  const texts = useMemo(() => side.excerpts.map(ex => ex.excerpt), [side.excerpts]);
+  const translation = useExcerptTranslation({
+    texts,
+    uiLocale,
+    declaredLang: studyLanguage,
+  });
+
+  if (side.excerpts.length === 0) {
+    return <p className="result-chart-note">{emptyLabel}</p>;
+  }
+
+  return (
+    <>
+      <ExcerptTranslateControl state={translation} uiLocale={uiLocale} />
+      <ul className="discourse-excerpt-list cmp-excerpt-scroll">
+        {side.excerpts.map((ex, idx) => {
+          const shown = translation.getText(idx, ex.excerpt);
+          return (
+            <li key={ex.id} className="discourse-excerpt-card">
+              <div className="discourse-excerpt-meta">
+                <span className="discourse-source-tag">{dCopy.sourceNames[ex.source] ?? ex.source}</span>
+                <span className="discourse-excerpt-date">{fmtDay(ex.published_at)}</span>
+                {ex.dimensions.map(dim => (
+                  <span key={dim} className={`hissiyat-pill is-${dim}`}>
+                    {dCopy.dimensions[dim]?.label ?? dim}
+                  </span>
+                ))}
+                {shown.isTranslated && (
+                  <span className="excerpt-translated-tag">{translation.translatedTag}</span>
+                )}
+              </div>
+              <p className="discourse-excerpt-body">{shown.text}</p>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 export function LiveCompareResultView({
   runId,
   scope,
@@ -969,26 +1024,13 @@ export function LiveCompareResultView({
                   <span className={`cmp-col-dot is-${side.slot.toLowerCase()}`} aria-hidden="true" />{' '}
                   {fill(copy.excerptsCol, {topic: side.topic})} ({side.excerpts.length})
                 </h3>
-                {side.excerpts.length === 0 ? (
-                  <p className="result-chart-note">{copy.excerptsEmpty}</p>
-                ) : (
-                  <ul className="discourse-excerpt-list cmp-excerpt-scroll">
-                    {side.excerpts.map(ex => (
-                      <li key={ex.id} className="discourse-excerpt-card">
-                        <div className="discourse-excerpt-meta">
-                          <span className="discourse-source-tag">{dCopy.sourceNames[ex.source] ?? ex.source}</span>
-                          <span className="discourse-excerpt-date">{fmtDay(ex.published_at)}</span>
-                          {ex.dimensions.map(dim => (
-                            <span key={dim} className={`hissiyat-pill is-${dim}`}>
-                              {dCopy.dimensions[dim]?.label ?? dim}
-                            </span>
-                          ))}
-                        </div>
-                        <p className="discourse-excerpt-body">{ex.excerpt}</p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <CompareSideExcerptsList
+                  side={side}
+                  studyLanguage={data.language}
+                  uiLocale={uiLocale}
+                  emptyLabel={copy.excerptsEmpty}
+                  fmtDay={fmtDay}
+                />
               </div>
             ))}
           </div>
@@ -1009,26 +1051,14 @@ export function LiveCompareResultView({
                 </button>
               ))}
             </div>
-            {activeExcerptSide.excerpts.length === 0 ? (
-              <p className="result-chart-note">{copy.excerptsEmpty}</p>
-            ) : (
-              <ul className="discourse-excerpt-list cmp-excerpt-scroll">
-                {activeExcerptSide.excerpts.map(ex => (
-                  <li key={ex.id} className="discourse-excerpt-card">
-                    <div className="discourse-excerpt-meta">
-                      <span className="discourse-source-tag">{dCopy.sourceNames[ex.source] ?? ex.source}</span>
-                      <span className="discourse-excerpt-date">{fmtDay(ex.published_at)}</span>
-                      {ex.dimensions.map(dim => (
-                        <span key={dim} className={`hissiyat-pill is-${dim}`}>
-                          {dCopy.dimensions[dim]?.label ?? dim}
-                        </span>
-                      ))}
-                    </div>
-                    <p className="discourse-excerpt-body">{ex.excerpt}</p>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <CompareSideExcerptsList
+              key={activeExcerptSide.slot}
+              side={activeExcerptSide}
+              studyLanguage={data.language}
+              uiLocale={uiLocale}
+              emptyLabel={copy.excerptsEmpty}
+              fmtDay={fmtDay}
+            />
           </div>
         )}
       </section>

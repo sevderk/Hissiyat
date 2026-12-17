@@ -1,5 +1,5 @@
-export const primaryResearchMethods = ['unified-360', 'compare', 'trends-live', 'pageviews', 'wiki-trends', 'discourse'] as const;
-export const secondaryResearchMethods = ['geo-map', 'wiki-compare', 'explore', 'cross'] as const;
+export const primaryResearchMethods = ['unified-360', 'compare', 'geo-map'] as const;
+export const secondaryResearchMethods = ['trends-live', 'pageviews', 'wiki-compare', 'wiki-trends', 'discourse', 'explore', 'cross'] as const;
 export const researchMethods = [...primaryResearchMethods, ...secondaryResearchMethods] as const;
 export type ResearchMethod = typeof researchMethods[number];
 

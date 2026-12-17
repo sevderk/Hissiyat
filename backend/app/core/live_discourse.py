@@ -206,10 +206,17 @@ _AD_OR_BOT_RE = re.compile(
     r"#trends?\s+today\s+for\b|\btrending\s+now\s+in\b|\btop\s+\d+\s+trends\b|"
     r"\bdetaylar\s+(?:sitede|haberimizde|linkte|biyografide|bio['’]?da)\b|"
     r"\bhaberin\s+devam[ıi]\s*(?:sitede|linkte|için|icin)?\b|\bdevam[ıi]\s+sitede\b|"
+    r"\bdevam[ıi]\s+(?:x['’]?te|twitter['’]?da|i[çc]in)\s*:?|"
     r"(?:^|\s)#(?:t[üu]rk[çc]ehaber|sondakikahaber|haberbot|rssbot|newsbot)\b|"
     r"\bread\s+more\s+at\b|\bfull\s+story\s+(?:here|at)\b|"
     r"utm_source=(?:dlvr\.it|ifttt|zapier|hootsuite|buffer|rss)\b|\bdlvr\.it\b|"
     r"utm_medium=mastodon\b|\b(?:via|powered\s+by)\s+(?:dlvr\.it|ifttt|zapier)\b|"
+    # Pirate movie / streaming SEO spam & automated AI/bot footer signatures
+    r"\bt[üu]rk[çc]e\s+dublaj\b|\bhd\s+izle\b|\bfull\s+izle\b|\btek\s+par[çc]a\s+izle\b|"
+    r"\baltyaz[ıi]l[ıi]\s+izle\b|\bwatch\s+online\s+free\b|\bfull\s+movie\s+hd\b|"
+    r"\bile\s+[üu]retilmi[şs]\s+ve\s+yay[ıi]nlanm[ıi][şs]t[ıi]r\b|\botomatik\s+olarak\s+yay[ıi]nlanm[ıi][şs]t[ıi]r\b|"
+    r"\bgenerated\s+and\s+posted\s+by\b|\bautomated\s+post\s+by\b|"
+    r"^\s*(?:duyum|video\s*&\s*bilgi|son\s+dakika|özel\s+haber|ozel\s+haber|özel)\s*[|:\-–—]|"
     r"\bw88(?:\s+dark)?\b|\b1xbet\b|\bbet365\b|\bcasino\b|\bslots?\b|\bcanl[ıi]\s+bahis\b"
     r")",
     re.IGNORECASE | re.UNICODE,
@@ -450,6 +457,95 @@ _MATCH_HEADLINE_SCORE_RE = re.compile(
     r"(?:^|[\n|·:]\s*)[A-ZÇĞİÖŞÜ][A-Za-zÇĞİÖŞÜçğıöşü\s]{1,22}\s+\d{1,2}\s*[-–]\s*\d{1,2}\s+[A-ZÇĞİÖŞÜ][A-Za-zÇĞİÖŞÜçğıöşü\s]{1,22}(?:\s*$|[\s|·,:–—\-])",
     re.UNICODE,
 )
+# Direct interview quote relays (e.g., `Berke Özer: — Evet benim yapmış olduğum bir hata var...`)
+# and ALL-CAPS news bulletin prefixes (e.g., `G20'NİN ZİRVESİ: ...`, `SON DAKİKA: ...`).
+_INTERVIEW_QUOTE_DASH_RE = re.compile(
+    r'^\s*(?:[^\w\s]\s*)*[A-ZÇĞİÖŞÜ][a-zçğıöşü]+(?:\s+[A-ZÇĞİÖŞÜ][a-zçğıöşü]+){1,2}\s*:\s*[—–\-""“«]',
+    re.UNICODE,
+)
+_ALLCAPS_HEADER_PREFIX_RE = re.compile(
+    r"^\s*(?:[^\w\s]\s*)*[A-ZÇĞİÖŞÜ0-9][A-ZÇĞİÖŞÜ0-9\s'’]{5,34}:\s",
+    re.UNICODE,
+)
+_TABLOID_BULLETIN_UNCONDITIONAL_RE = re.compile(
+    r"(?:\ben\s+iyi\s+futbolcusu\s+secildi\b|\bayin(?:in)?\s+futbolcusu\b|"
+    r"\bmuthis\s+hamle\s+geldi\b|\bresmi\s+macta\s+gorev\s+yapti\b)",
+    re.IGNORECASE,
+)
+# Standalone attributed quote posts (e.g. `"You're only supposed to blow the bloody doors off!" — Michael Caine`,
+# `"Some men just want to watch the world burn." --Michael Caine`)
+_STANDALONE_QUOTE_RE = re.compile(
+    r'^\s*["“«>].{10,320}(?:—|–|--)\s*[A-ZÇĞİÖŞÜ][^\n]{2,48}\s*$',
+    re.UNICODE | re.DOTALL,
+)
+
+# Deterministic bilingual profanity, slur & crude vulgarity display shield.
+# Preserves statistical honesty in aggregate N while keeping displayed excerpts clean and scholarly.
+_PROFANITY_OR_VULGARITY_RE = re.compile(
+    r"(?:"
+    # Turkish explicit profanity, slurs & crude anatomical insults (keeps `ç` on `piç` to avoid matching EN `pic`)
+    r"\borospu\w*|\bpiç(?:i|in|ine|ini|ler|leri|liği|ligi|sin|tir)?\b|"
+    r"\bamk\b|\baq\b|\bo\.?ç\.?\b|\bam[ıi]na\s*koy\w*|\bam[ıi]n[ıi]\b|"
+    r"\bsiktir\w*|\bsik(?:im|in|eyim|er|erim|ti|tim|miş|mis|ik|ko|iş)\w*|"
+    r"\byarr?ak\w*|\bg[öo]t(?:[üu]|[üu]n|[üu]ne|[üu]n[üu]|veren\w*|l[üu]k\w*|ler\w*)\b|"
+    r"\bpu[şs]t\w*|\bibne\w*|\bpezevenk\w*|\bkahpe\w*|\bs[üu]rt[üu]k\w*|"
+    r"\b31\s*[çc]ek\w*|\botuz\s*bir\s*[çc]ek\w*|\bt[ıi]rr[ıi]k\w*|"
+    r"\bboktan\w*|\bbok\s+gibi\b|\bgerizekal[ıi]\w*|\bsalak(?:lar|s[ıi]n|[çc]a)?\b|"
+    r"\bmal\s+(?:m[ıi]s[ıi]n|m[ıi]|herif|adam)\b|"
+    r"\bvatan\s+haini\w*|\bhain\s+k[öo]pek\w*|\b[şs]erefsiz\w*|\bal[çc]ak(?:lar|s[ıi]n)?\b|"
+    # English explicit profanity, slurs, vulgar anatomical insults & crude abuse
+    r"\bfuck(?:ing|ed|er|ers|s|off)?\b|\bmotherfuck\w*|\bshit(?:ty|ting|s|head)?\b|"
+    r"\bbitch(?:es|ing|y)?\b|\bcunt(?:s)?\b|\bdick(?:head|s)?\b|\bcock(?:sucker|s)?\b|"
+    r"\basshole(?:s)?\b|\barsehole(?:s)?\b|\bbastard(?:s)?\b|\bwhore(?:s)?\b|\bslut(?:s|ty)?\b|"
+    r"\bmoron(?:s|ic)?\b|\bretard(?:ed|s)?\b|"
+    r"\bgenital(?:\s+cuff|ia|s)?\b|\bpenis(?:es)?\b|\bvagina(?:l|s)?\b|\btesticle(?:s)?\b|"
+    r"\bnigg(?:er|a)s?\b|\bfaggot(?:s)?\b|\bkike(?:s)?\b|\bspic(?:s)?\b"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def contains_profanity_or_vulgarity(text: str) -> bool:
+    """Return True if text contains explicit TR/EN profanity, slurs, or crude vulgarity."""
+    if not text or not isinstance(text, str):
+        return False
+    return bool(_PROFANITY_OR_VULGARITY_RE.search(text))
+
+
+def score_excerpt_quality(text: str, dimensions: list[str] | tuple[str, ...] = ()) -> float:
+    """Score human excerpt quality to surface articulate, substantive, clean voices first."""
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned or contains_profanity_or_vulgarity(cleaned):
+        return -100.0
+    score = 0.0
+    length = len(cleaned)
+    if 75 <= length <= 280:
+        score += 3.0
+    elif 45 <= length <= 340:
+        score += 1.6
+    elif length < 30:
+        score -= 2.0
+    if cleaned[-1] in ".!?…":
+        score += 1.0
+    if dimensions:
+        score += 2.0 + min(0.5, 0.4 * (len(dimensions) - 1))
+    folded = _fold_tr_ascii(cleaned)
+    if _FIRST_PERSON_HUMAN_RE.search(folded):
+        score += 1.2
+    words = re.findall(r"(?u)\b\w{2,}\b", cleaned)
+    if len(words) >= 12:
+        score += 1.0
+    elif len(words) < 6:
+        score -= 1.2
+    hashtags = len(_INLINE_HASHTAG_RE.findall(cleaned))
+    if hashtags >= 3:
+        score -= 1.5 * (hashtags - 2)
+    letters = [ch for ch in cleaned if ch.isalpha()]
+    if len(letters) >= 20:
+        upper_ratio = sum(1 for ch in letters if ch.isupper()) / len(letters)
+        if upper_ratio > 0.45:
+            score -= 2.5
+    return round(score, 3)
 
 _SCORE_TICKER_RE = re.compile(
     r"(?:"
@@ -481,6 +577,8 @@ _WIRE_AND_JOURNALISM_RE = re.compile(
     r"\bilk\s+11['’]?(?:de|i)\s+belli\s+oldu\b|\bkarsilasmasinda\s+sahaya\s+cikti\b|"
     r"\b(?:krizi|ayrilik|transfer|sok|veda)\s+mi\s*\?|"
     r"\bresmi\s+hesabindan\b.{0,80}\bpaylasim\w*|"
+    r"\bodulu\b.{0,80}\b(?:torenle\s+)?verildi\b|\btorenle\s+verildi\b|\bodulune\s+layik\s+goruldu\b|"
+    r"\ben\s+iyi\s+futbolcusu\s+secildi\b|\bayin(?:in)?\s+futbolcusu\b|\bmuthis\s+hamle\s+geldi\b|\bresmi\s+macta\s+gorev\s+yapti\b|"
     r"\b20\d{2}['’]?(?:ye|ya|e|a)\s+kadar\s+[a-z0-9\s]{2,32}['’]?(?:de|da|te|ta)\s*[!.]?\s*$|"
     # English sports journalism, wire leads & highlight/article promos
     r"\bhead\s+coach\s+\w+\s+(?:said|spoke|confirmed|addressed)\b|"
@@ -517,9 +615,17 @@ def is_news_or_ticker_post(raw_text: str, cleaned_text: str) -> bool:
         return True
     if _AGGREGATOR_OR_PRESS_RELAY_RE.search(raw_text) or _AGGREGATOR_OR_PRESS_RELAY_RE.search(cleaned_text):
         return True
+    if _STANDALONE_QUOTE_RE.search(raw_text) or _STANDALONE_QUOTE_RE.search(cleaned_text):
+        return True
+    if _INTERVIEW_QUOTE_DASH_RE.search(raw_text) or _INTERVIEW_QUOTE_DASH_RE.search(cleaned_text):
+        return True
+    if _ALLCAPS_HEADER_PREFIX_RE.search(raw_text) or _ALLCAPS_HEADER_PREFIX_RE.search(cleaned_text):
+        return True
 
     folded_raw = _fold_tr_ascii(raw_text)
     folded_clean = _fold_tr_ascii(cleaned_text)
+    if _TABLOID_BULLETIN_UNCONDITIONAL_RE.search(folded_raw) or _TABLOID_BULLETIN_UNCONDITIONAL_RE.search(folded_clean):
+        return True
     has_human_voice = bool(_FIRST_PERSON_HUMAN_RE.search(folded_clean))
 
     # Bare match scoreline headline (e.g., "Elche 2-3 Real Madrid") without personal commentary
@@ -1244,6 +1350,7 @@ def collect_live_discourse(
     configured_nlp_mode: NlpEngineRequest | None = None,
     without_model_mode: bool = False,
     max_neural_segments: int | None = None,
+    neural_batch_size: int | None = None,
 ) -> dict:
     """Collect transient live public discourse across open platforms with separated Wikipedia Editorial Talk."""
     ordered_sources = tuple(src for src in DISCOURSE_SOURCES if src in sources)
@@ -1404,6 +1511,8 @@ def collect_live_discourse(
     }
     if max_neural_segments is not None:
         classify_kwargs["max_neural_segments"] = max(1, int(max_neural_segments))
+    if neural_batch_size is not None:
+        classify_kwargs["batch_size"] = max(1, int(neural_batch_size))
     nlp = classify_hissiyat_batch(
         candidate_texts,
         language,
@@ -1433,16 +1542,27 @@ def collect_live_discourse(
                     if kept_cnt == 0 and source_status[src].get("status") == "ok":
                         source_status[src]["status"] = "empty"
 
-    # Always prioritize Qwen2.5 GPU-verified `human_about_topic` survivors for the top-25 displayed excerpts
-    # when N exceeds MAX_NEURAL_SEGMENTS (48), never letting unscored lexical-only tail items leak into cards.
+    # Always prioritize Qwen2.5 GPU-verified `human_about_topic` survivors and high-quality,
+    # profanity-free voices for displayed excerpt cards while keeping aggregate N statistically honest.
     excerpt_rows = list(zip(analyzed_pool, seg_labels, seg_provenances, kept_neural_scored))
-    gpu_rows = [row for row in excerpt_rows if row[3]]
-    if len(gpu_rows) >= 5:
-        display_rows = gpu_rows
-    elif gpu_rows:
-        display_rows = sorted(excerpt_rows, key=lambda row: 0 if row[3] else 1)
+    clean_rows = [row for row in excerpt_rows if not contains_profanity_or_vulgarity(row[0]["text"])]
+    hidden_low_quality_or_profane = len(excerpt_rows) - len(clean_rows)
+
+    gpu_clean_rows = [row for row in clean_rows if row[3]]
+    if len(gpu_clean_rows) >= 5:
+        candidate_display = gpu_clean_rows
     else:
-        display_rows = excerpt_rows
+        candidate_display = clean_rows
+
+    display_rows = sorted(
+        candidate_display,
+        key=lambda row: (
+            1 if row[3] else 0,
+            score_excerpt_quality(row[0]["text"], row[1]),
+            str(row[0].get("published_at") or ""),
+        ),
+        reverse=True,
+    )
 
     excerpts = [
         {
@@ -1476,6 +1596,7 @@ def collect_live_discourse(
         "excluded_irrelevant": excluded_irrelevant_total,
         "excluded_news_bots": excluded_news_bots_total,
         "excluded_neural_news": excluded_neural_news,
+        "hidden_low_quality_or_profane": hidden_low_quality_or_profane,
         "human_sample_n": len(texts),
     }
     total_filtered_news = excluded_news_bots_total + excluded_neural_news
@@ -1547,7 +1668,7 @@ def _select_diverse_excerpts(excerpts: list[dict], limit: int = 18) -> list[dict
     seen_prefixes: set[str] = set()
     for item in ordered:
         text = scrub_pii(str(item.get("excerpt") or ""))
-        if len(text) < 20:
+        if len(text) < 20 or contains_profanity_or_vulgarity(text):
             continue
         prefix = " ".join(text.lower().split()[:5])
         if prefix in seen_prefixes:

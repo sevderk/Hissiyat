@@ -60,6 +60,7 @@ export default async function LocaleLayout({children, params}: Props) {
               <nav className="product-nav" aria-label={nav.label}>
                 <Link href="/research">{nav.research}</Link>
                 <Link href="/cases">{nav.cases}</Link>
+                <Link href="/pulse">{tr ? 'Gündem Nabzı' : 'Monthly Pulse'}</Link>
                 {local && <Link href="/results">{workspaceCopy[locale].nav}</Link>}
                 <Link href="/methods">{nav.methods}</Link>
               </nav>
