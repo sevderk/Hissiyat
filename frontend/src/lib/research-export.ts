@@ -59,7 +59,7 @@ const SOURCE_TITLES = {
     wiki_comparison: 'Wikipedia Karşılaştırma',
     wiki_explore: 'Wikipedia + Google Trends CSV',
     explore: 'Google Trends CSV',
-    discourse: 'Canlı İnsan Söylemi',
+    discourse: 'Çevrim İçi İnsan Söylemi',
     trends_related: 'Google Trends İlgili Aramalar',
     text: 'Yerel Metin Çalışması',
     text_lab: 'Metin & Makale Laboratuvarı',
@@ -75,7 +75,7 @@ const SOURCE_TITLES = {
     wiki_comparison: 'Wikipedia Comparison',
     wiki_explore: 'Wikipedia + Google Trends CSV',
     explore: 'Google Trends CSV',
-    discourse: 'Live Human Discourse',
+    discourse: 'Online Human Discourse',
     trends_related: 'Google Trends Related Queries',
     text: 'Local Text Study',
     text_lab: 'Text & Article Pattern Lab',
@@ -308,7 +308,7 @@ export function buildMarkdownBriefing(run: Run, locale: 'tr' | 'en', extras?: Ex
       const e = kpis.edit_bursts;
       lines.push(`- **${tr ? 'Wikipedia Düzenleme Hareketliliği' : 'Wikipedia Edit Activity'}:** ${fmtNum(e.total_edits, locale)} ${tr ? 'düzenleme' : 'edits'} (${e.peak_day ? `${tr ? 'zirve' : 'peak'}: ${e.peak_day}, ${e.peak_edits}` : '—'})`);
     }
-    lines.push(`- **${tr ? 'Canlı Söylem Örneklemi' : 'Live Discourse Sample'}:** N = ${fmtNum(kpis.discourse_sample, locale)}`);
+    lines.push(`- **${tr ? 'Çevrim İçi Söylem Örneklemi' : 'Online Discourse Sample'}:** N = ${fmtNum(kpis.discourse_sample, locale)}`);
     if (kpis.dominant_hissiyat) {
       const dimName = DIM_LABELS[locale][kpis.dominant_hissiyat.id] ?? kpis.dominant_hissiyat.id;
       lines.push(`- **${tr ? 'Baskın Hissiyat Boyutu' : 'Dominant Hissiyat Dimension'}:** ${dimName} (${fmtNum(kpis.dominant_hissiyat.share_percent, locale)}%)`);

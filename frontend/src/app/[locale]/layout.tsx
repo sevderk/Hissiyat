@@ -54,7 +54,7 @@ export default async function LocaleLayout({children, params}: Props) {
                 <span aria-hidden="true" className="product-mark">H</span>
                 <span>
                   {t('projectName')}
-                  <small>{tr ? 'Gözlem & Söylem Stüdyosu' : 'Observatory & Discourse Studio'}</small>
+                  <small>{tr ? 'Kapsamlı İlgi Araştırma Stüdyosu' : 'Comprehensive Attention Research Studio'}</small>
                 </span>
               </Link>
               <nav className="product-nav" aria-label={nav.label}>

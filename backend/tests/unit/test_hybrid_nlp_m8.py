@@ -70,18 +70,23 @@ def test_parse_qwen_batch_json_handles_raw_fenced_wrapped_and_malformed():
     assert hn.parse_qwen_batch_json("not json at all", 2) is None
 
     # 5. Single-post JSON parser (used by 1-post-per-prompt GPU batching)
-    assert hn.parse_qwen_single_json('{"is_news_or_bot": false, "labels": ["experience", "positive_support"]}') == {
-        "is_news_or_bot": False,
-        "labels": ["experience", "positive_support"],
-    }
-    assert hn.parse_qwen_single_json('```json\n{"is_news_or_bot": true, "labels": ["concern_critique"]}\n```') == {
-        "is_news_or_bot": True,
-        "labels": [],
-    }
-    assert hn.parse_qwen_single_json('[{"is_news_or_bot": false, "labels": ["need_question"]}]') == {
-        "is_news_or_bot": False,
-        "labels": ["need_question"],
-    }
+    s1 = hn.parse_qwen_single_json('{"is_news_or_bot": false, "labels": ["experience", "positive_support"]}')
+    assert s1["is_news_or_bot"] is False
+    assert s1["labels"] == ["experience", "positive_support"]
+    assert s1["post_type"] == "personal_opinion"
+    assert s1["primary_dimension"] == "experience"
+    assert s1["confidence"] == "high"
+
+    s2 = hn.parse_qwen_single_json('```json\n{"is_news_or_bot": true, "labels": ["concern_critique"]}\n```')
+    assert s2["is_news_or_bot"] is True
+    assert s2["labels"] == []
+    assert s2["post_type"] == "news_or_obituary"
+
+    s3 = hn.parse_qwen_single_json('[{"is_news_or_bot": false, "labels": ["need_question"]}]')
+    assert s3["is_news_or_bot"] is False
+    assert s3["labels"] == ["need_question"]
+    assert s3["post_type"] == "personal_opinion"
+
     assert hn.parse_qwen_single_json("invalid prose") is None
 
     # Verify classify_hissiyat_batch safely preserves lexical labels when a chunk falls back
@@ -414,22 +419,22 @@ def test_m8_api_capabilities_discourse_text_lab_and_privacy_snapshot(monkeypatch
         assert doc_msgs[0]["content"] == hn._DOCUMENT_SYSTEM_PROMPT
         assert not doc_msgs[1]["content"].startswith("Topic:")
 
-        # 3-way `kind` & `off_topic` / `about_topic` JSON schema parsing
-        assert hn.parse_qwen_single_json('{"kind": "off_topic_analogy", "labels": ["positive_support"]}') == {
-            "is_news_or_bot": True,
-            "labels": [],
-        }
-        assert hn.parse_qwen_single_json('{"kind": "news_or_bot", "labels": ["concern_critique"]}') == {
-            "is_news_or_bot": True,
-            "labels": [],
-        }
-        assert hn.parse_qwen_single_json('{"kind": "human_about_topic", "labels": ["concern_critique"]}') == {
+        # New structured post_type/primary_dimension/confidence + legacy kind/about_topic JSON schema parsing
+        parsed_off = hn.parse_qwen_single_json('{"kind": "off_topic_analogy", "labels": ["positive_support"]}')
+        assert parsed_off["is_news_or_bot"] is True and parsed_off["labels"] == [] and parsed_off["post_type"] == "off_topic_mention"
+        parsed_news = hn.parse_qwen_single_json('{"kind": "news_or_bot", "labels": ["concern_critique"]}')
+        assert parsed_news["is_news_or_bot"] is True and parsed_news["labels"] == [] and parsed_news["post_type"] == "news_or_obituary"
+        parsed_human = hn.parse_qwen_single_json('{"kind": "human_about_topic", "labels": ["concern_critique"]}')
+        assert parsed_human["is_news_or_bot"] is False and parsed_human["labels"] == ["concern_critique"] and parsed_human["post_type"] == "personal_opinion"
+        parsed_about = hn.parse_qwen_single_json('{"about_topic": false, "is_news_or_bot": false, "labels": ["positive_support"]}')
+        assert parsed_about["is_news_or_bot"] is True and parsed_about["labels"] == [] and parsed_about["post_type"] == "off_topic_mention"
+        parsed_v3 = hn.parse_qwen_single_json('{"post_type": "personal_opinion", "primary_dimension": "experience", "confidence": "high"}')
+        assert parsed_v3 == {
+            "post_type": "personal_opinion",
+            "primary_dimension": "experience",
+            "confidence": "high",
             "is_news_or_bot": False,
-            "labels": ["concern_critique"],
-        }
-        assert hn.parse_qwen_single_json('{"about_topic": false, "is_news_or_bot": false, "labels": ["positive_support"]}') == {
-            "is_news_or_bot": True,
-            "labels": [],
+            "labels": ["experience"],
         }
 
         # Layer 1 praise & firsthand viewing idioms + preservation of lexical positive_support on verified human posts

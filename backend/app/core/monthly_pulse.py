@@ -2392,13 +2392,16 @@ class TranslateExcerptsInput(BaseModel):
         return cleaned
 
 
+TRANSLATE_CACHE_TTL_SECONDS = 30 * 60  # 30-min RAM TTL so translation toggles never re-burn Gemini quota
+
+
 def translate_excerpts_batch(
     payload: TranslateExcerptsInput,
     *,
     provider: EventAnalystProvider | None = None,
     provider_error: AnalystError | None = None,
 ) -> dict:
-    """Translate up to 15 anonymized excerpts in 1 Gemini Flash JSON call (15-min RAM-only TTL cache)."""
+    """Translate up to 15 anonymized excerpts in 1 Gemini Flash JSON call (30-min RAM-only TTL cache)."""
     target: Literal["tr", "en"] = "tr" if payload.target_locale == "tr" else "en"
     scrubbed_inputs = [scrub_pii(t)[:400] for t in payload.texts]
     digest = sha256("\n\u241e\n".join(scrubbed_inputs).encode("utf-8")).hexdigest()
@@ -2466,7 +2469,7 @@ def translate_excerpts_batch(
             "privacy_mode": "ram_only",
             "cached": False,
         }
-        _ttl_put(_TRANSLATE_EXCERPT_CACHE, cache_key, result)
+        _ttl_put_custom(_TRANSLATE_EXCERPT_CACHE, cache_key, result, TRANSLATE_CACHE_TTL_SECONDS)
         return result
     except AnalystError as err:
         return {

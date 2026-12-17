@@ -13,7 +13,7 @@ const methodsCopy = {
     subtitle: 'Her bulgu canlı kamusal API’lerden paralel olarak toplanır, RAM içi gizlilik filtresinden geçer, deterministik istatistikle süzülür ve doğrulama kapısı olmadan gösterilmez.',
     diagramLabel: 'Hissiyat uçtan uca veri işleme ve doğrulama hattı diyagramı',
     diagramStages: [
-      {title: '1. Canlı & Belge Girişi', lines: ['Trends API · Wikimedia', 'Canlı Söylem · PDF / CSV'], accent: '#38BDF8'},
+      {title: '1. Canlı & Belge Girişi', lines: ['Trends API · Wikimedia', 'Çevrim İçi Söylem · PDF / CSV'], accent: '#38BDF8'},
       {title: '2. Süzgeç & Yerel AI', lines: ['RAM PII · Haber/Bot Süzgeci', 'Yerel RTX Qwen2.5-Instruct'], accent: '#34D399'},
       {title: '3. Sinyal & Kanıt Kapısı', lines: ['MAD / Plato / Gecikme', 'E1..En · Gemini Doğrulama'], accent: '#FB7185'},
       {title: '4. 360° Stüdyo & Çıktı', lines: ['Küresel Harita · Metin Akışı', 'PostgreSQL · MD / JSON / PDF'], accent: '#FBBF24'},
@@ -82,7 +82,7 @@ const methodsCopy = {
     subtitle: 'Every finding is collected in parallel from live public APIs, scrubbed in volatile RAM, filtered by deterministic statistics, and verified before display.',
     diagramLabel: 'Hissiyat end-to-end live data pipeline and verification gate diagram',
     diagramStages: [
-      {title: '1. Live & Doc Ingest', lines: ['Trends API · Wikimedia', 'Live Discourse · PDF / CSV'], accent: '#38BDF8'},
+      {title: '1. Live & Doc Ingest', lines: ['Trends API · Wikimedia', 'Online Discourse · PDF / CSV'], accent: '#38BDF8'},
       {title: '2. Funnel & Local AI', lines: ['RAM PII · Human-Only Gate', 'Local RTX Qwen2.5-Instruct'], accent: '#34D399'},
       {title: '3. Signals & Claim Gate', lines: ['MAD / Plateau / Peak Lag', 'E1..En · Gemini Grounding'], accent: '#FB7185'},
       {title: '4. 360° Studio & Export', lines: ['Global Map · Text Flow', 'PostgreSQL · MD / JSON / PDF'], accent: '#FBBF24'},

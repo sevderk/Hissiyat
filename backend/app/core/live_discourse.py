@@ -230,6 +230,29 @@ _AD_OR_BOT_RE = re.compile(
     r")",
     re.IGNORECASE | re.UNICODE,
 )
+_PROMO_OR_LIVESTREAM_RE = re.compile(
+    r"(?:"
+    r"🚨\s*live\b|\bgoing\s+live\b|\bnow\s+live\b|\bwe['’]?re\s+live\b|\bi['’]?m\s+live\b|"
+    r"\bjoin\s+us\s*!|\bjoin\s+me\b[^\n]{0,65}\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)|on\s+the\b)|"
+    r"\bon\s+the\s+[^\n]{2,42}\bchannel\b|\bjust\s+chatting\b|\btwitch(?:\.tv)?\b|"
+    r"\bart\s+commissions?\b|\bcommissions?\s+(?:are\s+)?open\b|"
+    r"\bsubscribe\s+to\s+(?:my|our)\b|\bcheck\s+out\s+(?:my|our)\s+(?:new\s+)?(?:video|stream|podcast|channel)\b|"
+    r"\bcanl[ıi]\s+yay[ıi]nday[ıi]z\b|\byay[ıi]n\s+ba[şs]lad[ıi]\b|\babone\s+olun\b|"
+    r"\b[çc]ekili[şs](?:imiz)?\s+(?:ba[şs]lad[ıi]|var|kat[ıi]l)\b"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_PLAIN_OBITUARY_RE = re.compile(
+    r"(?:"
+    r"\bvefat\s+etti\b|\byasamini\s+yitirdi\b|\bhayatini\s+kaybetti\b|"
+    r"\bson\s+yolculuguna\s+ugurland\w*|\byasinda\s+(?:vefat|hayatini\s+kaybetti|yasamini\s+yitirdi)\b|"
+    r"\bpassed\s+away\s+at\b|\bdie[ds]\s+at\s+(?:age\s+)?\d{2,3}\b|\bdead\s+at\s+\d{2,3}\b|"
+    r"\bson\s+dakika\b"
+    r")",
+    re.IGNORECASE,
+)
+
 _FORMATION_RE = re.compile(r"\(\s*[345]-[1-5]-[1-5](?:-[1-3])?\s*\)")
 _LINEUP_SLOT_RE = re.compile(r"(?:^|\s)(?:[1-9]|1[01])[-.)]\s*[^\s\d]{2,}")
 _INLINE_HASHTAG_RE = re.compile(r"#[\wçğıöşüÇĞİŞÖÜ]+", re.UNICODE)
@@ -502,8 +525,9 @@ _PROFANITY_OR_VULGARITY_RE = re.compile(
     r"\bboktan\w*|\bbok\s+gibi\b|\bgerizekal[ıi]\w*|\bsalak(?:lar|s[ıi]n|[çc]a)?\b|"
     r"\bmal\s+(?:m[ıi]s[ıi]n|m[ıi]|herif|adam)\b|"
     r"\bvatan\s+haini\w*|\bhain\s+k[öo]pek\w*|\b[şs]erefsiz\w*|\bal[çc]ak(?:lar|s[ıi]n)?\b|"
-    # English explicit profanity, slurs, vulgar anatomical insults & crude abuse
-    r"\bfuck(?:ing|ed|er|ers|s|off)?\b|\bmotherfuck\w*|\bshit(?:ty|ting|s|head)?\b|"
+    # English explicit profanity, compound/inflected swear words, slurs & crude abuse
+    r"\b(?:mother)?fuck(?:ing|in['’]?|ed|er|ers|s|off|wad|wit)?\b|"
+    r"\b(?:dog|bull|horse|dip|bat|ape|chick|dumb|holy)?shit(?:ty|ting|s|head|show|post\w*|hole|stain)?\b|"
     r"\bbitch(?:es|ing|y)?\b|\bcunt(?:s)?\b|\bdick(?:head|s)?\b|\bcock(?:sucker|s)?\b|"
     r"\basshole(?:s)?\b|\barsehole(?:s)?\b|\bbastard(?:s)?\b|\bwhore(?:s)?\b|\bslut(?:s|ty)?\b|"
     r"\bmoron(?:s|ic)?\b|\bretard(?:ed|s)?\b|"
@@ -651,6 +675,10 @@ def is_news_or_ticker_post(raw_text: str, cleaned_text: str) -> bool:
     if _FLAG_ANY_RE.search(raw_text[:28]) and _STAT_MILESTONE_WIRE_RE.search(cleaned_text) and not has_human_voice:
         return True
 
+    # Standalone obituary / death-notice wire bulletins lacking personal first-person reflection
+    if (_PLAIN_OBITUARY_RE.search(folded_raw) or _PLAIN_OBITUARY_RE.search(folded_clean)) and not has_human_voice:
+        return True
+
     # News-wire syndication & sports-journalism lead patterns (keep if a human quotes with clear 1st-person voice)
     if _WIRE_AND_JOURNALISM_RE.search(folded_raw) or _WIRE_AND_JOURNALISM_RE.search(folded_clean):
         if not has_human_voice:
@@ -669,10 +697,12 @@ def _is_lineup_dump(text: str) -> bool:
 
 
 def is_spam_or_ad_post(raw_text: str, cleaned_text: str) -> bool:
-    """Filter out commercial listings, RSS/trend-scraper bots, tactical lineup dumps, and bare hashtag dumps."""
+    """Filter out commercial listings, livestream/channel self-promos, RSS bots, lineup dumps, and tag dumps."""
     if not cleaned_text:
         return True
     if _AD_OR_BOT_RE.search(raw_text) or _AD_OR_BOT_RE.search(cleaned_text):
+        return True
+    if _PROMO_OR_LIVESTREAM_RE.search(raw_text) or _PROMO_OR_LIVESTREAM_RE.search(cleaned_text):
         return True
     if _is_lineup_dump(raw_text) or _is_lineup_dump(cleaned_text):
         return True
@@ -1538,9 +1568,11 @@ def collect_live_discourse(
     seg_labels = list(nlp["segment_labels"])
     seg_provenances = list(nlp["segment_provenances"])
     kept_neural_scored = list(nlp.get("kept_neural_scored") or [False] * len(analyzed_pool))
+    kept_post_types = list(nlp.get("kept_post_types") or ["personal_opinion"] * len(analyzed_pool))
+    kept_confidences = list(nlp.get("kept_confidences") or ["medium"] * len(analyzed_pool))
     theme_data = extract_bilingual_themes(texts, language, query=query)
 
-    # Re-sync per-source counts when Layer 2 Qwen2.5 excluded residual news/bot posts.
+    # Re-sync per-source counts when Layer 2 Qwen2.5 excluded residual news/bot/promo/off-topic posts.
     if excluded_neural_news > 0 and public_items:
         for src in PUBLIC_DISCOURSE_SOURCES:
             if src in source_counts:
@@ -1551,22 +1583,28 @@ def collect_live_discourse(
                     if kept_cnt == 0 and source_status[src].get("status") == "ok":
                         source_status[src]["status"] = "empty"
 
-    # Always prioritize Qwen2.5 GPU-verified `human_about_topic` survivors and high-quality,
-    # profanity-free voices for displayed excerpt cards while keeping aggregate N statistically honest.
-    excerpt_rows = list(zip(analyzed_pool, seg_labels, seg_provenances, kept_neural_scored))
+    # Quality-over-quantity gate: surface ONLY profanity-free, personal_opinion voices with high/medium confidence.
+    # Never pad displayed cards with low-confidence or unscored tail items when GPU scoring ran!
+    excerpt_rows = list(zip(analyzed_pool, seg_labels, seg_provenances, kept_neural_scored, kept_post_types, kept_confidences))
     clean_rows = [row for row in excerpt_rows if not contains_profanity_or_vulgarity(row[0]["text"])]
     hidden_low_quality_or_profane = len(excerpt_rows) - len(clean_rows)
 
-    gpu_clean_rows = [row for row in clean_rows if row[3]]
-    if len(gpu_clean_rows) >= 5:
-        candidate_display = gpu_clean_rows
+    quality_rows = [
+        row for row in clean_rows
+        if row[4] == "personal_opinion" and row[5] in ("high", "medium")
+    ]
+    if nlp.get("gpu_accelerated"):
+        # Strictly prefer GPU-verified personal_opinion items with high/medium confidence (never pad with unscored/low).
+        gpu_verified_rows = [row for row in quality_rows if row[3]]
+        candidate_display = gpu_verified_rows if gpu_verified_rows else quality_rows
     else:
-        candidate_display = clean_rows
+        candidate_display = quality_rows
 
     display_rows = sorted(
         candidate_display,
         key=lambda row: (
             1 if row[3] else 0,
+            1 if row[5] == "high" else 0,
             score_excerpt_quality(row[0]["text"], row[1]),
             str(row[0].get("published_at") or ""),
         ),
@@ -1582,7 +1620,7 @@ def collect_live_discourse(
             "provenance": prov,
             "excerpt": _shorten_excerpt(item["text"]),
         }
-        for idx, (item, dims, prov, _gpu_ok) in enumerate(display_rows[:MAX_EXCERPTS], 1)
+        for idx, (item, dims, prov, _gpu_ok, _ptype, _conf) in enumerate(display_rows[:MAX_EXCERPTS], 1)
     ]
 
     editorial_excerpts = [
@@ -1760,16 +1798,15 @@ def _collective_discourse_prompt(ui_locale: Literal["tr", "en"], topic: str, max
             "'Kısa Etiket: tek cümlelik somut tespit' biçiminde yaz (ör. 'Destek Odağı: ...', 'Eleştiri Ekseni: ...').\n"
             "4. SAYGINLIK VE TEMİZ DİL: Kaynak yorumlarda hakaret, küfür veya kaba ifade olsa bile asla tekrarlama; "
             "nesnel biçimde 'sert eleştiri' veya 'tepkili yorumlar' olarak özetle.\n"
-            f"5. ANLAMSAL KÜRASYON VE ETİKET DOĞRULAMA (`curated_voices`): `candidate_excerpts` listesinden en fazla {max_curated} adet, "
-            "gerçekten kişisel, özgün ve nitelikli insan görüşü seç (`index` ve iletişim amacına göre doğrulanmış `dimension`: "
+            f"5. ANLAMSAL KÜRASYON VE NİTELİK KAPISI (`curated_voices`): `candidate_excerpts` listesinden en fazla {max_curated} adet, "
+            "gerçekten kişisel, temiz ve DOĞRUDAN konu hakkındaki insan görüşlerini seç (`index` ve iletişim amacına göre tek `dimension`: "
             "positive_support | concern_critique | need_question | experience | neutral). "
-            "ANAHTAR KELİME TUZAKLARINA DÜŞME: "
-            "(a) Alaycı veya retorik 'I need everyone to watch...', 'maybe I need to start following...' gibi günlük ifadeleri ASLA `need_question` yapma (eleştiri veya `neutral` yap). "
-            "(b) Olumsuzlanan övgüyü ('not because it's a good movie (it's not)', 'iyi bir film değil') ASLA `positive_support` yapma, `concern_critique` yap. "
-            "(c) Duygusal kararsızlığı ('Still don't know how I feel', 'mixed feelings', 'kararsızım') ASLA `need_question` yapma, `neutral` yap. "
-            "(d) `experience` YALNIZCA yazarın kendi ilk elden deneyimi/izlemesi içindir ('izledim', 'kullandım', 'I watched', 'I tried'). "
-            "(e) ASLA haber başlığı, transfer duyumu ('Duyum |'), basın/röportaj alıntısı, spam veya hakaret içeren satırları seçme; "
-            "gerçekten nitelikli bireysel yorum 2'den azsa yalnızca geçerli olanları (veya boş liste `[]`) döndür.\n"
+            "ETİKETLEME VE ELEME SINIRLARI: "
+            "(a) HEDEF KONU KOŞULU: Duygu veya eleştiri BAŞKA bir konuya yönelikse (ör. GTA VI yerine Ace Combat 8'e üzülmek) o satırı KESİNLİKLE SEÇME. "
+            "(b) DENGELİ İZLEME / DENEYİM: 'Dün akşam izledim, sevenler sever sevmeyenler sevmez' veya 'İzlemeye gidiyorum, eleştirmen değilim' gibi dengeli ya da heyecanlı izleme yorumları ASLA `concern_critique` değildir (`experience` veya `positive_support` yap). "
+            "(c) ALINTI DEĞİL YAZAR DURUŞU: Boykot çağrısı içinde başkasının olumlu sözünü alıntılamak `concern_critique`tir, `positive_support` değildir. "
+            "(d) CANLI YAYIN / VEFAT / SPAM ELEME: Canlı yayın/kanal promosyonlarını ('🚨LIVE', 'Join us!', 'abone olun'), düz vefat ilanlarını ('83 yaşında vefat etti'), haber başlıklarını, basın alıntılarını veya hakaretleri ASLA seçme. "
+            "(e) NİCELİK DEĞİL NİTELİK: Listeyi doldurmak için düşük nitelikli veya şüpheli satırları ASLA ekleme; yalnızca 2 veya 3 temiz, doğru etiketli yorum varsa SADECE onları döndür (2'den azsa yalnızca geçerli olanları veya `[]` döndür).\n"
             "6. BİLİMSEL SINIR: Genel nüfusu temsil etmediğini belirten 1 kısa cümlelik dürüst uyarı yaz.\n"
             "YALNIZCA bu JSON şemasını döndür:\n"
             "{\n"
@@ -1793,16 +1830,15 @@ def _collective_discourse_prompt(ui_locale: Literal["tr", "en"], topic: str, max
         "'Short Label: concrete 1-sentence takeaway' (e.g., 'Main Praise: ...', 'Key Critique: ...').\n"
         "4. DIGNITY & CLEAN LANGUAGE: NEVER repeat or quote profanity, slurs, or vulgar insults; "
         "describe intense reactions objectively as 'strong criticism' or 'frustrated reactions'.\n"
-        f"5. SEMANTIC VOICE CURATION & LABEL VERIFICATION (`curated_voices`): Select up to {max_curated} indices from `candidate_excerpts` "
-        "that are genuinely personal, articulate, non-news, non-rumor, non-toxic human opinions, each paired with its "
-        "verified communicative-intent `dimension` (positive_support | concern_critique | need_question | experience | neutral). "
-        "AVOID SURFACE KEYWORD TRAPS: "
-        "(a) Rhetorical/conversational 'I need everyone to watch...' or 'maybe I need to start following...' is opinion/critique or `neutral`, NEVER `need_question`. "
-        "(b) Negated praise ('not because it's a good movie (it's not)', 'not great') is `concern_critique`, NEVER `positive_support`. "
-        "(c) Emotional ambivalence ('don't know how I feel', 'mixed feelings', 'on the fence', 'kararsızım') is `neutral`, NEVER `need_question`. "
-        "(d) `experience` is ONLY for the author's explicit firsthand viewing/usage ('I watched', 'I tried', 'izledim'). "
-        "(e) NEVER select news headlines, transfer rumors, press interview quotes, or toxic insults; if fewer than 2 genuine human opinions exist, "
-        "return only the truly valid ones (or an empty list `[]`).\n"
+        f"5. SEMANTIC VOICE CURATION & QUALITY GATE (`curated_voices`): Select up to {max_curated} indices from `candidate_excerpts` "
+        "that are genuinely personal, clean, articulate human opinions directly ABOUT the target topic, each paired with its "
+        "single best communicative-intent `dimension` (positive_support | concern_critique | need_question | experience | neutral). "
+        "STRICT BOUNDARIES: "
+        "(a) TARGET-SPECIFIC RELEVANCE: If the sentiment or critique targets a DIFFERENT subject (e.g., sad about Ace Combat 8 while mentioning GTA VI in passing), EXCLUDE it completely. "
+        "(b) BALANCED VIEWING / EXCITEMENT: Watching/playing something and giving a balanced 'if you like X you'll like it, if not you won't' review or 'Time to watch! Not a critic!' anticipation is `experience` or `positive_support`, NEVER `concern_critique`. 'Overdelivered on expectations' is `positive_support`, NEVER `concern_critique`. "
+        "(c) AUTHOR STANCE OVER QUOTES: Judge the author's own intent (e.g., a boycott call quoting someone's praise is `concern_critique`, NOT `positive_support`). "
+        "(d) ZERO PROMO / OBITUARY / NEWS: NEVER select livestream/channel promos ('🚨LIVE', 'Join us!', 'channel'), plain obituary notices ('vefat etti', 'dies at age'), news wires, press quotes, or profanity. "
+        "(e) QUALITY OVER QUANTITY: NEVER pad the list with weak, low-confidence, or questionable posts; if only 2 or 3 genuinely clean voices exist, return ONLY those (or `[]` if none).\n"
         "6. SCIENTIFIC HONESTY: Include a concise 1-sentence representativeness caveat.\n"
         "Return ONLY valid JSON matching:\n"
         "{\n"
@@ -2022,7 +2058,7 @@ def enrich_discourse_with_semantic_curation(
         if not isinstance(ex, dict) or not ex.get("excerpt"):
             continue
         text = str(ex.get("excerpt") or "")
-        if contains_profanity_or_vulgarity(text):
+        if contains_profanity_or_vulgarity(text) or is_spam_or_ad_post(text, text) or is_news_or_ticker_post(text, text):
             hidden_profane += 1
             continue
         clean_candidates.append({

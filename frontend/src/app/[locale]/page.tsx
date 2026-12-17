@@ -10,7 +10,7 @@ import {CaseStudyGallery} from '@/components/case-gallery';
 const homeCopy = {
   tr: {
     eyebrow: 'ÇEVRİM İÇİ GÜNDEM VE SÖYLEM ANALİZİ',
-    headline: 'İnsanlar neyi, neden merak ediyor?',
+    headline: 'Aratmakla yetinmeyin, ötesine geçin.',
     intro: 'Google arama ilgisini, Vikipedi okumalarını ve açık platformlardaki insan yorumlarını bir araya getirin; ilgi artışlarının nedenlerini ve kamuoyu tepkisini tek ekranda görün.',
     primaryCta: '360° Konu Analizi Başlat',
     geoCta: 'Küresel Yayılım Haritası',
@@ -48,7 +48,7 @@ const homeCopy = {
       {
         href: '/research?preset=discourse',
         badge: '4 BOYUTLU SÖYLEM',
-        title: 'Canlı İnsan Söylemi',
+        title: 'Çevrim İçi İnsan Söylemi',
         body: 'Bluesky, Mastodon, Lemmy ve Hacker News yorumlarını kimlik temizliğiyle 4 boyutlu söylem profiline ve temalara ayırın.',
         dot: '#10B981',
       },
@@ -64,7 +64,7 @@ const homeCopy = {
   },
   en: {
     eyebrow: 'ONLINE ATTENTION & PUBLIC DISCOURSE',
-    headline: 'What do people care about—and why?',
+    headline: "Don't just search—go beyond it.",
     intro: 'Bring together Google search interest, Wikipedia readership, and public human commentary to see why topics surge and how people respond.',
     primaryCta: 'Launch 360° Study',
     geoCta: 'Global Spread Map',
@@ -102,7 +102,7 @@ const homeCopy = {
       {
         href: '/research?preset=discourse',
         badge: '4-DIM DISCOURSE',
-        title: 'Live Human Discourse',
+        title: 'Online Human Discourse',
         body: 'Profile PII-scrubbed Bluesky, Mastodon, Lemmy, and Hacker News posts into a 4-dimension discourse profile and themes.',
         dot: '#10B981',
       },

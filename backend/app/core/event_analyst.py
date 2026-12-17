@@ -30,6 +30,14 @@ GEMINI_MAX_OUTPUT_TOKENS = 1600
 LIST_MODELS_TTL_SECONDS = 30 * 60
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{2,64}$")
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_FLASH_FALLBACK_CASCADE = (
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+)
+RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+RATE_LIMIT_BACKOFF_SECONDS = 0.35
 MAX_DETAIL_CHARS = 320
 MAX_CASCADE_MODELS = 5
 EXCLUDED_MODEL_SUBSTRINGS = (
@@ -47,6 +55,8 @@ _WORKING_MODEL_CACHE: dict[tuple[str, str], str] = {}
 _LAST_HEALTHY_MODEL_BY_KEY: dict[str, str] = {}
 # 30-minute TTL cache mapping key_fingerprint -> (expires_at, ranked_model_names).
 _LIST_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
+# Short 60s per-model cooldown after HTTP 429 so rapid follow-up clicks skip exhausted models immediately.
+_MODEL_RATE_LIMIT_UNTIL: dict[tuple[str, str], float] = {}
 
 
 def _key_fingerprint(secret: str) -> str:
@@ -58,6 +68,7 @@ def clear_gemini_model_cache() -> None:
         _WORKING_MODEL_CACHE.clear()
         _LAST_HEALTHY_MODEL_BY_KEY.clear()
         _LIST_MODELS_CACHE.clear()
+        _MODEL_RATE_LIMIT_UNTIL.clear()
 
 
 def get_cached_gemini_model(api_key: SecretStr | None, requested_model: str = DEFAULT_GEMINI_MODEL) -> str | None:
@@ -341,10 +352,15 @@ class GeminiEventAnalystProvider:
     def analyze(self, system_prompt: str, user_payload: dict) -> dict:
         fp = _key_fingerprint(self._secret())
         cache_key = (fp, self.requested_model)
+        now = time.monotonic()
         with _CACHE_LOCK:
             cached_model = _WORKING_MODEL_CACHE.get(cache_key)
             if not cached_model and self.requested_model in (DEFAULT_GEMINI_MODEL, "auto"):
                 cached_model = _LAST_HEALTHY_MODEL_BY_KEY.get(fp)
+            cooled_models = {
+                m for (kfp, m), until in _MODEL_RATE_LIMIT_UNTIL.items()
+                if kfp == fp and now < until
+            }
 
         candidates: list[str] = []
         if cached_model:
@@ -353,11 +369,22 @@ class GeminiEventAnalystProvider:
             candidates.append(self.requested_model)
 
         discovered = False
-        if not candidates:
+        if not candidates or all(m in cooled_models for m in candidates):
             discovered = True
-            candidates.extend(self._discover_text_models()[:MAX_CASCADE_MODELS])
+            discovered_list = self._discover_text_models()
+            for m in discovered_list[:MAX_CASCADE_MODELS]:
+                if m not in candidates:
+                    candidates.append(m)
+            if not discovered_list:
+                for m in DEFAULT_FLASH_FALLBACK_CASCADE:
+                    if m not in candidates:
+                        candidates.append(m)
             if not candidates:
                 candidates.append(DEFAULT_GEMINI_MODEL)
+
+        # Try non-rate-limited models ahead of recently-429'd models.
+        if cooled_models and len(candidates) > 1:
+            candidates = [m for m in candidates if m not in cooled_models] + [m for m in candidates if m in cooled_models]
 
         tried_models: list[str] = []
         attempted: set[str] = set()
@@ -379,6 +406,7 @@ class GeminiEventAnalystProvider:
                 with _CACHE_LOCK:
                     _WORKING_MODEL_CACHE[cache_key] = candidate
                     _LAST_HEALTHY_MODEL_BY_KEY[fp] = candidate
+                    _MODEL_RATE_LIMIT_UNTIL.pop((fp, candidate), None)
                 return parsed
             except AnalystError as error:
                 status_tag = str(error.http_status) if error.http_status is not None else error.code
@@ -390,21 +418,39 @@ class GeminiEventAnalystProvider:
                         _WORKING_MODEL_CACHE.pop(cache_key, None)
                     if _LAST_HEALTHY_MODEL_BY_KEY.get(fp) == candidate:
                         _LAST_HEALTHY_MODEL_BY_KEY.pop(fp, None)
+                    if error.code == "gemini_rate_limited":
+                        _MODEL_RATE_LIMIT_UNTIL[(fp, candidate)] = time.monotonic() + RATE_LIMIT_COOLDOWN_SECONDS
                 if _is_cascade_error(error):
                     if not discovered:
                         discovered = True
-                        for discovered_name in self._discover_text_models():
+                        discovered_list = self._discover_text_models()
+                        for discovered_name in discovered_list:
                             if discovered_name not in attempted and discovered_name not in candidates:
                                 candidates.append(discovered_name)
+                        if not discovered_list:
+                            for fb_model in DEFAULT_FLASH_FALLBACK_CASCADE:
+                                if fb_model not in attempted and fb_model not in candidates:
+                                    candidates.append(fb_model)
+                    if (
+                        error.code == "gemini_rate_limited"
+                        and idx < len(candidates)
+                        and len(attempted) < MAX_CASCADE_MODELS
+                        and RATE_LIMIT_BACKOFF_SECONDS > 0
+                    ):
+                        remaining = CASCADE_BUDGET_SECONDS - (time.monotonic() - cascade_started)
+                        if remaining > RATE_LIMIT_BACKOFF_SECONDS + 1.0:
+                            time.sleep(RATE_LIMIT_BACKOFF_SECONDS)
                     if (
                         idx >= len(candidates)
                         and not retried_sole_primary
                         and len(attempted) == 1
-                        and error.code == "gemini_unavailable"
-                        and error.http_status in (500, 502, 503, 504)
+                        and (
+                            (error.code == "gemini_unavailable" and error.http_status in (500, 502, 503, 504))
+                            or error.code == "gemini_rate_limited"
+                        )
                     ):
                         retried_sole_primary = True
-                        time.sleep(1.0)
+                        time.sleep(min(1.0, max(0.0, RATE_LIMIT_BACKOFF_SECONDS)))
                         attempted.discard(candidate)
                         idx -= 1
                     continue

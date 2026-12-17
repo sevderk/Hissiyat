@@ -104,12 +104,12 @@ export const unified360Copy = {
   tr: {
     badge: '360° Konu Analizi',
     title: '360° Konu Analizi',
-    intro: 'Tek konuda Google Trends, Wikipedia + düzenleme patlamaları, AI Olay Dedektifi ve 4 boyutlu Hissiyat söylemi paralel çalışır.',
+    intro: 'Tek konuda Google Trends, Wikipedia + düzenleme patlamaları, AI Olay Dedektifi ve 4 boyutlu söylem profili paralel çalışır.',
     prefillNote: 'Vaka Galerisinden hazırlandı — parametreleri inceleyip doğrudan başlatabilirsiniz.',
     tabs: {
       overview: 'Genel Bakış & Grafikler',
       events: 'AI Olay Dedektifi',
-      discourse: 'Canlı İnsan Söylemi',
+      discourse: 'Çevrim İçi İnsan Söylemi',
       geo: 'Küresel Harita',
       geoBadge: 'Dünya',
       spikesBadge: '{count} zirve',
@@ -148,7 +148,7 @@ export const unified360Copy = {
       wikiUnavailable: 'Wikimedia API geçici olarak erişilemedi.',
     },
     sectionB: {
-      title: 'Bölüm B — Canlı İnsan Söylemi',
+      title: 'Bölüm B — Çevrim İçi İnsan Söylemi',
       subtitle: 'Anonimleştirilmiş kamuya açık paylaşımlardan 4 boyutlu söylem profili, temalar ve gazetecilik kalitesinde Gemini özeti.',
       empty: 'Seçilen açık kaynaklarda bu konu ve dil için son paylaşımlar arasında eşleşen içerik bulunamadı.',
       unavailable: 'Canlı söylem kaynaklarına geçici olarak erişilemedi.',
@@ -169,7 +169,7 @@ export const unified360Copy = {
     sourceLabels: {
       wiki: 'Wikipedia',
       trends: 'Google Trends',
-      discourse: 'Canlı Söylem',
+      discourse: 'Çevrim İçi Söylem',
     },
     subStatusLabels: {
       ok: 'Aktif',
@@ -191,12 +191,12 @@ export const unified360Copy = {
   en: {
     badge: '360° Topic Study',
     title: '360° Topic Study',
-    intro: 'Run live Google Trends, Wikipedia views + edit bursts, AI Event Detective, and 4-dimension Hissiyat discourse in parallel.',
+    intro: 'Run live Google Trends, Wikipedia views + edit bursts, AI Event Detective, and 4-dimension discourse profile in parallel.',
     prefillNote: 'Prefilled from Case Gallery — review the parameters or launch immediately.',
     tabs: {
       overview: 'Overview & Charts',
       events: 'AI Event Detective',
-      discourse: 'Live Human Discourse',
+      discourse: 'Online Human Discourse',
       geo: 'Global Map',
       geoBadge: 'World',
       spikesBadge: '{count} spikes',
@@ -235,7 +235,7 @@ export const unified360Copy = {
       wikiUnavailable: 'Wikimedia API was temporarily unavailable.',
     },
     sectionB: {
-      title: 'Section B — Live Human Discourse',
+      title: 'Section B — Online Human Discourse',
       subtitle: '4-dimension discourse profile, bilingual theme clusters, and journalistic Gemini summary from PII-scrubbed public posts.',
       empty: 'No recent public posts matched this topic and language across the selected open sources.',
       unavailable: 'Live discourse sources were temporarily unavailable.',
@@ -256,7 +256,7 @@ export const unified360Copy = {
     sourceLabels: {
       wiki: 'Wikipedia',
       trends: 'Google Trends',
-      discourse: 'Live Discourse',
+      discourse: 'Online Human Discourse',
     },
     subStatusLabels: {
       ok: 'Active',

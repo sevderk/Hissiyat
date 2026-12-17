@@ -74,3 +74,32 @@ test('Platform-wide CSS removes legacy pastoral green gradients from Event Analy
   assert.ok(css.includes('.pulse-collective-card.is-compact'));
   assert.ok(css.includes('.ui-inline-icon'));
 });
+
+test('Platform-wide copy & branding invariants: Çevrim İçi İnsan Söylemi, updated tagline, and hero headline', () => {
+  const files = [
+    ...walkFiles(SRC_ROOT, ['.ts', '.tsx']),
+    ...walkFiles(MSG_ROOT, ['.json']),
+  ];
+  const legacyDiscourseRe = /Canlı İnsan Söylemi|Live Human Discourse|4 boyutlu Hissiyat söylemi/i;
+  const legacyHits = files.filter(f => legacyDiscourseRe.test(readFileSync(f, 'utf8')));
+  assert.deepEqual(legacyHits, [], `Legacy discourse copy still present in: ${legacyHits.join(', ')}`);
+
+  const layout = readFileSync(join(SRC_ROOT, 'app/[locale]/layout.tsx'), 'utf8');
+  assert.ok(layout.includes('Kapsamlı İlgi Araştırma Stüdyosu'));
+  assert.ok(layout.includes('Comprehensive Attention Research Studio'));
+
+  const trMsg = JSON.parse(readFileSync(join(MSG_ROOT, 'tr.json'), 'utf8'));
+  const enMsg = JSON.parse(readFileSync(join(MSG_ROOT, 'en.json'), 'utf8'));
+  assert.equal(trMsg.Metadata.title, 'Hissiyat | Kapsamlı İlgi Araştırma Stüdyosu');
+  assert.equal(enMsg.Metadata.title, 'Hissiyat | Comprehensive Attention Research Studio');
+
+  const home = readFileSync(join(SRC_ROOT, 'app/[locale]/page.tsx'), 'utf8');
+  assert.ok(home.includes('Aratmakla yetinmeyin, ötesine geçin.'));
+  assert.ok(home.includes("Don't just search—go beyond it."));
+  // Existing Home hero subtitle MUST stay untouched
+  assert.ok(home.includes('Google arama ilgisini, Vikipedi okumalarını ve açık platformlardaki insan yorumlarını bir araya getirin; ilgi artışlarının nedenlerini ve kamuoyu tepkisini tek ekranda görün.'));
+  assert.ok(home.includes('Bring together Google search interest, Wikipedia readership, and public human commentary to see why topics surge and how people respond.'));
+
+  const u360 = readFileSync(join(SRC_ROOT, 'lib/unified-360.ts'), 'utf8');
+  assert.ok(u360.includes('ve 4 boyutlu söylem profili paralel çalışır.'));
+});

@@ -246,3 +246,230 @@ def test_trends_colon_and_parenthetical_normalization_across_official_and_reques
             end_date="2026-10-01",
             geography="TR",
         )
+
+
+def test_calibrated_discourse_filters_promo_obituary_profanity_and_quality_over_quantity(monkeypatch):
+    from io import BytesIO
+    import json
+    from urllib.error import HTTPError
+    from unittest.mock import MagicMock
+    from pydantic import SecretStr
+
+    import app.core.event_analyst as event_analyst
+    import app.core.hybrid_nlp as hn
+    from app.core.live_discourse import (
+        collect_live_discourse,
+        contains_profanity_or_vulgarity,
+        is_news_or_ticker_post,
+        is_spam_or_ad_post,
+    )
+    from app.core.monthly_pulse import TranslateExcerptsInput, translate_excerpts_batch
+
+    # 1. Balanced viewing review, pre-watch excitement, overdelivered praise, and Turkish quoted-speech boycott
+    balanced_review = (
+        "I saw Avengers Doomsday last night. If you like Marvel films, you will probably like this. "
+        "If you do not like Marvel films, you probably won't."
+    )
+    dims_balanced = classify_hissiyat_dimensions(balanced_review)
+    assert "concern_critique" not in dims_balanced
+    assert "experience" in dims_balanced
+
+    prewatch = "Time to watch AVENGERS DOOMSDAY! Not a critic... I will let ya know my honest opinions in 3 hrs!"
+    assert "concern_critique" not in classify_hissiyat_dimensions(prewatch)
+
+    overdelivered = (
+        "My takeaway from the month is that Grand Theft Auto VI overdelivered on expectations, "
+        "which led to record November spending across consoles."
+    )
+    dims_gta = classify_hissiyat_dimensions(overdelivered)
+    assert "concern_critique" not in dims_gta
+    assert "positive_support" in dims_gta
+
+    tr_boycott = "Sleepy almıyoruz diye Bingo da almayın, 'Akp ile ülke 50 yıl ileri gitti' diye laf etmişti."
+    dims_boycott = classify_hissiyat_dimensions(tr_boycott)
+    assert "concern_critique" in dims_boycott
+    assert "positive_support" not in dims_boycott
+
+    # 2. Pre-LLM Livestream / Self-Promotion / Giveaway Filter (NEVER need_question!)
+    for promo in (
+        "🚨LIVE! How do you get to 100% in Grand Theft Auto VI? Join us!",
+        "Join me Thursday at 6 PM on the PixelQuest channel for Just Chatting and GTA VI!",
+        "Canlı yayındayız! GTA VI oynuyoruz, kanala abone olun!",
+        "Opening 3 art commissions this weekend, check out my stream on Twitch!",
+    ):
+        assert is_spam_or_ad_post(promo, promo) is True, f"Promo leaked: {promo}"
+
+    # 3. Standalone Turkish & English Obituary / Wire Notice Filter
+    for obit in (
+        "Usta tiyatro sanatçısı 83 yaşında vefat etti.",
+        "Ünlü gazeteci tedavi gördüğü hastanede hayatını kaybetti.",
+        "Veteran filmmaker John Doe dies at age 83 in Los Angeles.",
+        "Legendary composer passed away at 91.",
+    ):
+        assert is_news_or_ticker_post(obit, obit) is True, f"Obituary leaked: {obit}"
+
+    # 4. Compound Profanity Coverage
+    for profane in (
+        "That new CGI scene looks like smeared dogshit honestly.",
+        "Absolute bullshit shitshow from the studio again.",
+        "What a motherfucking disaster of a release.",
+    ):
+        assert contains_profanity_or_vulgarity(profane) is True, f"Compound profanity leaked: {profane}"
+
+    # 5. Qwen2.5 structured schema: off_topic_mention excluded from BOTH profile AND excerpts,
+    #    and low-confidence personal_opinion is NEVER padded into curated displayed cards!
+    clear_discourse_cache()
+    monkeypatch.setattr(hn, "probe_gpu_environment", lambda force_refresh=False: (True, "NVIDIA GeForce RTX 3060 Laptop GPU"))
+
+    def _structured_mock_qwen(batch):
+        out = []
+        for text in batch:
+            low = text.lower()
+            if "ace combat 8" in low:
+                out.append({"post_type": "off_topic_mention", "primary_dimension": "neutral", "confidence": "high"})
+            elif "overdelivered" in low:
+                out.append({"post_type": "personal_opinion", "primary_dimension": "positive_support", "confidence": "high"})
+            elif "last night" in low:
+                out.append({"post_type": "personal_opinion", "primary_dimension": "experience", "confidence": "medium"})
+            else:
+                out.append({"post_type": "personal_opinion", "primary_dimension": "neutral", "confidence": "low"})
+        return out
+
+    hn.set_test_neural_scorer(_structured_mock_qwen)
+    try:
+        def _fake_bsky(_ep, _prm):
+            return {
+                "posts": [
+                    {
+                        "uri": f"at://did:plc:{'a' * 24}/app.bsky.feed.post/1",
+                        "author": {"handle": "gamer1.bsky.social", "displayName": "Gamer1"},
+                        "record": {
+                            "$type": "app.bsky.feed.post",
+                            "text": overdelivered,
+                            "createdAt": "2026-12-10T10:00:00Z",
+                            "langs": ["en"],
+                        },
+                    },
+                    {
+                        "uri": f"at://did:plc:{'b' * 24}/app.bsky.feed.post/2",
+                        "author": {"handle": "gamer2.bsky.social", "displayName": "Gamer2"},
+                        "record": {
+                            "$type": "app.bsky.feed.post",
+                            "text": "I played Grand Theft Auto VI last night. If you like open world games you will probably like this.",
+                            "createdAt": "2026-12-10T10:05:00Z",
+                            "langs": ["en"],
+                        },
+                    },
+                    {
+                        "uri": f"at://did:plc:{'c' * 24}/app.bsky.feed.post/3",
+                        "author": {"handle": "gamer3.bsky.social", "displayName": "Gamer3"},
+                        "record": {
+                            "$type": "app.bsky.feed.post",
+                            "text": "Even though I already knew The Game Awards 2026 was a sweep for Grand Theft Auto VI, I'm still sad Ace Combat 8 didn't win Best Sound Design.",
+                            "createdAt": "2026-12-10T10:10:00Z",
+                            "langs": ["en"],
+                        },
+                    },
+                    {
+                        "uri": f"at://did:plc:{'d' * 24}/app.bsky.feed.post/4",
+                        "author": {"handle": "gamer4.bsky.social", "displayName": "Gamer4"},
+                        "record": {
+                            "$type": "app.bsky.feed.post",
+                            "text": "Grand Theft Auto VI is definitely a video game that exists in 2026 somehow.",
+                            "createdAt": "2026-12-10T10:15:00Z",
+                            "langs": ["en"],
+                        },
+                    },
+                    {
+                        "uri": f"at://did:plc:{'e' * 24}/app.bsky.feed.post/5",
+                        "author": {"handle": "streamer.bsky.social", "displayName": "Streamer"},
+                        "record": {
+                            "$type": "app.bsky.feed.post",
+                            "text": "🚨LIVE! How do you get to 100% in Grand Theft Auto VI? Join us!",
+                            "createdAt": "2026-12-10T10:20:00Z",
+                            "langs": ["en"],
+                        },
+                    },
+                ]
+            }
+
+        disc = collect_live_discourse(
+            "Grand Theft Auto VI",
+            "en",
+            ["bluesky"],
+            fetchers={"bluesky": _fake_bsky},
+            nlp_engine="auto",
+            configured_nlp_mode="hybrid_gpu",
+            without_model_mode=False,
+        )
+        # Promo excluded pre-LLM (excluded_news_bots=1); Ace Combat 8 off-topic excluded by Qwen (excluded_neural_news=1)
+        assert disc["filtering_funnel"]["excluded_news_bots"] == 1
+        assert disc["filtering_funnel"]["excluded_neural_news"] == 1
+        assert disc["sample_size"] == 3
+        # Profile must have ZERO concern_critique (Ace Combat 8 was excluded!)
+        by_dim = {d["id"]: d["count"] for d in disc["hissiyat_profile"]["dimensions"]}
+        assert by_dim["concern_critique"] == 0
+        assert by_dim["positive_support"] == 1
+        assert by_dim["experience"] == 1
+        # Quality-over-quantity gate: ONLY the 2 high/medium-confidence personal voices appear (low-confidence dropped!)
+        assert len(disc["excerpts"]) == 2
+        assert all("ace combat" not in ex["excerpt"].lower() for ex in disc["excerpts"])
+        assert all("video game that exists" not in ex["excerpt"].lower() for ex in disc["excerpts"])
+    finally:
+        hn.set_test_neural_scorer(None)
+
+    # 6. Gemini HTTP 429 cascade resilience (advances through static Flash cascade when ListModels fails
+    #    + skips freshly-429'd model via 60s cooldown) AND 30-min RAM translation cache!
+    event_analyst.clear_gemini_model_cache()
+    clear_pulse_caches()
+    monkeypatch.setattr(event_analyst, "RATE_LIMIT_BACKOFF_SECONDS", 0.0)
+    called_urls: list[str] = []
+
+    class _FakeResp:
+        status = 200
+
+        def __init__(self, payload: bytes):
+            self._payload = payload
+
+        def read(self, _n: int = -1) -> bytes:
+            return self._payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _fake_opener(*_handlers):
+        opener = MagicMock()
+
+        def _open(req, timeout=None):
+            called_urls.append(req.full_url)
+            if "/v1beta/models?pageSize=" in req.full_url:
+                err = json.dumps({"error": {"status": "RESOURCE_EXHAUSTED", "message": "ListModels 429"}}).encode("utf-8")
+                raise HTTPError(req.full_url, 429, "Too Many Requests", {}, BytesIO(err))
+            if "gemini-2.5-flash:generateContent" in req.full_url:
+                err = json.dumps({"error": {"status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded"}}).encode("utf-8")
+                raise HTTPError(req.full_url, 429, "Too Many Requests", {}, BytesIO(err))
+            if "gemini-2.5-flash-lite:generateContent" in req.full_url:
+                body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps({"translations": ["Merhaba dünya"]})}]}}]}
+                return _FakeResp(json.dumps(body).encode("utf-8"))
+            raise AssertionError(f"Unexpected Gemini call: {req.full_url}")
+
+        opener.open.side_effect = _open
+        return opener
+
+    monkeypatch.setattr(event_analyst, "build_opener", _fake_opener)
+    provider = event_analyst.GeminiEventAnalystProvider(SecretStr("test-429-cascade-key"), model="gemini-2.5-flash")
+    t1 = translate_excerpts_batch(TranslateExcerptsInput(texts=["Hello world"], target_locale="tr"), provider=provider)
+    assert t1["ai_status"] == "verified"
+    assert t1["model_used"] == "gemini-2.5-flash-lite"
+    assert t1["translations"] == ["Merhaba dünya"]
+    assert t1["cached"] is False
+    # 2nd identical translation hits 30-min RAM cache directly with zero extra Gemini calls!
+    calls_before = len(called_urls)
+    t2 = translate_excerpts_batch(TranslateExcerptsInput(texts=["Hello world"], target_locale="tr"), provider=provider)
+    assert t2["cached"] is True
+    assert t2["translations"] == ["Merhaba dünya"]
+    assert len(called_urls) == calls_before
+

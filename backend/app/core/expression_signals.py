@@ -156,6 +156,7 @@ _HISSIYAT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"elestir\w*|sikayet\w*|maalesef\b|yazik\b|uzucu\b|uzuldum\b|korkuyor\w*|"
             r"baski\b|skandal\w*|rezalet\w*|bozuk\b|calismiyor\b|hayal kirikligi|"
             r"sacma\w*|suphe(?:li|m)?\b|abartil\w*|istikrarsiz\w*|kaos\b|magdur\w*|"
+            r"boykot\w*|almiyoruz\b|almayin\b|"
             # English concern, critique, friction & risk cues
             r"worr(?:y|ied|ies|ying)\b|concern(?:ed|s|ing)?\b|problem(?:s|atic)?\b|"
             r"broken\b|terrible\b|awful\b|horrible\b|overpriced\b|expensive\b|dangerous\b|"
@@ -190,6 +191,7 @@ _HISSIYAT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"superb\b|stellar\b|phenomenal\b|deserved\b|deserves\b|huge fan\b|"
             r"masterclass\b|goat\b|talent(?:ed)?\b|future champion\b|outstanding\b|remarkable\b|"
             r"excellent game\b|not of this earth\b|incredibly proud\b|genuinely happy\b|"
+            r"overdeliver(?:ed|s|ing)?\b|exceeded expectations\b|"
             r"top two\b.{0,35}\bnot second\b|just gets better and better\b|exceptionally gifted\b"
             r")\b"
         ),
@@ -271,7 +273,9 @@ _NEGATED_POSITIVE_RE = re.compile(
 
 def classify_hissiyat_dimensions(text: str) -> list[str]:
     """Conservative high-precision offline/no-AI fallback classifier (multi-label, TR+EN)."""
-    folded = _bilingual_fold(text)
+    # Strip quoted speech spans before lexical stance matching so author stance takes precedence over quotes.
+    unquoted = _QUOTES.sub(" ", text.translate(_SMART_QUOTES))
+    folded = _bilingual_fold(unquoted)
     question_folded = _PRESS_QA_REPORTING_RE.sub(" ", folded)
     question_folded = _EMOTIONAL_INDECISION_RE.sub(" ", question_folded)
     critique_folded = _PRESS_CRITIQUE_REPORTING_RE.sub(" ", folded)

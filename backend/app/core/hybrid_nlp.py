@@ -74,46 +74,87 @@ _COMPACT_LABEL_MAP: dict[str, str] = {
     "experience": "experience",
 }
 
-_DOCUMENT_SYSTEM_PROMPT = """Classify one Turkish or English text segment by communicative intent (NOT surface keywords) into strict JSON:
-{"is_news_or_bot": false, "labels": []}
+VALID_POST_TYPES = frozenset({
+    "personal_opinion",
+    "news_or_obituary",
+    "promo_or_livestream",
+    "off_topic_mention",
+})
+VALID_CONFIDENCES = frozenset({"high", "medium", "low"})
 
-1. "is_news_or_bot": true ONLY for news headlines, contract/transfer announcements ("2032'ye kadar Real Madrid'de!", "resmi hesabından paylaşımı"), press-quote relays ("Mourinho: \"...\""), stat sheets ("15 G/A", "🅰️"), match headlines ("Elche 2-3 Real Madrid"), highlight promos, or gambling/ad spam. Set false for ANY human opinion, praise, critique, question, or experience.
-2. "labels": 0–2 items from ["positive_support", "concern_critique", "need_question", "experience"] ([] if is_news_or_bot is true or neutral):
-- "positive_support": Genuine praise, pride, admiration, awe, gratitude, or excitement. NEVER trigger on negated praise ("not because it's a good movie (it's not)", "iyi bir film değil") or sarcasm — those are "concern_critique".
-- "concern_critique": Author's own criticism, skepticism, frustration, sarcasm, anger, worry, or complaint ("starting ... is insane", "not a good movie (it's not)", "sinir bozucu", "berbat").
-- "need_question": ONLY genuine factual questions, help/advice requests, or polls ("Sizce ... mı?", "Should he start?", "Anyone know where to watch?"). NEVER use for rhetorical/conversational "I need everyone to..." or "maybe I need to start following..." (those are opinion/critique or neutral []), and NEVER use for emotional ambivalence ("don't know how I feel", "mixed feelings", "kararsızım").
-- "experience": STRICT! ONLY when author explicitly narrates their OWN firsthand activity/viewing/usage ("izledim", "izliyorum", "gittim", "denedim", "kullandım", "I watched", "I tried", "I used", "I went"). NEVER use "experience" for general opinions, praise, or commentary!
+_LEGACY_KIND_TO_POST_TYPE: dict[str, str] = {
+    "personal_opinion": "personal_opinion",
+    "human_about_topic": "personal_opinion",
+    "news_or_obituary": "news_or_obituary",
+    "news_or_bot": "news_or_obituary",
+    "news": "news_or_obituary",
+    "bot": "news_or_obituary",
+    "obituary": "news_or_obituary",
+    "promo_or_livestream": "promo_or_livestream",
+    "promo": "promo_or_livestream",
+    "livestream": "promo_or_livestream",
+    "off_topic_mention": "off_topic_mention",
+    "off_topic_analogy": "off_topic_mention",
+    "off_topic": "off_topic_mention",
+    "analogy": "off_topic_mention",
+}
+
+_DOCUMENT_SYSTEM_PROMPT = """Classify one Turkish or English text segment by communicative intent into strict JSON:
+{"post_type": "personal_opinion", "primary_dimension": "neutral", "confidence": "high"}
+
+1. "post_type" MUST be one of:
+- "personal_opinion": Authentic human opinion, reflection, praise, critique, question, or firsthand account.
+- "news_or_obituary": News wire/headline, transfer/contract bulletin, press-quote relay, stat sheet, match score, or plain death/obituary notice ("83 yaşında vefat etti", "dies at age").
+- "promo_or_livestream": Livestream/channel promotion ("🚨LIVE", "going live", "join us on the channel", "subscribe", "abone olun", "canlı yayındayız"), giveaway, or commercial ad.
+- "off_topic_mention": Unrelated subject or passing metaphor.
+
+2. "primary_dimension" MUST be ONE label ("neutral" if post_type != "personal_opinion"):
+- "positive_support": Genuine praise, excitement, anticipation, pride, or endorsement ("overdelivered on expectations", "Time to watch... Not a critic!", "göğsüm kabarıyor").
+- "experience": Firsthand viewing, playing, visiting, or balanced personal review ("I saw X last night. If you like these films, you'll probably like it", "izledim", "denedim"). Balanced "if you like X you'll like it" takes are "experience" or "neutral", NOT "concern_critique".
+- "concern_critique": Author's own clear criticism, complaint, worry, boycott call, or sarcasm. Judge the AUTHOR'S stance, NOT quoted speech inside the post (e.g., a boycott quoting someone's praise is "concern_critique").
+- "need_question": Genuine factual question, advice/help request, or poll ("Sizce ... mı?", "Who finishes higher?"). NOT rhetorical stream hooks or emotional ambivalence ("don't know how I feel", "kararsızım" -> "neutral").
+- "neutral": Plain balanced observation, announcement, or mixed remark without clear stance.
+
+3. "confidence": "high" | "medium" | "low".
 
 Examples:
-"Ulan haberleri okudukça göğsüm kabarıyor utanmasam ağlıcam" -> {"is_news_or_bot": false, "labels": ["positive_support"]}
-"i need everyone to watch this not because it's a good movie (it's not)" -> {"is_news_or_bot": false, "labels": ["concern_critique"]}
-"Okay maybe I need to start following these markets more closely." -> {"is_news_or_bot": false, "labels": []}
-"canlı maçı izliyorum, arda çok iyi top oynadı tebrik ediyorum" -> {"is_news_or_bot": false, "labels": ["experience", "positive_support"]}
-"Arda Güler, 2032'ye kadar Real Madrid'de!" -> {"is_news_or_bot": true, "labels": []}
+"I saw Avengers Doomsday last night. If you like Marvel films, you will probably like this. If you do not, you probably won't." -> {"post_type": "personal_opinion", "primary_dimension": "experience", "confidence": "high"}
+"Time to watch AVENGERS DOOMSDAY! Not a critic, I will let ya know my honest opinions in 3 hrs!" -> {"post_type": "personal_opinion", "primary_dimension": "positive_support", "confidence": "high"}
+"My takeaway is that Grand Theft Auto VI overdelivered on expectations and drove record spending." -> {"post_type": "personal_opinion", "primary_dimension": "positive_support", "confidence": "high"}
+"Sleepy almıyoruz diye Bingo da almayın, 'ülke 50 yıl ileri gitti' diye laf etmişti." -> {"post_type": "personal_opinion", "primary_dimension": "concern_critique", "confidence": "high"}
+"Ulan haberleri okudukça göğsüm kabarıyor utanmasam ağlıcam" -> {"post_type": "personal_opinion", "primary_dimension": "positive_support", "confidence": "high"}
+"Ünlü oyuncu 83 yaşında vefat etti." -> {"post_type": "news_or_obituary", "primary_dimension": "neutral", "confidence": "high"}
+"🚨LIVE! How do you get to 100%? Join us on the channel now!" -> {"post_type": "promo_or_livestream", "primary_dimension": "neutral", "confidence": "high"}
 Output ONLY the JSON object."""
 
-_TOPIC_SYSTEM_PROMPT = """Classify one Turkish or English post for the given Topic by communicative intent (NOT surface keywords). Output ONLY strict JSON:
-{"kind": "human_about_topic", "labels": []}
+_TOPIC_SYSTEM_PROMPT = """Classify one Turkish or English post for the given Topic by communicative intent. Output ONLY strict JSON:
+{"post_type": "personal_opinion", "primary_dimension": "neutral", "confidence": "high"}
 
-1. "kind" MUST be one of:
-- "news_or_bot": News headlines, contract/transfer posts ("2032'ye kadar Real Madrid'de!"), journalist interview relays ("Asked X about...: \"...\""), press quotes ("Name: \"...\""), stat sheets ("15 G/A"), match scores, or ad/gambling spam.
-- "off_topic_analogy": The main subject is NOT Topic — even if the author has a strong opinion about ANOTHER subject (FSD/self-driving, AI, Lemmy/Fediverse, unrelated celebrities) and only mentions Topic as a passing metaphor, analogy, or side list item.
-- "human_about_topic": Genuine human praise, critique, question, experience, or direct remark actually ABOUT Topic itself.
+1. "post_type" MUST be one of:
+- "personal_opinion": Authentic human praise, critique, firsthand experience, question, or balanced take actually ABOUT Topic.
+- "news_or_obituary": News headline, transfer/contract bulletin, press/interview quote relay, score ticker, or plain obituary notice ("83 yaşında vefat etti", "hayatını kaybetti", "passed away at").
+- "promo_or_livestream": Livestream/channel self-promo ("🚨LIVE", "going live", "join me at 6 PM on the channel", "subscribe", "canlı yayındayız", "abone olun"), giveaway, or ad spam.
+- "off_topic_mention": The author's main sentiment or subject is a DIFFERENT topic (e.g., sad about Ace Combat 8 while only mentioning GTA VI in passing, or using Topic purely as an analogy).
 
-2. "labels": 0–2 from ["positive_support", "concern_critique", "need_question", "experience"] scored ONLY toward Topic by communicative intent. MUST be [] if kind != "human_about_topic" OR if the post is a plain neutral remark.
-- "positive_support": Genuine praise, pride, awe, admiration ABOUT Topic (TR: "göğsüm kabarıyor", "utanmasam ağlıcam", "ayrıcalık", "çok iyi top oynadı", "tebrik"; EN: "not of this earth", "top two ... not second", "excellent game", "masterclass"). NEVER use for negated praise ("not because it's a good movie (it's not)", "iyi değil") or sarcasm!
-- "concern_critique": Criticism, sarcasm, negated praise, disappointment, frustration, or worry ABOUT Topic. NEVER use for neutral match predictions, polls, or head-to-head questions.
-- "need_question": ONLY genuine factual/help questions, advice requests, or polls ABOUT Topic ("Who finishes higher on Sunday?", "Sizce ... mı?"). NEVER use for conversational/rhetorical "I need everyone to..." or "maybe I need to start following..." (those are opinion/critique or neutral []), and NEVER use for emotional ambivalence ("don't know how I feel", "mixed feelings", "kararsızım", "emin değilim").
-- "experience": ONLY author's explicit firsthand viewing/usage involving Topic ("izledim", "izliyorum", "I watched", "I went"). NEVER for opinions or hypotheticals.
+2. "primary_dimension" MUST be ONE best label toward Topic ("neutral" if post_type != "personal_opinion"):
+- "positive_support": Genuine praise, excitement, anticipation, pride, or strong endorsement ABOUT Topic ("overdelivered on expectations", "Time to watch... Not a critic!", "göğsüm kabarıyor", "not of this earth").
+- "experience": Firsthand viewing, playing, using, or balanced personal review ABOUT Topic ("I saw X last night. If you like Marvel films you'll like it, if not you won't", "izledim", "kullandım"). Balanced "if you like X" reviews are "experience" or "neutral", NOT "concern_critique".
+- "concern_critique": Author's own clear criticism, worry, disappointment, boycott, or sarcasm ABOUT Topic. Always judge the AUTHOR'S stance over any quoted words inside the post.
+- "need_question": Genuine factual question, advice request, or poll ABOUT Topic ("Who finishes higher?", "Sizce ... mı?"). NOT rhetorical stream hooks ("How do you get to 100%? Join us!") or emotional indecision ("don't know how I feel", "kararsızım" -> "neutral").
+- "neutral": Plain informational or undecided human remark about Topic.
+
+3. "confidence": "high" | "medium" | "low".
 
 Examples:
-Topic: Arda Güler | Post: "Ulan haberleri okudukça göğsüm kabarıyor utanmasam ağlıcam" -> {"kind": "human_about_topic", "labels": ["positive_support"]}
-Topic: Avengers: Doomsday | Post: "i need everyone to watch this not because it's a good movie (it's not)" -> {"kind": "human_about_topic", "labels": ["concern_critique"]}
-Topic: Avengers: Doomsday | Post: "Okay maybe I need to start following box office markets for Avengers: Doomsday." -> {"kind": "human_about_topic", "labels": []}
-Topic: Avengers: Doomsday | Post: "Still don't know how I feel about Avengers: Doomsday honestly." -> {"kind": "human_about_topic", "labels": []}
-Topic: Kimi Antonelli | Post: "One point separates Antonelli and Russell in the standings. Who finishes higher on Sunday?" -> {"kind": "human_about_topic", "labels": ["need_question"]}
-Topic: Max Verstappen | Post: "Asked Max Verstappen about his recent trip: \"We need urgent action.\"" -> {"kind": "news_or_bot", "labels": []}
-Topic: Max Verstappen | Post: "Unpopular take: Even with perfect FSD (robotic equivalent of a Max Verstappen in every car), crashes still happen." -> {"kind": "off_topic_analogy", "labels": []}"""
+Topic: Avengers: Doomsday | Post: "I saw Avengers Doomsday last night. If you like Marvel films, you will probably like this. If you do not like Marvel films, you probably won't." -> {"post_type": "personal_opinion", "primary_dimension": "experience", "confidence": "high"}
+Topic: Avengers: Doomsday | Post: "Time to watch AVENGERS DOOMSDAY! Not a critic, I will let ya know my honest opinions in 3 hrs!" -> {"post_type": "personal_opinion", "primary_dimension": "positive_support", "confidence": "high"}
+Topic: Grand Theft Auto VI | Post: "My takeaway from the month is that Grand Theft Auto VI overdelivered on expectations, leading to record spending." -> {"post_type": "personal_opinion", "primary_dimension": "positive_support", "confidence": "high"}
+Topic: Grand Theft Auto VI | Post: "Even though GTA VI swept The Game Awards, I'm still sad that Ace Combat 8 didn't win Best Sound Design." -> {"post_type": "off_topic_mention", "primary_dimension": "neutral", "confidence": "high"}
+Topic: Bingo | Post: "Sleepy almıyoruz diye Bingo da almayın, 'ülke 50 yıl ileri gitti' diye laf etmişti." -> {"post_type": "personal_opinion", "primary_dimension": "concern_critique", "confidence": "high"}
+Topic: Arda Güler | Post: "Ulan haberleri okudukça göğsüm kabarıyor utanmasam ağlıcam" -> {"post_type": "personal_opinion", "primary_dimension": "positive_support", "confidence": "high"}
+Topic: Haldun Dormen | Post: "Usta tiyatrocu 83 yaşında vefat etti, başımız sağ olsun." -> {"post_type": "news_or_obituary", "primary_dimension": "neutral", "confidence": "high"}
+Topic: Grand Theft Auto VI | Post: "🚨LIVE! How do you get to 100%? Join us on the channel!" -> {"post_type": "promo_or_livestream", "primary_dimension": "neutral", "confidence": "high"}
+Output ONLY the JSON object."""
 
 _SYSTEM_PROMPT = _DOCUMENT_SYSTEM_PROMPT
 
@@ -438,8 +479,68 @@ def parse_qwen_batch_json(raw_text: str, expected_len: int) -> list[dict] | None
     return aligned
 
 
+def _normalize_qwen_entry(parsed: dict) -> dict:
+    """Normalize either new structured schema (post_type/primary_dimension/confidence) or legacy schema."""
+    clean_labels: list[str] = []
+    if "primary_dimension" in parsed:
+        raw_pd = str(parsed.get("primary_dimension") or "").strip().lower()
+        mapped_pd = _COMPACT_LABEL_MAP.get(raw_pd)
+        if mapped_pd and mapped_pd in _VALID_DIM_SET:
+            clean_labels.append(mapped_pd)
+    raw_labels = parsed.get("labels") if "labels" in parsed else parsed.get("l")
+    if isinstance(raw_labels, list):
+        for lbl in raw_labels:
+            key = str(lbl or "").strip().lower()
+            mapped = _COMPACT_LABEL_MAP.get(key)
+            if mapped and mapped in _VALID_DIM_SET and mapped not in clean_labels:
+                clean_labels.append(mapped)
+
+    raw_pt = str(parsed.get("post_type") or "").strip().lower()
+    raw_kind = str(parsed.get("kind") or "").strip().lower()
+    post_type = _LEGACY_KIND_TO_POST_TYPE.get(raw_pt) or _LEGACY_KIND_TO_POST_TYPE.get(raw_kind) or "personal_opinion"
+
+    raw_news = parsed.get("is_news_or_bot") if "is_news_or_bot" in parsed else parsed.get("n", False)
+    if isinstance(raw_news, str):
+        is_news = raw_news.strip().lower() in ("1", "true", "yes")
+    else:
+        is_news = bool(raw_news)
+    if is_news and post_type == "personal_opinion":
+        post_type = "news_or_obituary"
+
+    raw_off_topic = parsed.get("off_topic") if "off_topic" in parsed else parsed.get("o", False)
+    if isinstance(raw_off_topic, str):
+        is_off_topic = raw_off_topic.strip().lower() in ("1", "true", "yes")
+    else:
+        is_off_topic = bool(raw_off_topic)
+    if "about_topic" in parsed:
+        raw_about = parsed.get("about_topic")
+        if isinstance(raw_about, str):
+            about_topic = raw_about.strip().lower() not in ("0", "false", "no")
+        else:
+            about_topic = bool(raw_about)
+        if not about_topic:
+            is_off_topic = True
+    if is_off_topic and post_type == "personal_opinion":
+        post_type = "off_topic_mention"
+
+    is_excluded = post_type != "personal_opinion"
+    if is_excluded:
+        clean_labels = []
+    primary_dim = clean_labels[0] if clean_labels else "neutral"
+
+    raw_conf = str(parsed.get("confidence") or "high").strip().lower()
+    confidence = raw_conf if raw_conf in VALID_CONFIDENCES else "medium"
+    return {
+        "post_type": post_type,
+        "primary_dimension": primary_dim,
+        "confidence": confidence,
+        "is_news_or_bot": is_excluded,
+        "labels": clean_labels[:2],
+    }
+
+
 def parse_qwen_single_json(raw_text: str) -> dict | None:
-    """Parse one structured Qwen2.5 JSON object into {is_news_or_bot, labels}."""
+    """Parse one structured Qwen2.5 JSON object into {post_type, primary_dimension, confidence, is_news_or_bot, labels}."""
     if not raw_text or not raw_text.strip():
         return None
     candidate = raw_text.strip()
@@ -462,45 +563,7 @@ def parse_qwen_single_json(raw_text: str) -> dict | None:
         parsed = parsed[0]
     if not isinstance(parsed, dict):
         return None
-
-    raw_labels = parsed.get("labels") if "labels" in parsed else parsed.get("l")
-    if not isinstance(raw_labels, list):
-        raw_labels = []
-    clean_labels: list[str] = []
-    for lbl in raw_labels:
-        key = str(lbl or "").strip().lower()
-        mapped = _COMPACT_LABEL_MAP.get(key)
-        if mapped and mapped in _VALID_DIM_SET and mapped not in clean_labels:
-            clean_labels.append(mapped)
-
-    raw_news = parsed.get("is_news_or_bot") if "is_news_or_bot" in parsed else parsed.get("n", False)
-    if isinstance(raw_news, str):
-        is_news = raw_news.strip().lower() in ("1", "true", "yes")
-    else:
-        is_news = bool(raw_news)
-    raw_off_topic = parsed.get("off_topic") if "off_topic" in parsed else parsed.get("o", False)
-    if isinstance(raw_off_topic, str):
-        is_off_topic = raw_off_topic.strip().lower() in ("1", "true", "yes")
-    else:
-        is_off_topic = bool(raw_off_topic)
-    if "about_topic" in parsed:
-        raw_about = parsed.get("about_topic")
-        if isinstance(raw_about, str):
-            about_topic = raw_about.strip().lower() not in ("0", "false", "no")
-        else:
-            about_topic = bool(raw_about)
-        if not about_topic:
-            is_off_topic = True
-    raw_kind = str(parsed.get("kind") or "").strip().lower()
-    if raw_kind in ("news_or_bot", "news", "bot", "off_topic_analogy", "off_topic", "analogy"):
-        is_off_topic = True
-    is_excluded = is_news or is_off_topic
-    if is_excluded:
-        clean_labels = []
-    return {
-        "is_news_or_bot": is_excluded,
-        "labels": clean_labels[:2],
-    }
+    return _normalize_qwen_entry(parsed)
 
 
 def _build_qwen_messages(text: str, topic: str | None = None) -> list[dict[str, str]]:
@@ -709,6 +772,8 @@ def classify_hissiyat_batch(
     provenances: list[SegmentProvenance] = [
         "lexical" if dims else "neutral" for dims in lexical_labels
     ]
+    post_types: list[str] = ["personal_opinion"] * n_total
+    confidences: list[str] = ["medium"] * n_total
     is_news_flags: list[bool] = [False] * n_total
     neural_scored_flags: list[bool] = [False] * n_total
     excluded_news_indices: list[int] = []
@@ -753,21 +818,22 @@ def classify_hissiyat_batch(
                 if not isinstance(item, dict):
                     continue
                 if item.get("_chunk_fallback"):
+                    confidences[idx] = "low"
                     continue
+                norm = _normalize_qwen_entry(item)
                 neural_scored_flags[idx] = True
-                is_news = bool(item.get("is_news_or_bot", False))
-                raw_lbls = item.get("labels") if isinstance(item.get("labels"), list) else []
-                qwen_dims = [
-                    d for d in HYBRID_DIMENSIONS
-                    if d in {str(x).strip().lower() for x in raw_lbls}
-                ][:2]
+                post_type = norm["post_type"]
+                confidence = norm["confidence"]
+                post_types[idx] = post_type
+                confidences[idx] = confidence
+                is_excluded = bool(norm["is_news_or_bot"]) or post_type != "personal_opinion"
+                qwen_dims = list(norm["labels"])
                 if "need_question" in qwen_dims and is_pure_emotional_indecision(text_list[idx]):
                     qwen_dims = [d for d in qwen_dims if d != "need_question"]
                 lex_dims = lexical_labels[idx]
                 lex_set = set(lex_dims)
-                qwen_set = set(qwen_dims)
 
-                if is_news:
+                if is_excluded:
                     is_news_flags[idx] = True
                     if lex_dims:
                         lexical_vetoed_count += 1
@@ -813,6 +879,8 @@ def classify_hissiyat_batch(
     kept_labels = [final_labels[i] for i in kept_indices]
     kept_provenances = [provenances[i] for i in kept_indices]
     kept_neural_scored = [neural_scored_flags[i] for i in kept_indices]
+    kept_post_types = [post_types[i] for i in kept_indices]
+    kept_confidences = [confidences[i] for i in kept_indices]
     lexical_labeled_count = sum(
         1 for i in kept_indices
         if lexical_labels[i] and (not used_hybrid or (set(lexical_labels[i]) & set(final_labels[i])))
@@ -844,6 +912,8 @@ def classify_hissiyat_batch(
         "segment_provenances": kept_provenances,
         "kept_indices": kept_indices,
         "kept_neural_scored": kept_neural_scored,
+        "kept_post_types": kept_post_types,
+        "kept_confidences": kept_confidences,
         "excluded_news_indices": excluded_news_indices,
         "is_news_flags": is_news_flags,
         "hissiyat_profile": profile,

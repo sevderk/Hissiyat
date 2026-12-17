@@ -140,11 +140,11 @@ test('Monthly Pulse routes, v16 protocol sync, nav/home links, and zero runtime 
     splitLabeledBullet('Plain sentence without a prefix label.'),
     {label: null, body: 'Plain sentence without a prefix label.'},
   );
-  assert.ok(homePage.includes('İnsanlar neyi, neden merak ediyor?'));
+  assert.ok(homePage.includes('Aratmakla yetinmeyin, ötesine geçin.'));
   assert.ok(homePage.includes('Google arama ilgisini, Vikipedi okumalarını'));
   assert.ok(!homePage.includes('Google Trends aramalarını'));
   assert.ok(homePage.includes('GÜNDEM NABZI · AYLIK & YILLIK'));
-  assert.ok(homePage.includes('What do people care about—and why?'));
+  assert.ok(homePage.includes("Don't just search—go beyond it."));
   assert.ok(homePage.includes('PULSE · MONTHLY & YEARLY'));
   assert.ok(pulseUi.includes('brief-bullet-label'));
   assert.ok(pulseUi.includes('pulse-annual-brief-evidence'));
