@@ -94,7 +94,7 @@ test('Platform-wide copy & branding invariants: Çevrim İçi İnsan Söylemi, u
   assert.equal(enMsg.Metadata.title, 'Hissiyat | Comprehensive Attention Research Studio');
 
   const home = readFileSync(join(SRC_ROOT, 'app/[locale]/page.tsx'), 'utf8');
-  assert.ok(home.includes('Aratmakla yetinmeyin, ötesine geçin.'));
+  assert.ok(home.includes('Aratmayla yetinmeyin, ötesine geçin.'));
   assert.ok(home.includes("Don't just search—go beyond it."));
   // Existing Home hero subtitle MUST stay untouched
   assert.ok(home.includes('Google arama ilgisini, Vikipedi okumalarını ve açık platformlardaki insan yorumlarını bir araya getirin; ilgi artışlarının nedenlerini ve kamuoyu tepkisini tek ekranda görün.'));

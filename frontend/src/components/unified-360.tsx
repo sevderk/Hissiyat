@@ -121,6 +121,7 @@ export function Unified360Form({
         source: 'unified_360',
         topic: cleanedTopic,
         language,
+        ui_locale: uiLocale,
         geo,
         window: windowMode,
         discourse_sources: sources,

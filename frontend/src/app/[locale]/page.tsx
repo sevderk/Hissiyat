@@ -10,7 +10,7 @@ import {CaseStudyGallery} from '@/components/case-gallery';
 const homeCopy = {
   tr: {
     eyebrow: 'ÇEVRİM İÇİ GÜNDEM VE SÖYLEM ANALİZİ',
-    headline: 'Aratmakla yetinmeyin, ötesine geçin.',
+    headline: 'Aratmayla yetinmeyin, ötesine geçin.',
     intro: 'Google arama ilgisini, Vikipedi okumalarını ve açık platformlardaki insan yorumlarını bir araya getirin; ilgi artışlarının nedenlerini ve kamuoyu tepkisini tek ekranda görün.',
     primaryCta: '360° Konu Analizi Başlat',
     geoCta: 'Küresel Yayılım Haritası',

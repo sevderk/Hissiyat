@@ -140,7 +140,7 @@ test('Monthly Pulse routes, v16 protocol sync, nav/home links, and zero runtime 
     splitLabeledBullet('Plain sentence without a prefix label.'),
     {label: null, body: 'Plain sentence without a prefix label.'},
   );
-  assert.ok(homePage.includes('Aratmakla yetinmeyin, ötesine geçin.'));
+  assert.ok(homePage.includes('Aratmayla yetinmeyin, ötesine geçin.'));
   assert.ok(homePage.includes('Google arama ilgisini, Vikipedi okumalarını'));
   assert.ok(!homePage.includes('Google Trends aramalarını'));
   assert.ok(homePage.includes('GÜNDEM NABZI · AYLIK & YILLIK'));

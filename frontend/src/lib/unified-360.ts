@@ -10,6 +10,7 @@ export type Unified360Scope = {
   topic: string;
   wiki_article?: string | null;
   language: 'tr' | 'en';
+  ui_locale?: 'tr' | 'en';
   geo: string;
   window: Unified360Window;
   start?: string | null;

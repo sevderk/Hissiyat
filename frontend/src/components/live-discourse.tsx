@@ -210,6 +210,7 @@ export function LiveDiscourseForm({
         source: 'discourse',
         query: cleaned,
         language,
+        ui_locale: uiLocale,
         sources: allSources.filter(src => sources.includes(src)),
         nlp_engine: nlpEngine,
         ...(sources.includes('wikimedia_talk') && cleanedWiki ? {wiki_title: cleanedWiki} : {}),

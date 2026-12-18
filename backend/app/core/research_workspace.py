@@ -184,6 +184,7 @@ class DiscourseScope(Input):
     source: Literal["discourse"]
     query: str = Field(min_length=2, max_length=120)
     language: Literal["tr", "en"] = "tr"
+    ui_locale: Literal["tr", "en"] | None = None
     sources: list[DiscourseSourceLiteral] = Field(min_length=1, max_length=5)
     wiki_title: str | None = Field(default=None, min_length=1, max_length=200)
     nlp_engine: Literal["auto", "hybrid_gpu", "lexical"] = "auto"

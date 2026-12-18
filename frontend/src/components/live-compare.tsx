@@ -394,6 +394,7 @@ export function LiveCompareForm({
         topic_a: cleaned[0],
         topic_b: cleaned[1],
         language,
+        ui_locale: uiLocale,
         geo,
         window: windowMode,
         nlp_engine: nlpEngine,

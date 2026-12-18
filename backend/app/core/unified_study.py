@@ -53,6 +53,7 @@ class Unified360Scope(BaseModel):
     topic: str = Field(min_length=2, max_length=120)
     wiki_article: str | None = Field(default=None, max_length=200)
     language: Literal["tr", "en"] = "tr"
+    ui_locale: Literal["tr", "en"] | None = None
     geo: str = Field(default="TR", pattern=r"^(?:worldwide|[A-Z]{2}(?:-[A-Z0-9]{1,3})?)$")
     window: Literal["30d", "60d", "90d", "custom"] = "30d"
     start: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -252,7 +253,7 @@ def _default_discourse_runner(
         )
         data = enrich_discourse_with_semantic_curation(
             data,
-            ui_locale=scope.language,
+            ui_locale=scope.ui_locale or scope.language,
             provider=provider,
             max_curated=10,
             preserve_full_excerpts_when_no_provider=True,

@@ -31,6 +31,7 @@ export type LiveCompareScope = {
   wiki_article_a?: string | null;
   wiki_article_b?: string | null;
   language: 'tr' | 'en';
+  ui_locale?: 'tr' | 'en';
   geo: string;
   window: Unified360Window;
   start?: string | null;

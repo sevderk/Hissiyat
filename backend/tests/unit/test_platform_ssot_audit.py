@@ -473,3 +473,114 @@ def test_calibrated_discourse_filters_promo_obituary_profanity_and_quality_over_
     assert t2["translations"] == ["Merhaba dünya"]
     assert len(called_urls) == calls_before
 
+
+def test_ui_locale_aligns_collective_summary_for_english_topics_on_turkish_ui(monkeypatch):
+    from app.core.research_workspace import DiscourseScope
+    from app.core.unified_study import _default_discourse_runner
+
+    clear_discourse_cache()
+    # 1. LiveCompareScope forwards ui_locale="tr" to child Unified360Scopes while keeping topic scraping language="en"
+    cmp_scope = LiveCompareScope(
+        topics=["ChatGPT", "Gemini", "Claude"],
+        language="en",
+        ui_locale="tr",
+        geo="worldwide",
+        window="30d",
+    )
+    children = cmp_scope.child_scopes()
+    assert len(children) == 3
+    assert all(child.language == "en" and child.ui_locale == "tr" for child in children)
+
+    # 2. DiscourseScope accepts optional ui_locale="tr" alongside language="en"
+    disc_scope = DiscourseScope(
+        source="discourse",
+        query="Avengers: Doomsday",
+        language="en",
+        ui_locale="tr",
+        sources=["bluesky"],
+    )
+    assert disc_scope.language == "en"
+    assert disc_scope.ui_locale == "tr"
+
+    # 3. _default_discourse_runner keeps collect_live_discourse on language="en" while generating Turkish
+    #    deterministic fallback AND Turkish Gemini prompt when ui_locale="tr"!
+    captured: dict = {}
+
+    def _fake_collect(query, language, sources, **_kw):
+        captured["scrape_language"] = language
+        return {
+            "query": query,
+            "language": language,
+            "sources_requested": list(sources),
+            "sources_active": ["bluesky"],
+            "sample_size": 2,
+            "source_counts": {"bluesky": 2},
+            "source_status": {"bluesky": {"status": "ok", "count": 2}},
+            "filtering_funnel": {
+                "raw_fetched": 4,
+                "excluded_irrelevant": 1,
+                "excluded_news_bots": 1,
+                "excluded_neural_news": 0,
+                "human_sample_n": 2,
+            },
+            "hissiyat_profile": {
+                "total_analyzed": 2,
+                "multi_label": True,
+                "unclassified_count": 0,
+                "dimensions": [
+                    {"id": "positive_support", "count": 2, "share_percent": 100.0},
+                    {"id": "concern_critique", "count": 0, "share_percent": 0.0},
+                    {"id": "need_question", "count": 0, "share_percent": 0.0},
+                    {"id": "experience", "count": 0, "share_percent": 0.0},
+                ],
+            },
+            "theme_method": "tfidf_nmf",
+            "themes": [{"id": "t1", "label": "doomsday · cast", "size": 2, "share_percent": 100.0, "keywords": ["doomsday", "cast"]}],
+            "top_keywords": [{"term": "doomsday", "doc_count": 2}],
+            "excerpts": [
+                {"id": "P1", "source": "bluesky", "published_at": "2026-12-10T10:00:00+00:00", "dimensions": ["positive_support"], "excerpt": "Really excited for Avengers Doomsday cast reveal!"},
+                {"id": "P2", "source": "bluesky", "published_at": "2026-12-10T11:00:00+00:00", "dimensions": ["positive_support"], "excerpt": "Avengers Doomsday trailer looked awesome on the big screen."},
+            ],
+            "excerpts_stripped_on_save": False,
+            "caveat": "Not a poll.",
+            "collected_at": "2026-12-10T12:00:00+00:00",
+        }
+
+    monkeypatch.setattr("app.core.unified_study.collect_live_discourse", _fake_collect)
+    u360_scope = Unified360Scope(
+        topic="Avengers: Doomsday",
+        language="en",
+        ui_locale="tr",
+        geo="worldwide",
+        window="30d",
+    )
+
+    # Deterministic fallback (provider=None) MUST render in Turkish when ui_locale="tr"!
+    fallback_res = _default_discourse_runner(u360_scope, provider=None)
+    assert captured["scrape_language"] == "en"
+    assert fallback_res["status"] == "ok"
+    fb_summary = fallback_res["data"]["collective_summary"]
+    assert "öne çıkıyor" in fb_summary["headline"]
+    assert "insan yorumunda" in fb_summary["summary"]
+
+    # Gemini provider MUST receive the Turkish system prompt when ui_locale="tr"!
+    captured_prompts: list[str] = []
+
+    class _LocaleSpyProvider:
+        model = "gemini-2.5-flash"
+
+        def analyze(self, prompt: str, _payload: dict) -> dict:
+            captured_prompts.append(prompt)
+            return {
+                "headline": "Oyuncu kadrosu ve fragman heyecan yaratıyor",
+                "summary": "İzleyiciler Avengers: Doomsday fragmanını ve kadro tercihlerini olumlu karşılıyor.",
+                "key_tensions": ["Övgü Odağı: Kadro ve görsel atmosfer beğeniliyor."],
+                "caveat": "Bu özet sınırlı örnekleme dayanır.",
+            }
+
+    clear_discourse_cache()
+    ai_res = _default_discourse_runner(u360_scope, provider=_LocaleSpyProvider())
+    assert ai_res["data"]["collective_summary"]["ai_status"] == "verified"
+    assert "Veri Gazeteciliği Editörüsün" in captured_prompts[0]
+
+

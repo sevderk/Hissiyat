@@ -7,6 +7,7 @@ export type DiscourseScope = {
   source: 'discourse';
   query: string;
   language: 'tr' | 'en';
+  ui_locale?: 'tr' | 'en';
   sources: DiscourseSourceId[];
   wiki_title?: string | null;
   nlp_engine?: NlpEngineOption;

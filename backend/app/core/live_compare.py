@@ -75,6 +75,7 @@ class LiveCompareScope(BaseModel):
     wiki_article_a: str | None = Field(default=None, max_length=200)
     wiki_article_b: str | None = Field(default=None, max_length=200)
     language: Literal["tr", "en"] = "tr"
+    ui_locale: Literal["tr", "en"] | None = None
     geo: str = Field(default="worldwide")
     window: Literal["30d", "60d", "90d", "custom"] = "30d"
     start: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -204,6 +205,7 @@ class LiveCompareScope(BaseModel):
                 topic=topic,
                 wiki_article=wikis[idx] if idx < len(wikis) else None,
                 language=self.language,
+                ui_locale=self.ui_locale,
                 geo=self.geo,
                 window=self.window,
                 start=self.start,
