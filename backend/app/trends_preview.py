@@ -10,8 +10,8 @@ import json
 import logging
 from pathlib import Path
 import sys
-from threading import Lock
-from time import monotonic
+from threading import BoundedSemaphore, Lock
+from time import monotonic, sleep
 from urllib.parse import urlsplit
 import warnings
 
@@ -28,6 +28,11 @@ DISCOVERY = f"https://{HOST}/$discovery/rest?version=v1beta"
 MAX_BYTES = 1024 * 1024
 CACHE_TTL_SECONDS = 900
 CACHE_MAX_ENTRIES = 64
+TRENDS_MAX_CONCURRENT_REQUESTS = 3
+TRENDS_RETRY_BACKOFFS: tuple[float, ...] = (0.6, 1.5)
+_TRENDS_TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
+_TRENDS_TRANSIENT_REASONS = frozenset({"request_network_or_transport_failed", "discovery_failed"})
+_TRENDS_CONCURRENCY_SEM = BoundedSemaphore(TRENDS_MAX_CONCURRENT_REQUESTS)
 _CACHE_LOCK = Lock()
 _TRENDS_CACHE: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
 
@@ -223,6 +228,38 @@ def _remap_graph_display_terms(parsed: dict, original_terms: list[str], query_te
     }
 
 
+def _is_transient_trends_failure(report: dict | None) -> bool:
+    if not isinstance(report, dict):
+        return False
+    status = report.get("http_status")
+    if isinstance(status, int) and status in _TRENDS_TRANSIENT_HTTP_STATUSES:
+        return True
+    return str(report.get("reason") or "") in _TRENDS_TRANSIENT_REASONS
+
+
+def _call_trends_with_retry(call_fn, *, fictional: bool = False):
+    """Execute a Google Trends API call with bounded concurrency (<=3) and transient retry (429/5xx/timeout)."""
+    backoffs = () if fictional else TRENDS_RETRY_BACKOFFS
+    max_attempts = 1 + len(backoffs)
+    last_payload, last_report = None, {}
+    for attempt in range(max_attempts):
+        if fictional:
+            payload, report = call_fn()
+        else:
+            with _TRENDS_CONCURRENCY_SEM:
+                payload, report = call_fn()
+        if payload is not None:
+            return payload, report
+        last_payload, last_report = payload, report
+        if attempt + 1 < max_attempts and _is_transient_trends_failure(report):
+            delay = backoffs[attempt]
+            if delay > 0:
+                sleep(delay)
+            continue
+        break
+    return last_payload, last_report
+
+
 def run_live_trends_graph(terms: list[str], geography: str, start_month: str, end_month: str, key, *,
                           property: str | None = None, category: str | None = None,
                           graph=None, use_cache: bool = True, fictional: bool = False):
@@ -247,7 +284,11 @@ def run_live_trends_graph(terms: list[str], geography: str, start_month: str, en
         cached = _cache_get(cache_id)
         if cached is not None:
             return {**_remap_graph_display_terms(cached, original_terms, query_terms), "cached": True}
-    payload, report = (graph or single_graph)(key.get_secret_value(), **parameters)
+    runner = graph or single_graph
+    payload, report = _call_trends_with_retry(
+        lambda: runner(key.get_secret_value(), **parameters),
+        fictional=fictional,
+    )
     if payload is None:
         raise trends_transport_error(report)
     try:
@@ -309,7 +350,10 @@ def run_workspace_top_queries(scope, key, approval=None, *, use_cache: bool = Tr
         if cached is not None:
             return {**cached, "term": scope.term, "cached": True}
     transport = approval.fixture_transport if fictional else _single_operation
-    payload, report = transport(key.get_secret_value(), method, parameters)
+    payload, report = _call_trends_with_retry(
+        lambda: transport(key.get_secret_value(), method, parameters),
+        fictional=fictional,
+    )
     status = report.get("http_status")
     if payload is None or type(status) is not int or not 200 <= status < 300:
         raise trends_transport_error(report)

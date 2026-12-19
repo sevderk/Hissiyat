@@ -421,7 +421,7 @@ def _collect_trends_layer(
         }
 
     rows: list[dict] = []
-    pool = ThreadPoolExecutor(max_workers=5, thread_name_prefix="geo-trends")
+    pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="geo-trends")
     try:
         futures = {pool.submit(_query_one, cc): cc for cc in TRENDS_COUNTRY_PANEL}
         wait_futures(futures.keys(), timeout=max(0.05, deadline_seconds))
@@ -668,8 +668,10 @@ def build_global_attention_map(
         "cached": False,
     }
 
+    # Forbid negative caching: never cache a Global Map snapshot when configured Trends layer transiently failed.
+    trends_failed_transiently = has_trends and trends_layer["status"] in ("unavailable", "timeout")
     if use_cache and wiki_fetcher is None and trends_fetcher is None and fixture_transport is None:
-        if wiki_layer["status"] == "ok" or trends_layer["status"] == "ok":
+        if not trends_failed_transiently and (wiki_layer["status"] == "ok" or trends_layer["status"] == "ok"):
             _cache_put(cache_key, payload)
             if topic_only_key != cache_key:
                 _cache_put(topic_only_key, payload)

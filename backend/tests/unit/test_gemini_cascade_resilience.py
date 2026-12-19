@@ -335,3 +335,298 @@ def test_event_detective_and_compare_brief_ram_caches_prevent_duplicate_gemini_c
     assert c1["ai_status"] == "verified" and c1["cached"] is False
     assert c2["ai_status"] == "verified" and c2["cached"] is True
     assert cmp_spy.analyze.call_count == 1
+
+
+def test_helium_max_tokens_empty_output_cascades_to_flash_lite_and_strips_400_thinking(monkeypatch):
+    ea.clear_gemini_model_cache()
+    seen_requests: list[tuple[str, dict]] = []
+
+    def _opener(*_h):
+        opener = MagicMock()
+
+        def _open(req, timeout=None):
+            if "/v1beta/models?pageSize=" in req.full_url:
+                return _FakeResp(json.dumps({
+                    "models": [
+                        {"name": "models/gemini-4-helium", "supportedGenerationMethods": ["generateContent"]},
+                        {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                    ]
+                }).encode("utf-8"))
+            model_part = req.full_url.split("/models/")[1].split(":generateContent")[0]
+            body = json.loads(req.data.decode("utf-8"))
+            seen_requests.append((model_part, body))
+            if model_part == "gemini-4-helium":
+                if "thinkingConfig" in body.get("generationConfig", {}):
+                    err = json.dumps({"error": {"status": "INVALID_ARGUMENT", "message": "thinkingConfig unsupported"}}).encode("utf-8")
+                    raise HTTPError(req.full_url, 400, "Bad Request", {}, BytesIO(err))
+                # Even without thinkingConfig, Helium exhausts output budget and returns empty parts
+                return _FakeResp(json.dumps({
+                    "candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": []}}]
+                }).encode("utf-8"))
+            return _ok_body({"headline": "Flash Lite Recovered From Helium MAX_TOKENS"})
+
+        opener.open.side_effect = _open
+        return opener
+
+    monkeypatch.setattr(ea, "build_opener", _opener)
+    provider = GeminiEventAnalystProvider(SecretStr("test-helium-max-tokens-key"), model="gemini-4-helium")
+    out = provider.analyze("sys", {"k": 1}, tier="synthesis")
+    assert out["headline"] == "Flash Lite Recovered From Helium MAX_TOKENS"
+    assert provider.model == "gemini-3.5-flash-lite"
+
+    # 1st attempt on Helium had thinkingConfig + 4096, 2nd stripped thinkingConfig on 400, 3rd fell back to flash-lite!
+    assert len(seen_requests) == 3
+    assert seen_requests[0][0] == "gemini-4-helium"
+    assert seen_requests[0][1]["generationConfig"]["maxOutputTokens"] == 4096
+    assert seen_requests[0][1]["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
+    assert seen_requests[1][0] == "gemini-4-helium"
+    assert "thinkingConfig" not in seen_requests[1][1]["generationConfig"]
+    assert seen_requests[1][1]["generationConfig"]["maxOutputTokens"] == 4096
+    assert seen_requests[2][0] == "gemini-3.5-flash-lite"
+    assert seen_requests[2][1]["generationConfig"]["maxOutputTokens"] == 4096
+
+    # Lightweight tier uses 2048 maxOutputTokens
+    seen_requests.clear()
+    out_light = provider.analyze("sys", {"k": 2}, tier="lightweight")
+    assert out_light["headline"] == "Flash Lite Recovered From Helium MAX_TOKENS"
+    assert seen_requests[0][1]["generationConfig"]["maxOutputTokens"] == 2048
+
+
+def test_discourse_query_normalization_transient_retry_and_no_negative_caching(monkeypatch):
+    import app.core.live_discourse as ld
+    import app.core.monthly_pulse as mp
+    from app.core.research import ResearchError
+
+    ld.clear_discourse_cache()
+    mp.clear_pulse_caches()
+    monkeypatch.setattr(ld, "SOCIAL_RETRY_BASE_SECONDS", 0.0)
+
+    assert ld.normalize_discourse_search_query("Avengers: Doomsday") == "Avengers Doomsday"
+    assert ld.normalize_discourse_search_query("The Odyssey (2026 film)") == "The Odyssey"
+    assert ld.normalize_discourse_search_query("Ramayana: Part 1") == "Ramayana Part 1"
+
+    # 1) Transient timeout on attempt 1 recovers on attempt 2 for Bluesky and shares normalized cache key!
+    attempts = 0
+    seen_params: list[dict] = []
+
+    def flaky_fetch_json(endpoint: str, params: dict, **_kw):
+        nonlocal attempts
+        attempts += 1
+        seen_params.append(dict(params))
+        if attempts == 1:
+            raise ResearchError("provider_timeout", 504, 504)
+        return {
+            "posts": [
+                {
+                    "uri": "at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/app.bsky.feed.post/3lb4567890abc",
+                    "author": {"handle": "movie_fan.bsky.social", "displayName": "Movie Fan"},
+                    "record": {
+                        "$type": "app.bsky.feed.post",
+                        "text": "Just saw Avengers Doomsday and honestly loved the pacing and visuals!",
+                        "createdAt": "2026-12-10T18:00:00Z",
+                        "langs": ["en"],
+                    },
+                }
+            ]
+        }
+
+    monkeypatch.setattr(ld, "fetch_json", flaky_fetch_json)
+    res1 = ld.collect_live_discourse(
+        "Avengers: Doomsday",
+        "en",
+        ["bluesky"],
+        nlp_engine="lexical",
+        without_model_mode=True,
+    )
+    assert attempts >= 2
+    assert res1["query"] == "Avengers: Doomsday"
+    assert res1["sample_size"] == 1
+    assert all(p.get("q") == "Avengers Doomsday" for p in seen_params)
+
+    # Direct verification: _fetch_social_json_with_retry retries once on transient error and succeeds on attempt 2
+    retry_count = 0
+
+    def _flaky_once(_ep, _params):
+        nonlocal retry_count
+        retry_count += 1
+        if retry_count == 1:
+            raise ResearchError("provider_timeout", 504, 504)
+        return {"ok": True}
+
+    assert ld._fetch_social_json_with_retry("https://example.test", {"q": "x"}, fetcher=_flaky_once) == {"ok": True}
+    assert retry_count == 2
+
+    # Normalized cache key matches "Avengers Doomsday" immediately with zero extra network calls!
+    monkeypatch.setattr(
+        ld,
+        "fetch_json",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should hit normalized RAM cache")),
+    )
+    res2 = ld.collect_live_discourse(
+        "Avengers Doomsday",
+        "en",
+        ["bluesky"],
+        nlp_engine="lexical",
+        without_model_mode=True,
+    )
+    assert res2["query"] == "Avengers Doomsday"
+    assert res2["sample_size"] == 1
+    assert res2["cached"] is True
+
+    # 2) Complete upstream failure MUST NOT be cached (next retry hits the network again!)
+    ld.clear_discourse_cache()
+    fail_calls = 0
+
+    def always_timeout(endpoint: str, params: dict, **_kw):
+        nonlocal fail_calls
+        fail_calls += 1
+        raise ResearchError("provider_timeout", 504, 504)
+
+    monkeypatch.setattr(ld, "fetch_json", always_timeout)
+    empty_fail = ld.collect_live_discourse(
+        "Failing Topic",
+        "en",
+        ["bluesky"],
+        nlp_engine="lexical",
+        without_model_mode=True,
+    )
+    assert empty_fail["sample_size"] == 0
+    assert fail_calls >= 2
+    assert len(ld._DISCOURSE_CACHE) == 0
+
+    prev_fail_calls = fail_calls
+    ld.collect_live_discourse(
+        "Failing Topic",
+        "en",
+        ["bluesky"],
+        nlp_engine="lexical",
+        without_model_mode=True,
+    )
+    assert fail_calls > prev_fail_calls
+
+    # 3) stream_pulse_discourse MUST NOT negatively cache empty discourse results
+    pulse_res = mp.stream_pulse_discourse(
+        mp.PulseStreamInput(topic="Failing Topic", language="en", locale="tr"),
+        discourse_collector=lambda *_a, **_kw: {
+            "query": "Failing Topic",
+            "sample_size": 0,
+            "sources_active": [],
+            "hissiyat_profile": None,
+            "themes": [],
+            "excerpts": [],
+            "source_status": {"bluesky": {"status": "error"}},
+            "filtering_funnel": {},
+        },
+    )
+    assert pulse_res["sample_size"] == 0
+    assert len(mp._PULSE_STREAM_CACHE) == 0
+
+
+def test_trends_transient_retry_and_no_negative_caching_in_preview_and_global_map(monkeypatch):
+    import app.trends_preview as tp
+    import app.core.global_attention as ga
+    from app.core.research import ResearchError
+
+    monkeypatch.setattr(tp, "TRENDS_RETRY_BACKOFFS", (0.0, 0.0))
+    tp.clear_trends_cache()
+    ga.clear_geo_map_cache()
+
+    # 1) Transient HTTP 429 on attempt 1 recovers on attempt 2 in run_live_trends_graph
+    calls = 0
+
+    def fake_graph(_key, **_params):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return None, {"reason": "request_http_error", "http_status": 429}
+        return (
+            {
+                "lines": [
+                    {
+                        "term": "COP31",
+                        "points": [
+                            {"date": "2026-11-01", "value": 42},
+                            {"date": "2026-11-02", "value": 85},
+                        ],
+                    }
+                ]
+            },
+            {"discovery_attempted": True, "query_attempted": True, "http_status": 200},
+        )
+
+    out = tp.run_live_trends_graph(
+        ["COP31"],
+        "TR",
+        "2026-11",
+        "2026-11",
+        SecretStr("test-trends-key"),
+        graph=fake_graph,
+    )
+    assert calls == 2
+    assert len(out["series"][0]["points"]) == 2
+    assert out["cached"] is False
+
+    # 2) Persistent HTTP 503 raises ResearchError and MUST NOT populate Trends RAM cache
+    tp.clear_trends_cache()
+    fail_calls = 0
+
+    def always_503(_key, **_params):
+        nonlocal fail_calls
+        fail_calls += 1
+        return None, {"reason": "request_http_error", "http_status": 503}
+
+    try:
+        tp.run_live_trends_graph(
+            ["COP31"],
+            "TR",
+            "2026-11",
+            "2026-11",
+            SecretStr("test-trends-key"),
+            graph=always_503,
+        )
+        raise AssertionError("Expected ResearchError")
+    except ResearchError as exc:
+        assert exc.code == "provider_unavailable"
+    assert fail_calls == 3  # initial + 2 retries
+    assert len(tp._TRENDS_CACHE) == 0
+
+    # 3) Global Attention Map MUST NOT cache when configured Trends fails transiently while Wiki succeeds
+    monkeypatch.setattr(ga, "_collect_wiki_layer", lambda *_a, **_kw: {
+        "status": "ok",
+        "editions_discovered": 1,
+        "editions_active": 1,
+        "total_views": 12000,
+        "items": [{
+            "edition": "en",
+            "country": "US",
+            "title": "COP31",
+            "label_tr": "İngilizce (en.wiki)",
+            "label_en": "English (en.wiki)",
+            "total_views": 12000,
+            "share_percent": 100.0,
+            "intensity": 100.0,
+            "peak_day": "2026-11-08",
+            "rank": 1,
+        }],
+        "country_map": {"US": {"country": "US", "value": 12000, "share_percent": 100.0, "intensity": 100.0, "rank": 1}},
+        "note_tr": "ok",
+        "note_en": "ok",
+    })
+    monkeypatch.setattr(ga, "_collect_trends_layer", lambda *_a, **_kw: {
+        "status": "unavailable",
+        "countries_queried": 14,
+        "countries_active": 0,
+        "items": [],
+        "country_map": {},
+        "note_tr": "Geçici hata",
+        "note_en": "Unavailable",
+    })
+    gmap = ga.build_global_attention_map(
+        "COP31",
+        start="2026-11-01",
+        end="2026-11-15",
+        trends_key=SecretStr("test-trends-key"),
+    )
+    assert gmap["wikipedia"]["status"] == "ok"
+    assert gmap["trends"]["status"] == "unavailable"
+    assert len(ga._GEO_CACHE) == 0

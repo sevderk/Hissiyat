@@ -2370,7 +2370,8 @@ def stream_pulse_discourse(
         "collected_at": enriched.get("collected_at") or datetime.now(UTC).isoformat(),
     }
 
-    if collective_summary.get("ai_status") in ("verified", "key_missing"):
+    # Never negatively cache empty/upstream-error discourse streams so retries recover cleanly!
+    if result["sample_size"] > 0 and collective_summary.get("ai_status") in ("verified", "key_missing"):
         _ttl_put(_PULSE_STREAM_CACHE, cache_key, result)
     return {**result, "excerpts": curated_excerpts[: min(payload.limit, PULSE_STREAM_EXCERPT_LIMIT)]}
 

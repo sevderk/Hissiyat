@@ -1348,12 +1348,15 @@ def test_generate_run_brief_fetches_anomaly_windows_in_parallel_and_reports_timi
 
 
 def test_thinking_budget_zero_applies_to_25_and_3x_flash_models_and_list_models_is_cached(monkeypatch):
-    assert event_analyst.GEMINI_MAX_OUTPUT_TOKENS == 1600
+    assert event_analyst.GEMINI_MAX_OUTPUT_TOKENS == 4096
+    assert event_analyst.GEMINI_SYNTHESIS_MAX_OUTPUT_TOKENS == 4096
+    assert event_analyst.GEMINI_LIGHTWEIGHT_MAX_OUTPUT_TOKENS == 2048
     assert event_analyst._supports_zero_thinking("gemini-2.5-flash") is True
     assert event_analyst._supports_zero_thinking("gemini-2.5-flash-lite") is True
     assert event_analyst._supports_zero_thinking("gemini-3.8-flash") is True
     assert event_analyst._supports_zero_thinking("gemini-3-flash-preview") is True
     assert event_analyst._supports_zero_thinking("gemini-3.0-flash-lite") is True
+    assert event_analyst._supports_zero_thinking("gemini-4-helium") is True
     assert event_analyst._supports_zero_thinking("gemini-2.0-flash") is False
     assert event_analyst._supports_zero_thinking("gemini-2.5-pro") is False
 
@@ -1396,7 +1399,7 @@ def test_thinking_budget_zero_applies_to_25_and_3x_flash_models_and_list_models_
     provider = GeminiEventAnalystProvider(SecretStr("test-38-key"), model="gemini-3.8-flash")
     provider.analyze("sys", {"q": 1})
     assert seen_bodies[0]["generationConfig"]["thinkingConfig"] == {"thinkingBudget": 0}
-    assert seen_bodies[0]["generationConfig"]["maxOutputTokens"] == 1600
+    assert seen_bodies[0]["generationConfig"]["maxOutputTokens"] == 4096
 
     # ListModels discovery is cached for 30 minutes per key fingerprint
     first_models = provider._discover_text_models()

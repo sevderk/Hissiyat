@@ -26,7 +26,9 @@ GEMINI_TIMEOUT_SECONDS = 15
 GEMINI_LIST_TIMEOUT_SECONDS = 5
 CASCADE_BUDGET_SECONDS = 34.0
 GEMINI_MAX_RESPONSE_BYTES = 512 * 1024
-GEMINI_MAX_OUTPUT_TOKENS = 1600
+GEMINI_SYNTHESIS_MAX_OUTPUT_TOKENS = 4096
+GEMINI_LIGHTWEIGHT_MAX_OUTPUT_TOKENS = 2048
+GEMINI_MAX_OUTPUT_TOKENS = GEMINI_SYNTHESIS_MAX_OUTPUT_TOKENS
 LIST_MODELS_TTL_SECONDS = 30 * 60
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{2,64}$")
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
@@ -311,8 +313,10 @@ def _google_error(body: bytes) -> tuple[str, str]:
 
 
 def _supports_zero_thinking(model: str) -> bool:
-    """True for gemini-2.5+ and gemini-3+ Flash / Flash-Lite models that default to thinking."""
+    """True for thinking-capable Gemini 2.5+/3+/4+ Flash, Flash-Lite, and Helium models."""
     lower = model.lower()
+    if "helium" in lower:
+        return True
     if "flash" not in lower:
         return False
     match = _VERSION_RE.search(lower)
@@ -324,7 +328,13 @@ def _supports_zero_thinking(model: str) -> bool:
 
 
 def _is_cascade_error(error: AnalystError) -> bool:
-    if error.code in ("gemini_model_not_found", "gemini_rate_limited", "gemini_timeout", "gemini_bad_request"):
+    if error.code in (
+        "gemini_model_not_found",
+        "gemini_rate_limited",
+        "gemini_timeout",
+        "gemini_bad_request",
+        "gemini_invalid_output",
+    ):
         return True
     if error.code == "gemini_unavailable" and error.http_status in (500, 502, 503, 504):
         return True
@@ -398,15 +408,27 @@ class GeminiEventAnalystProvider:
     def _headers(self) -> dict:
         return {"Content-Type": "application/json", "Accept": "application/json", "x-goog-api-key": self._secret()}
 
-    def _body(self, system_prompt: str, user_payload: dict, *, thinking: bool) -> dict:
+    def _body(
+        self,
+        system_prompt: str,
+        user_payload: dict,
+        *,
+        thinking: bool,
+        tier: GeminiTaskTier = "synthesis",
+    ) -> dict:
+        max_tokens = (
+            GEMINI_LIGHTWEIGHT_MAX_OUTPUT_TOKENS
+            if tier == "lightweight"
+            else GEMINI_SYNTHESIS_MAX_OUTPUT_TOKENS
+        )
         generation = {
             "responseMimeType": "application/json",
             "temperature": 0.2,
-            "maxOutputTokens": GEMINI_MAX_OUTPUT_TOKENS,
+            "maxOutputTokens": max_tokens,
         }
         if thinking and _supports_zero_thinking(self.model):
-            # Gemini 2.5+/3+ Flash & Flash-Lite models think by default, adding several seconds
-            # of hidden latency and consuming output tokens. Setting thinkingBudget=0 keeps calls snappy.
+            # Cap reasoning overhead so thinking-capable models (Flash 2.5+/3+/4+, Helium)
+            # do not exhaust maxOutputTokens on hidden thought tokens and return empty JSON text.
             generation["thinkingConfig"] = {"thinkingBudget": 0}
         sys_text = (system_prompt or "").strip() or "Return valid JSON."
         user_text = json.dumps(user_payload, ensure_ascii=False, allow_nan=False)
@@ -416,11 +438,18 @@ class GeminiEventAnalystProvider:
             "generationConfig": generation,
         }
 
-    def _generate(self, system_prompt: str, user_payload: dict, *, thinking: bool) -> bytes:
+    def _generate(
+        self,
+        system_prompt: str,
+        user_payload: dict,
+        *,
+        thinking: bool,
+        tier: GeminiTaskTier = "synthesis",
+    ) -> bytes:
         endpoint = f"https://{GEMINI_HOST}/v1beta/models/{quote(self.model, safe='')}:generateContent"
         request = Request(
             endpoint,
-            data=json.dumps(self._body(system_prompt, user_payload, thinking=thinking), ensure_ascii=False).encode("utf-8"),
+            data=json.dumps(self._body(system_prompt, user_payload, thinking=thinking, tier=tier), ensure_ascii=False).encode("utf-8"),
             headers=self._headers(),
             method="POST",
         )
@@ -449,15 +478,22 @@ class GeminiEventAnalystProvider:
                 _LIST_MODELS_CACHE[fp] = (time.monotonic() + LIST_MODELS_TTL_SECONDS, list(models))
         return ranked
 
-    def _try_model(self, model_name: str, system_prompt: str, user_payload: dict) -> dict:
+    def _try_model(
+        self,
+        model_name: str,
+        system_prompt: str,
+        user_payload: dict,
+        *,
+        tier: GeminiTaskTier = "synthesis",
+    ) -> dict:
         self.model = model_name
         used_thinking = _supports_zero_thinking(model_name)
         try:
-            raw = self._generate(system_prompt, user_payload, thinking=used_thinking)
+            raw = self._generate(system_prompt, user_payload, thinking=used_thinking, tier=tier)
         except AnalystError as error:
             # Unconditionally retry once without thinkingConfig on ANY HTTP 400 when thinkingConfig was sent.
             if error.code == "gemini_bad_request" and used_thinking:
-                raw = self._generate(system_prompt, user_payload, thinking=False)
+                raw = self._generate(system_prompt, user_payload, thinking=False, tier=tier)
             else:
                 raise
         return self._parse(raw)
@@ -543,7 +579,7 @@ class GeminiEventAnalystProvider:
                     continue
             attempted.add(candidate)
             try:
-                parsed = self._try_model(candidate, system_prompt, user_payload)
+                parsed = self._try_model(candidate, system_prompt, user_payload, tier=task_tier)
                 with _CACHE_LOCK:
                     _WORKING_MODEL_CACHE[cache_key] = candidate
                     _LAST_HEALTHY_MODEL_BY_KEY[(fp, task_tier)] = candidate

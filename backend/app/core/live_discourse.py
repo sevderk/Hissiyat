@@ -4,6 +4,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import UTC, datetime
 from hashlib import sha256
+import random
 import re
 import threading
 import time
@@ -36,6 +37,11 @@ from app.core.wikimedia_discussion import USER_AGENT as WIKI_UA, fetch_article_t
 DISCOURSE_CACHE_TTL = 10 * 60
 CURATION_CACHE_TTL = 15 * 60
 CURATION_CACHE_MAX_ENTRIES = 128
+SOCIAL_RETRY_MAX_ATTEMPTS = 2
+SOCIAL_RETRY_BASE_SECONDS = 0.4
+SOCIAL_RETRY_JITTER_SECONDS = 0.4
+_WIKI_PAREN_DISAMBIG_RE = re.compile(r"\s*\([^()]{1,48}\)\s*$")
+_SEARCH_OPERATOR_PUNCT_RE = re.compile(r'[:;/|—–"“”]+')
 PUBLIC_DISCOURSE_SOURCES = ("bluesky", "mastodon", "lemmy", "hackernews")
 DISCOURSE_SOURCES = (*PUBLIC_DISCOURSE_SOURCES, "wikimedia_talk")
 DiscourseSourceName = Literal["bluesky", "mastodon", "lemmy", "hackernews", "wikimedia_talk"]
@@ -408,7 +414,7 @@ def _is_passing_analogy_only(phrase_pat: str, t_folded: str) -> bool:
 
 def matches_query_relevance(query: str, text: str) -> bool:
     """Enforce strict adjacent phrase match for multi-word queries (allowing TR suffixes/apostrophes)."""
-    q_folded = _fold_tr_ascii(query)
+    q_folded = _fold_tr_ascii(normalize_discourse_search_query(query))
     q_words = [w for w in re.findall(r"[a-z0-9]+", q_folded) if len(w) >= 2]
     if not q_words:
         return True
@@ -714,6 +720,52 @@ def is_spam_or_ad_post(raw_text: str, cleaned_text: str) -> bool:
     return False
 
 
+def normalize_discourse_search_query(query: str) -> str:
+    """Normalize display topic into an operator-safe social search query (preserving display title separately)."""
+    cleaned = " ".join(unicodedata.normalize("NFC", str(query or "")).split())
+    if not cleaned:
+        return ""
+    stripped = _WIKI_PAREN_DISAMBIG_RE.sub("", cleaned).strip()
+    candidate = stripped if len(stripped) >= 2 else cleaned
+    candidate = _SEARCH_OPERATOR_PUNCT_RE.sub(" ", candidate)
+    candidate = " ".join(candidate.split()).strip()
+    return candidate if len(candidate) >= 2 else cleaned
+
+
+def _is_transient_social_error(err: ResearchError) -> bool:
+    if err.code in ("provider_timeout", "rate_limited"):
+        return True
+    if err.code == "provider_unavailable" and (err.upstream_status is None or err.upstream_status >= 500):
+        return True
+    return False
+
+
+def _fetch_social_json_with_retry(
+    endpoint: str,
+    params: dict,
+    *,
+    fetcher=None,
+    user_agent: str = USER_AGENT,
+    timeout: float = 8.0,
+    max_attempts: int = SOCIAL_RETRY_MAX_ATTEMPTS,
+) -> object:
+    """Bounded transient retry (default 2 attempts with brief jittered backoff) for open social connectors."""
+    attempts = max(1, int(max_attempts))
+    for attempt in range(attempts):
+        try:
+            if fetcher is not None:
+                return fetcher(endpoint, params)
+            return fetch_json(endpoint, params, user_agent=user_agent, timeout=timeout)
+        except ResearchError as err:
+            if attempt + 1 < attempts and _is_transient_social_error(err):
+                if SOCIAL_RETRY_BASE_SECONDS > 0:
+                    delay = SOCIAL_RETRY_BASE_SECONDS + random.uniform(0.0, max(0.0, SOCIAL_RETRY_JITTER_SECONDS))
+                    time.sleep(delay)
+                continue
+            raise
+    raise ResearchError("provider_unavailable", 502)
+
+
 def collect_bluesky_posts(
     query: str,
     language: Literal["tr", "en"],
@@ -722,6 +774,7 @@ def collect_bluesky_posts(
     fetcher=None,
 ) -> dict:
     """Collect public Bluesky posts with paginated over-fetching and strict Human-Only funnel gates."""
+    search_query = normalize_discourse_search_query(query)
     limit = max(1, min(80, max_items))
     endpoints = (BSKY_PRIMARY_SEARCH_ENDPOINT,) if fetcher is not None else (
         BSKY_PRIMARY_SEARCH_ENDPOINT,
@@ -732,7 +785,9 @@ def collect_bluesky_posts(
         last_err: ResearchError | None = None
         for ep in endpoints:
             try:
-                payload = fetcher(ep, params) if fetcher is not None else fetch_json(ep, params, user_agent=USER_AGENT)
+                payload = _fetch_social_json_with_retry(
+                    ep, params, fetcher=fetcher, user_agent=USER_AGENT, timeout=7.5,
+                )
                 posts = payload.get("posts") if isinstance(payload, dict) else None
                 if isinstance(posts, list):
                     cursor = payload.get("cursor") if isinstance(payload.get("cursor"), str) else None
@@ -767,7 +822,7 @@ def collect_bluesky_posts(
         for page_idx in range(BSKY_MAX_PAGES):
             if page_idx > 0 and (not cursor or len(raw_posts) >= BSKY_MAX_RAW_POSTS or time.monotonic() >= bsky_deadline):
                 break
-            params: dict = {"q": query, "lang": language, "sort": "latest", "limit": 100}
+            params: dict = {"q": search_query, "lang": language, "sort": "latest", "limit": 100}
             if cursor:
                 params["cursor"] = cursor
             try:
@@ -796,7 +851,7 @@ def collect_bluesky_posts(
     if len(raw_posts) < BSKY_MAX_RAW_POSTS and time.monotonic() < bsky_deadline:
         if fetcher is None or len(raw_posts) < 45:
             try:
-                top_posts, _ = _call_page({"q": query, "lang": language, "sort": "top", "limit": 100})
+                top_posts, _ = _call_page({"q": search_query, "lang": language, "sort": "top", "limit": 100})
             except ResearchError:
                 top_posts = []
             _append_unique(top_posts)
@@ -804,8 +859,8 @@ def collect_bluesky_posts(
     # Supplement within target language FIRST:
     # For Turkish queries with diacritics (e.g. "Arda Güler"), many Turkish fans write ASCII ("Arda Guler");
     # fetch ASCII-folded posts WITH explicit lang="tr" before ever touching unfiltered global feeds.
-    ascii_variant = _fold_tr_ascii(query)
-    if language == "tr" and ascii_variant != query.lower() and len(raw_posts) < BSKY_MAX_RAW_POSTS and time.monotonic() < bsky_deadline:
+    ascii_variant = _fold_tr_ascii(search_query)
+    if language == "tr" and ascii_variant != search_query.lower() and len(raw_posts) < BSKY_MAX_RAW_POSTS and time.monotonic() < bsky_deadline:
         if fetcher is None or len(raw_posts) < 45:
             for sort_mode in ("latest", "top"):
                 if len(raw_posts) >= BSKY_MAX_RAW_POSTS or time.monotonic() >= bsky_deadline:
@@ -822,7 +877,7 @@ def collect_bluesky_posts(
     # preventing foreign-language posts (Spanish, Vietnamese, etc.) from flooding TR or EN studies.
     if len(raw_posts) < 8 and time.monotonic() < bsky_deadline:
         try:
-            extra, _ = _call_page({"q": query, "sort": "latest", "limit": 40})
+            extra, _ = _call_page({"q": search_query, "sort": "latest", "limit": 40})
         except ResearchError:
             extra = []
         _append_unique(extra)
@@ -923,8 +978,9 @@ def collect_mastodon_posts(
     fetcher=None,
 ) -> dict:
     """Collect public zero-auth Mastodon hashtag timeline posts across open instances."""
+    search_query = normalize_discourse_search_query(query)
     limit = max(1, min(50, max_items))
-    tags = _hashtag_candidates(query)
+    tags = _hashtag_candidates(search_query)
     if not tags:
         return {"items": [], "status": "empty", "count": 0}
 
@@ -939,10 +995,8 @@ def collect_mastodon_posts(
                 break
             endpoint = f"{origin}/api/v1/timelines/tag/{encoded_tag}"
             try:
-                payload = (
-                    fetcher(endpoint, {"limit": 25})
-                    if fetcher is not None
-                    else fetch_json(endpoint, {"limit": 25}, user_agent=USER_AGENT, timeout=4.0)
+                payload = _fetch_social_json_with_retry(
+                    endpoint, {"limit": 25}, fetcher=fetcher, user_agent=USER_AGENT, timeout=4.0,
                 )
             except ResearchError:
                 continue
@@ -1018,7 +1072,7 @@ def collect_lemmy_posts(
     fetcher=None,
 ) -> dict:
     """Collect BOTH Lemmy Comments and Posts (federated public visibility + strict TR/EN language gate)."""
-    transport = fetcher or (lambda ep, prm: fetch_json(ep, prm, user_agent=USER_AGENT))
+    search_query = normalize_discourse_search_query(query)
     limit = max(1, min(50, max_items))
     per_call = min(25, limit)
 
@@ -1028,13 +1082,18 @@ def collect_lemmy_posts(
         ("Posts", False, "TopMonth"),
     ):
         try:
-            payload = transport(LEMMY_SEARCH_ENDPOINT, {
-                "q": query,
-                "type_": search_type,
-                "listing_type": "All",
-                "sort": sort_mode,
-                "limit": per_call,
-            })
+            payload = _fetch_social_json_with_retry(
+                LEMMY_SEARCH_ENDPOINT,
+                {
+                    "q": search_query,
+                    "type_": search_type,
+                    "listing_type": "All",
+                    "sort": sort_mode,
+                    "limit": per_call,
+                },
+                fetcher=fetcher,
+                user_agent=USER_AGENT,
+            )
         except ResearchError:
             continue
         key = "comments" if is_comment else "posts"
@@ -1103,16 +1162,18 @@ def collect_hackernews_posts(
     fetcher=None,
 ) -> dict:
     """Collect zero-auth Hacker News comments and stories via the official Algolia JSON API."""
-    transport = fetcher or (lambda ep, prm: fetch_json(ep, prm, user_agent=USER_AGENT))
+    search_query = normalize_discourse_search_query(query)
     limit = max(1, min(50, max_items))
     hits: list[dict] = []
 
     for endpoint, params in (
-        (HN_SEARCH_BY_DATE_ENDPOINT, {"query": query, "tags": "comment", "hitsPerPage": min(30, limit)}),
-        (HN_SEARCH_ENDPOINT, {"query": query, "tags": "story", "hitsPerPage": 15}),
+        (HN_SEARCH_BY_DATE_ENDPOINT, {"query": search_query, "tags": "comment", "hitsPerPage": min(30, limit)}),
+        (HN_SEARCH_ENDPOINT, {"query": search_query, "tags": "story", "hitsPerPage": 15}),
     ):
         try:
-            payload = transport(endpoint, params)
+            payload = _fetch_social_json_with_retry(
+                endpoint, params, fetcher=fetcher, user_agent=USER_AGENT,
+            )
         except ResearchError:
             continue
         batch = payload.get("hits") if isinstance(payload, dict) else None
@@ -1392,13 +1453,14 @@ def collect_live_discourse(
     neural_batch_size: int | None = None,
 ) -> dict:
     """Collect transient live public discourse across open platforms with separated Wikipedia Editorial Talk."""
+    search_query = normalize_discourse_search_query(query)
     ordered_sources = tuple(src for src in DISCOURSE_SOURCES if src in sources)
     if not ordered_sources:
         ordered_sources = ("bluesky", "mastodon", "lemmy")
     normalized_wiki = (wiki_title or "").strip()
     effective_cfg = configured_nlp_mode or configured_nlp_engine_mode()
     cache_key = (
-        query.casefold(),
+        search_query.casefold(),
         language,
         ordered_sources,
         normalized_wiki.casefold(),
@@ -1412,7 +1474,7 @@ def collect_live_discourse(
         with _CACHE_LOCK:
             cached = _DISCOURSE_CACHE.get(cache_key)
             if cached is not None and now < cached[0]:
-                return {**cached[1], "cached": True}
+                return {**cached[1], "query": query, "cached": True}
 
     custom_fetchers = fetchers or {}
 
@@ -1679,7 +1741,13 @@ def collect_live_discourse(
         "cached": False,
     }
 
-    if fetchers is None and (len(texts) > 0 or len(editorial_items) > 0):
+    # Forbid negative caching: never cache empty/upstream-failure results so retries recover immediately.
+    any_public_error = any(
+        (source_status.get(src) or {}).get("status") == "error"
+        for src in ordered_sources
+        if src != "wikimedia_talk"
+    )
+    if fetchers is None and (len(texts) > 0 or (len(editorial_items) > 0 and not any_public_error)):
         with _CACHE_LOCK:
             _DISCOURSE_CACHE[cache_key] = (time.monotonic() + DISCOURSE_CACHE_TTL, result)
     return result
