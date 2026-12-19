@@ -27,7 +27,7 @@ import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.core.event_analyst import AnalystError, EventAnalystProvider, sanitize_detail
+from app.core.event_analyst import AnalystError, EventAnalystProvider, call_provider_analyze, sanitize_detail
 from app.core.hybrid_nlp import NlpEngineRequest, classify_hissiyat_batch
 from app.core.live_discourse import (
     _normalize_punctuation,
@@ -816,7 +816,7 @@ def generate_text_lab_brief(
 
     llm_start = time.perf_counter()
     try:
-        raw = provider.analyze(_text_brief_prompt(lang, seg_count, seg_mode), llm_input)
+        raw = call_provider_analyze(provider, _text_brief_prompt(lang, seg_count, seg_mode), llm_input, tier="synthesis")
         llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
     except AnalystError as error:
         llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))

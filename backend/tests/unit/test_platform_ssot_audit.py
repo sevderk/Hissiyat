@@ -448,10 +448,13 @@ def test_calibrated_discourse_filters_promo_obituary_profanity_and_quality_over_
             if "/v1beta/models?pageSize=" in req.full_url:
                 err = json.dumps({"error": {"status": "RESOURCE_EXHAUSTED", "message": "ListModels 429"}}).encode("utf-8")
                 raise HTTPError(req.full_url, 429, "Too Many Requests", {}, BytesIO(err))
-            if "gemini-2.5-flash:generateContent" in req.full_url:
+            if "gemini-3.5-flash-lite:generateContent" in req.full_url:
                 err = json.dumps({"error": {"status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded"}}).encode("utf-8")
                 raise HTTPError(req.full_url, 429, "Too Many Requests", {}, BytesIO(err))
-            if "gemini-2.5-flash-lite:generateContent" in req.full_url:
+            if "gemini-helium:generateContent" in req.full_url:
+                err = json.dumps({"error": {"status": "NOT_FOUND", "message": "Model not found"}}).encode("utf-8")
+                raise HTTPError(req.full_url, 404, "Not Found", {}, BytesIO(err))
+            if "gemini-3.6-flash:generateContent" in req.full_url:
                 body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": json.dumps({"translations": ["Merhaba dünya"]})}]}}]}
                 return _FakeResp(json.dumps(body).encode("utf-8"))
             raise AssertionError(f"Unexpected Gemini call: {req.full_url}")
@@ -460,10 +463,10 @@ def test_calibrated_discourse_filters_promo_obituary_profanity_and_quality_over_
         return opener
 
     monkeypatch.setattr(event_analyst, "build_opener", _fake_opener)
-    provider = event_analyst.GeminiEventAnalystProvider(SecretStr("test-429-cascade-key"), model="gemini-2.5-flash")
+    provider = event_analyst.GeminiEventAnalystProvider(SecretStr("test-429-cascade-key"), model="gemini-3.8-flash")
     t1 = translate_excerpts_batch(TranslateExcerptsInput(texts=["Hello world"], target_locale="tr"), provider=provider)
     assert t1["ai_status"] == "verified"
-    assert t1["model_used"] == "gemini-2.5-flash-lite"
+    assert t1["model_used"] == "gemini-3.6-flash"
     assert t1["translations"] == ["Merhaba dünya"]
     assert t1["cached"] is False
     # 2nd identical translation hits 30-min RAM cache directly with zero extra Gemini calls!

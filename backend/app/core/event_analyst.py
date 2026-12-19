@@ -8,7 +8,7 @@ import re
 import ssl
 import threading
 import time
-from typing import Protocol
+from typing import Literal, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
@@ -29,34 +29,61 @@ GEMINI_MAX_RESPONSE_BYTES = 512 * 1024
 GEMINI_MAX_OUTPUT_TOKENS = 1600
 LIST_MODELS_TTL_SECONDS = 30 * 60
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{2,64}$")
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+# Best quality -> highest quota active text-out Flash / Helium / Flash-Lite cascade (no defunct 404 models).
 DEFAULT_FLASH_FALLBACK_CASCADE = (
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-helium",
+    "gemini-3.5-flash-lite",
 )
-RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+# Quota-conserving cascade for lightweight tasks (1-click translation, discourse curation):
+# starts on 500-RPD / 15-RPM flash-lite to protect 20-RPD flagship models.
+DEFAULT_LIGHTWEIGHT_FALLBACK_CASCADE = (
+    "gemini-3.5-flash-lite",
+    "gemini-helium",
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
+)
+GeminiTaskTier = Literal["synthesis", "lightweight"]
+RPM_QUOTA_COOLDOWN_SECONDS = 65.0
+DAILY_QUOTA_COOLDOWN_SECONDS = 6 * 60 * 60  # 6 hours (21600s) for PerDay / RPD exhaustion
+REPEAT_RPM_ESCALATION_WINDOW_SECONDS = 5 * 60.0
+RATE_LIMIT_COOLDOWN_SECONDS = RPM_QUOTA_COOLDOWN_SECONDS
 RATE_LIMIT_BACKOFF_SECONDS = 0.35
+EVENT_BRIEF_CACHE_TTL_SECONDS = 30 * 60
+EVENT_BRIEF_CACHE_MAX_ENTRIES = 128
 MAX_DETAIL_CHARS = 320
-MAX_CASCADE_MODELS = 5
+MAX_CASCADE_MODELS = 10
 EXCLUDED_MODEL_SUBSTRINGS = (
     "omni", "audio", "tts", "image", "live", "video", "robotics",
     "computer-use", "embedding", "aqa", "imagen", "veo", "learnlm", "exp",
+    "decisions", "transcribe", "lyria", "music", "nano-banana", "banana",
+)
+_DAILY_QUOTA_RE = re.compile(
+    r"(?:perday|per_day|requestsperday|generaterequestsperday|tokenspermodelperday|"
+    r"daily\s+(?:quota|limit)|quota\s+per\s+day|\brpd\b)",
+    re.IGNORECASE,
 )
 _VERSION_RE = re.compile(r"gemini-(\d+)(?:\.(\d+))?", re.IGNORECASE)
 _DATED_SUFFIX_RE = re.compile(r"(?:-\d{3}|-\d{2}-\d{4}|-\d{4})$")
 _KEYLIKE_RE = re.compile(r"AIza[0-9A-Za-z_\-]{10,}|(?i:key)\s*[=:]\s*\S+|x-goog-api-key\S*", re.IGNORECASE)
 
 _CACHE_LOCK = threading.Lock()
-# Session-level cache mapping (key_fingerprint, requested_model) -> first working Gemini text model.
-_WORKING_MODEL_CACHE: dict[tuple[str, str], str] = {}
-# Fast healthy model per API key fingerprint so warm calls skip dead/slow default models immediately.
-_LAST_HEALTHY_MODEL_BY_KEY: dict[str, str] = {}
+# Session-level cache mapping (key_fingerprint, requested_model, tier) -> first working Gemini text model.
+_WORKING_MODEL_CACHE: dict[tuple[str, str, str], str] = {}
+# Fast healthy model per (API key fingerprint, tier) so warm calls skip dead/exhausted models immediately.
+_LAST_HEALTHY_MODEL_BY_KEY: dict[tuple[str, str], str] = {}
 # 30-minute TTL cache mapping key_fingerprint -> (expires_at, ranked_model_names).
 _LIST_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
-# Short 60s per-model cooldown after HTTP 429 so rapid follow-up clicks skip exhausted models immediately.
-_MODEL_RATE_LIMIT_UNTIL: dict[tuple[str, str], float] = {}
+# Per-model rate-limit cooldown mapping (key_fingerprint, model) -> (expires_at, is_daily).
+_MODEL_RATE_LIMIT_UNTIL: dict[tuple[str, str], tuple[float, bool]] = {}
+# Tracks when a model last hit an RPM 429 so immediate repeat 429s escalate to a 6-hour daily cooldown.
+_MODEL_PRIOR_RPM_429_AT: dict[tuple[str, str], float] = {}
+# Process-lifetime set of models that returned HTTP 404 (never retried for remainder of process).
+_UNAVAILABLE_MODELS: set[str] = set()
+# 30-minute RAM-only TTL cache for verified AI Event Detective responses (explain_date & ai_brief).
+_EVENT_BRIEF_CACHE: dict[tuple, tuple[float, dict]] = {}
 
 
 def _key_fingerprint(secret: str) -> str:
@@ -69,18 +96,43 @@ def clear_gemini_model_cache() -> None:
         _LAST_HEALTHY_MODEL_BY_KEY.clear()
         _LIST_MODELS_CACHE.clear()
         _MODEL_RATE_LIMIT_UNTIL.clear()
+        _MODEL_PRIOR_RPM_429_AT.clear()
+        _UNAVAILABLE_MODELS.clear()
+        _EVENT_BRIEF_CACHE.clear()
 
 
-def get_cached_gemini_model(api_key: SecretStr | None, requested_model: str = DEFAULT_GEMINI_MODEL) -> str | None:
+def get_cached_gemini_model(
+    api_key: SecretStr | None,
+    requested_model: str = DEFAULT_GEMINI_MODEL,
+    *,
+    tier: GeminiTaskTier = "synthesis",
+) -> str | None:
     if api_key is None:
         return None
     fp = _key_fingerprint(api_key.get_secret_value())
     with _CACHE_LOCK:
-        return _WORKING_MODEL_CACHE.get((fp, requested_model)) or _LAST_HEALTHY_MODEL_BY_KEY.get(fp)
+        return _WORKING_MODEL_CACHE.get((fp, requested_model, tier)) or _LAST_HEALTHY_MODEL_BY_KEY.get((fp, tier))
 
 
-def filter_and_rank_gemini_models(models_payload: list[dict]) -> list[str]:
-    """Filter ListModels entries to standard text generateContent models and rank newest stable Flash before Flash-Lite."""
+def _is_helium_model(name: str) -> bool:
+    return "helium" in name.lower()
+
+
+def _is_flash_lite_model(name: str) -> bool:
+    lower = name.lower()
+    return "flash-lite" in lower or ("lite" in lower and "flash" in lower) or lower.endswith("-lite")
+
+
+def filter_and_rank_gemini_models(
+    models_payload: list[dict],
+    *,
+    tier: GeminiTaskTier = "synthesis",
+) -> list[str]:
+    """Filter ListModels entries to active text-out generateContent models and rank by task tier.
+
+    - `synthesis` (default): newest stable Flash -> Helium -> Flash-Lite -> Pro -> Preview.
+    - `lightweight`: newest stable Flash-Lite (high RPD) -> Helium -> Flash -> Pro -> Preview.
+    """
     eligible: list[str] = []
     seen: set[str] = set()
     for item in models_payload:
@@ -100,18 +152,44 @@ def filter_and_rank_gemini_models(models_payload: list[dict]) -> list[str]:
 
     def sort_key(name: str):
         lower = name.lower()
-        is_preview = 1 if any(tag in lower for tag in ("preview", "beta", "alpha")) else 0
+        is_helium = _is_helium_model(lower)
+        # Keep Helium eligible ahead of generic previews even if Google exposes it as gemini-helium-preview.
+        is_preview = 0 if is_helium else (1 if any(tag in lower for tag in ("preview", "beta", "alpha")) else 0)
         is_flash = "flash" in lower
-        is_lite = "flash-lite" in lower or "lite" in lower
-        family_tier = 0 if is_flash else (1 if "pro" in lower else 2)
+        is_lite = _is_flash_lite_model(lower)
         match = _VERSION_RE.search(lower)
         major = int(match.group(1)) if match else 0
         minor = int(match.group(2)) if (match and match.group(2) is not None) else 0
-        # Prefer standard non-lite Flash first within the same generation for sharper editorial quality,
-        # cascading cleanly to Flash-Lite on rate/quota errors.
-        lite_pref = 1 if is_lite else 0
         is_dated = 1 if _DATED_SUFFIX_RE.search(lower) else 0
-        return (is_preview, family_tier, -major, -minor, lite_pref, is_dated, lower)
+        if tier == "lightweight":
+            # Highest-quota text models first: Flash-Lite (500 RPD) -> Helium -> standard Flash -> Pro -> other
+            if is_lite:
+                family_tier = 0
+            elif is_helium:
+                family_tier = 1
+            elif is_flash:
+                family_tier = 2
+            elif "pro" in lower:
+                family_tier = 3
+            else:
+                family_tier = 4
+            return (is_preview, family_tier, -major, -minor, is_dated, lower)
+        # `synthesis`: standard Flash & Flash-Lite (newest generation first, non-lite before lite within generation),
+        # with Helium ranked cleanly alongside Flash (right after top flagship Flash) and Pro below Flash.
+        if is_flash:
+            family_tier = 0
+        elif is_helium:
+            family_tier = 0
+        elif "pro" in lower:
+            family_tier = 1
+        else:
+            family_tier = 2
+        # Give unversioned `gemini-helium` an effective generation of (3, 5) between 3.6-flash and 3.5-flash-lite.
+        eff_major = 3 if (is_helium and major == 0) else major
+        eff_minor = 5 if (is_helium and major == 0) else minor
+        # Within same (major, minor): standard Flash (0) -> Helium (1) -> Flash-Lite (2)
+        sub_pref = 2 if is_lite else (1 if is_helium else 0)
+        return (is_preview, family_tier, -eff_major, -eff_minor, sub_pref, is_dated, lower)
 
     eligible.sort(key=sort_key)
     return eligible
@@ -126,6 +204,7 @@ class AnalystError(RuntimeError):
         http_status: int | None = None,
         detail: str = "",
         tried_models: list[str] | None = None,
+        is_daily_quota: bool = False,
     ):
         super().__init__(code)
         self.code = code
@@ -133,6 +212,7 @@ class AnalystError(RuntimeError):
         self.http_status = http_status
         self.detail = detail
         self.tried_models = list(tried_models) if tried_models else []
+        self.is_daily_quota = bool(is_daily_quota)
 
     def public(self, model: str | None = None) -> dict:
         out = {"code": self.code, "http_status": self.http_status, "detail": self.detail, "model": model}
@@ -159,6 +239,37 @@ class EventAnalystProvider(Protocol):
 
     def analyze(self, system_prompt: str, user_payload: dict) -> dict:
         ...
+
+
+def call_provider_analyze(
+    provider: EventAnalystProvider,
+    system_prompt: str,
+    user_payload: dict,
+    *,
+    tier: GeminiTaskTier = "synthesis",
+) -> dict:
+    """Invoke provider.analyze with task-tier routing while remaining compatible with 2-arg test stubs."""
+    try:
+        return provider.analyze(system_prompt, user_payload, tier=tier)  # type: ignore[call-arg]
+    except TypeError as exc:
+        if "tier" not in str(exc):
+            raise
+        return provider.analyze(system_prompt, user_payload)
+
+
+def _is_daily_quota_error(body: bytes, reason: str, message: str, headers: object = None) -> bool:
+    """Detect whether an HTTP 429 error reflects daily (RPD) exhaustion rather than per-minute (RPM) throttling."""
+    raw_text = body.decode("utf-8", "replace") if body else ""
+    combined = f"{reason} {message} {raw_text}"
+    if _DAILY_QUOTA_RE.search(combined):
+        return True
+    try:
+        retry_after = headers.get("Retry-After") if headers is not None and hasattr(headers, "get") else None
+        if retry_after is not None and str(retry_after).strip().isdigit() and int(str(retry_after).strip()) >= 600:
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _strip_json_fences(text: str) -> str:
@@ -266,7 +377,8 @@ class GeminiEventAnalystProvider:
             if status == 404:
                 raise AnalystError("gemini_model_not_found", 502, http_status=status, detail=detail) from None
             if status == 429:
-                raise AnalystError("gemini_rate_limited", 429, http_status=status, detail=detail) from None
+                daily = _is_daily_quota_error(body, reason, message, getattr(exc, "headers", None))
+                raise AnalystError("gemini_rate_limited", 429, http_status=status, detail=detail, is_daily_quota=daily) from None
             if status == 400:
                 raise AnalystError("gemini_bad_request", 502, http_status=status, detail=detail) from None
             raise AnalystError("gemini_unavailable", 502, http_status=status, detail=detail) from None
@@ -314,14 +426,15 @@ class GeminiEventAnalystProvider:
         )
         return self._open(request, GEMINI_TIMEOUT_SECONDS)
 
-    def _discover_text_models(self) -> list[str]:
-        """Query ListModels (cached 30 min per key fingerprint) and return ranked standard text models."""
+    def _discover_text_models(self, *, tier: GeminiTaskTier = "synthesis") -> list[str]:
+        """Query ListModels (cached 30 min per key fingerprint) and return ranked active text-out models for `tier`."""
         fp = _key_fingerprint(self._secret())
         now = time.monotonic()
         with _CACHE_LOCK:
             cached = _LIST_MODELS_CACHE.get(fp)
             if cached is not None and now < cached[0]:
-                return list(cached[1])
+                raw_models = list(cached[1])
+                return filter_and_rank_gemini_models(raw_models, tier=tier)
         request = Request(f"https://{GEMINI_HOST}/v1beta/models?pageSize=200", headers=self._headers(), method="GET")
         try:
             payload = json.loads(self._open(request, GEMINI_LIST_TIMEOUT_SECONDS).decode("utf-8"))
@@ -330,10 +443,10 @@ class GeminiEventAnalystProvider:
         models = payload.get("models") if isinstance(payload, dict) else None
         if not isinstance(models, list):
             return []
-        ranked = filter_and_rank_gemini_models(models)
+        ranked = filter_and_rank_gemini_models(models, tier=tier)
         if ranked:
             with _CACHE_LOCK:
-                _LIST_MODELS_CACHE[fp] = (time.monotonic() + LIST_MODELS_TTL_SECONDS, list(ranked))
+                _LIST_MODELS_CACHE[fp] = (time.monotonic() + LIST_MODELS_TTL_SECONDS, list(models))
         return ranked
 
     def _try_model(self, model_name: str, system_prompt: str, user_payload: dict) -> dict:
@@ -349,42 +462,67 @@ class GeminiEventAnalystProvider:
                 raise
         return self._parse(raw)
 
-    def analyze(self, system_prompt: str, user_payload: dict) -> dict:
+    def analyze(self, system_prompt: str, user_payload: dict, *, tier: GeminiTaskTier = "synthesis") -> dict:
         fp = _key_fingerprint(self._secret())
-        cache_key = (fp, self.requested_model)
+        task_tier: GeminiTaskTier = "lightweight" if tier == "lightweight" else "synthesis"
+        fallback_cascade = (
+            DEFAULT_LIGHTWEIGHT_FALLBACK_CASCADE
+            if task_tier == "lightweight"
+            else DEFAULT_FLASH_FALLBACK_CASCADE
+        )
+        cache_key = (fp, self.requested_model, task_tier)
         now = time.monotonic()
         with _CACHE_LOCK:
             cached_model = _WORKING_MODEL_CACHE.get(cache_key)
-            if not cached_model and self.requested_model in (DEFAULT_GEMINI_MODEL, "auto"):
-                cached_model = _LAST_HEALTHY_MODEL_BY_KEY.get(fp)
-            cooled_models = {
-                m for (kfp, m), until in _MODEL_RATE_LIMIT_UNTIL.items()
-                if kfp == fp and now < until
-            }
+            if not cached_model and (self.requested_model in (DEFAULT_GEMINI_MODEL, "auto") or task_tier == "lightweight"):
+                cached_model = _LAST_HEALTHY_MODEL_BY_KEY.get((fp, task_tier))
+            unavailable = set(_UNAVAILABLE_MODELS)
+            rpm_cooled: set[str] = set()
+            daily_cooled: set[str] = set()
+            for (kfp, m), (until, is_daily) in _MODEL_RATE_LIMIT_UNTIL.items():
+                if kfp == fp and now < until:
+                    if is_daily:
+                        daily_cooled.add(m)
+                    else:
+                        rpm_cooled.add(m)
+        cooled_models = rpm_cooled | daily_cooled
 
         candidates: list[str] = []
-        if cached_model:
-            candidates.append(cached_model)
-        if self.requested_model.lower() != "auto" and self.requested_model not in candidates:
-            candidates.append(self.requested_model)
+
+        def _append_candidate(name: str | None) -> None:
+            if name and name not in unavailable and name not in candidates:
+                candidates.append(name)
+
+        if task_tier == "lightweight":
+            # Protect 20-RPD flagship models: prefer cached healthy lightweight model or high-quota flash-lite FIRST!
+            _append_candidate(cached_model)
+            for m in fallback_cascade:
+                _append_candidate(m)
+            if self.requested_model.lower() != "auto":
+                _append_candidate(self.requested_model)
+        else:
+            _append_candidate(cached_model)
+            if self.requested_model.lower() != "auto":
+                _append_candidate(self.requested_model)
 
         discovered = False
         if not candidates or all(m in cooled_models for m in candidates):
             discovered = True
-            discovered_list = self._discover_text_models()
-            for m in discovered_list[:MAX_CASCADE_MODELS]:
-                if m not in candidates:
-                    candidates.append(m)
-            if not discovered_list:
-                for m in DEFAULT_FLASH_FALLBACK_CASCADE:
-                    if m not in candidates:
-                        candidates.append(m)
+            discovered_list = self._discover_text_models(tier=task_tier)
+            for m in discovered_list:
+                _append_candidate(m)
+            for m in fallback_cascade:
+                _append_candidate(m)
             if not candidates:
-                candidates.append(DEFAULT_GEMINI_MODEL)
+                _append_candidate(DEFAULT_GEMINI_MODEL)
 
-        # Try non-rate-limited models ahead of recently-429'd models.
+        # Order candidates: healthy models first -> short RPM-cooled models -> daily RPD-cooled models last.
+        # Never retry daily-exhausted models while healthy alternatives exist.
         if cooled_models and len(candidates) > 1:
-            candidates = [m for m in candidates if m not in cooled_models] + [m for m in candidates if m in cooled_models]
+            healthy_cands = [m for m in candidates if m not in cooled_models]
+            rpm_cands = [m for m in candidates if m in rpm_cooled and m not in daily_cooled]
+            daily_cands = [m for m in candidates if m in daily_cooled]
+            candidates = healthy_cands + rpm_cands + daily_cands
 
         tried_models: list[str] = []
         attempted: set[str] = set()
@@ -400,39 +538,68 @@ class GeminiEventAnalystProvider:
             idx += 1
             if candidate in attempted:
                 continue
+            with _CACHE_LOCK:
+                if candidate in _UNAVAILABLE_MODELS:
+                    continue
             attempted.add(candidate)
             try:
                 parsed = self._try_model(candidate, system_prompt, user_payload)
                 with _CACHE_LOCK:
                     _WORKING_MODEL_CACHE[cache_key] = candidate
-                    _LAST_HEALTHY_MODEL_BY_KEY[fp] = candidate
+                    _LAST_HEALTHY_MODEL_BY_KEY[(fp, task_tier)] = candidate
                     _MODEL_RATE_LIMIT_UNTIL.pop((fp, candidate), None)
+                    _MODEL_PRIOR_RPM_429_AT.pop((fp, candidate), None)
                 return parsed
             except AnalystError as error:
                 status_tag = str(error.http_status) if error.http_status is not None else error.code
                 tried_models.append(f"{candidate}:{status_tag}")
                 last_error = error
+                hit_ts = time.monotonic()
+                is_daily_429 = bool(error.is_daily_quota)
                 # Evict stale cached model if it hits 503/429/404/timeout/etc.
                 with _CACHE_LOCK:
                     if _WORKING_MODEL_CACHE.get(cache_key) == candidate:
                         _WORKING_MODEL_CACHE.pop(cache_key, None)
-                    if _LAST_HEALTHY_MODEL_BY_KEY.get(fp) == candidate:
-                        _LAST_HEALTHY_MODEL_BY_KEY.pop(fp, None)
-                    if error.code == "gemini_rate_limited":
-                        _MODEL_RATE_LIMIT_UNTIL[(fp, candidate)] = time.monotonic() + RATE_LIMIT_COOLDOWN_SECONDS
+                    if _LAST_HEALTHY_MODEL_BY_KEY.get((fp, task_tier)) == candidate:
+                        _LAST_HEALTHY_MODEL_BY_KEY.pop((fp, task_tier), None)
+                    if error.code == "gemini_model_not_found":
+                        _UNAVAILABLE_MODELS.add(candidate)
+                    elif error.code == "gemini_rate_limited":
+                        prior_rpm = _MODEL_PRIOR_RPM_429_AT.get((fp, candidate))
+                        # If a model hits 429 again right after a 65s RPM cooldown expired, treat it as daily RPD exhaustion!
+                        if not is_daily_429 and prior_rpm is not None and (hit_ts - prior_rpm) <= REPEAT_RPM_ESCALATION_WINDOW_SECONDS:
+                            is_daily_429 = True
+                        if is_daily_429:
+                            _MODEL_RATE_LIMIT_UNTIL[(fp, candidate)] = (hit_ts + DAILY_QUOTA_COOLDOWN_SECONDS, True)
+                            _MODEL_PRIOR_RPM_429_AT.pop((fp, candidate), None)
+                        else:
+                            _MODEL_RATE_LIMIT_UNTIL[(fp, candidate)] = (hit_ts + RPM_QUOTA_COOLDOWN_SECONDS, False)
+                            _MODEL_PRIOR_RPM_429_AT[(fp, candidate)] = hit_ts
                 if _is_cascade_error(error):
                     if not discovered:
                         discovered = True
-                        discovered_list = self._discover_text_models()
+                        discovered_list = self._discover_text_models(tier=task_tier)
+                        with _CACHE_LOCK:
+                            unavail_now = set(_UNAVAILABLE_MODELS)
+                            now_inner = time.monotonic()
+                            cooled_now = {
+                                m for (kfp, m), (until, _is_d) in _MODEL_RATE_LIMIT_UNTIL.items()
+                                if kfp == fp and now_inner < until
+                            }
+                        fresh_additions: list[str] = []
                         for discovered_name in discovered_list:
-                            if discovered_name not in attempted and discovered_name not in candidates:
-                                candidates.append(discovered_name)
-                        if not discovered_list:
-                            for fb_model in DEFAULT_FLASH_FALLBACK_CASCADE:
-                                if fb_model not in attempted and fb_model not in candidates:
-                                    candidates.append(fb_model)
+                            if discovered_name not in attempted and discovered_name not in candidates and discovered_name not in unavail_now:
+                                fresh_additions.append(discovered_name)
+                        for fb_model in fallback_cascade:
+                            if fb_model not in attempted and fb_model not in candidates and fb_model not in fresh_additions and fb_model not in unavail_now:
+                                fresh_additions.append(fb_model)
+                        # Put healthy discovered/fallback models before cooled ones!
+                        fresh_additions = [m for m in fresh_additions if m not in cooled_now] + [m for m in fresh_additions if m in cooled_now]
+                        candidates.extend(fresh_additions)
+                    # On daily (PerDay) quota limit, switch immediately with ZERO sleep/backoff!
                     if (
                         error.code == "gemini_rate_limited"
+                        and not is_daily_429
                         and idx < len(candidates)
                         and len(attempted) < MAX_CASCADE_MODELS
                         and RATE_LIMIT_BACKOFF_SECONDS > 0
@@ -444,6 +611,7 @@ class GeminiEventAnalystProvider:
                         idx >= len(candidates)
                         and not retried_sole_primary
                         and len(attempted) == 1
+                        and not is_daily_429
                         and (
                             (error.code == "gemini_unavailable" and error.http_status in (500, 502, 503, 504))
                             or error.code == "gemini_rate_limited"
@@ -788,6 +956,46 @@ def _timing_block(started_at: float, retrieval_ms: int, llm_ms: int = 0, verific
     }
 
 
+def _provider_cache_tag(provider: EventAnalystProvider) -> str:
+    """Return a non-secret cache identity for a provider (API key fingerprint for Gemini, object id for test stubs)."""
+    if isinstance(provider, GeminiEventAnalystProvider):
+        return f"gemini:{_key_fingerprint(provider._secret())}"
+    return f"stub:{id(provider)}:{getattr(provider, 'model', '')}"
+
+
+def _event_brief_cache_key(
+    mode: str,
+    lang: str,
+    run: dict,
+    evidence: list[dict],
+    series_facts: dict,
+    provider: EventAnalystProvider,
+) -> tuple:
+    scope = run.get("scope") if isinstance(run.get("scope"), dict) else {}
+    topic_key = str(
+        scope.get("topic")
+        or scope.get("term")
+        or scope.get("article")
+        or scope.get("query")
+        or series_facts.get("source")
+        or ""
+    ).strip().casefold()[:120]
+    focus_key = str(
+        series_facts.get("target_date")
+        or ",".join(series_facts.get("focus_dates") or [])
+        or f"{series_facts.get('study_start', '')}:{series_facts.get('study_end', '')}"
+    )
+    ev_sig_raw = json.dumps(
+        [
+            (item.get("id"), item.get("published_date"), item.get("title"), item.get("url"))
+            for item in evidence[:12]
+        ],
+        ensure_ascii=False,
+    )
+    ev_hash = hashlib.sha256(ev_sig_raw.encode("utf-8")).hexdigest()[:16]
+    return (mode, lang, topic_key, focus_key, ev_hash, _provider_cache_tag(provider))
+
+
 def _synthesize_with_fallback(
     mode: str,
     lang: str,
@@ -845,6 +1053,16 @@ def _synthesize_with_fallback(
             "timing_ms": _timing_block(started_at, retrieval_ms, 0, verification_ms),
         }
 
+    cache_key = _event_brief_cache_key(mode, lang, run, evidence, series_facts, provider)
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        cached_entry = _EVENT_BRIEF_CACHE.get(cache_key)
+        if cached_entry is not None and now < cached_entry[0]:
+            cached_payload = dict(cached_entry[1])
+            cached_payload["cached"] = True
+            cached_payload["timing_ms"] = _timing_block(started_at, retrieval_ms, 0, 0)
+            return cached_payload
+
     llm_input = {
         "study_question": ((run.get("scope") or {}).get("question") or "")[:240] or None,
         "series_facts": series_facts,
@@ -862,7 +1080,7 @@ def _synthesize_with_fallback(
     }
     llm_start = time.perf_counter()
     try:
-        raw_output = provider.analyze(_system_prompt(lang, mode), llm_input)
+        raw_output = call_provider_analyze(provider, _system_prompt(lang, mode), llm_input, tier="synthesis")
         llm_ms = _ms_since(llm_start)
     except AnalystError as error:
         llm_ms = _ms_since(llm_start)
@@ -899,7 +1117,7 @@ def _synthesize_with_fallback(
     v_start = time.perf_counter()
     verified = verify_event_analysis(raw_output, evidence, series_facts, lang)
     verification_ms = _ms_since(v_start)
-    return {
+    result = {
         **base_payload,
         "ai_status": "abstained" if verified["abstained"] else "verified",
         "provider": provider.name,
@@ -908,8 +1126,20 @@ def _synthesize_with_fallback(
         "ai_error": None,
         "analysis": verified,
         "verification_stats": verified["verification_stats"],
+        "cached": False,
         "timing_ms": _timing_block(started_at, retrieval_ms, llm_ms, verification_ms),
     }
+    store_ts = time.monotonic()
+    with _CACHE_LOCK:
+        if len(_EVENT_BRIEF_CACHE) >= EVENT_BRIEF_CACHE_MAX_ENTRIES:
+            expired = [k for k, (exp, _) in _EVENT_BRIEF_CACHE.items() if store_ts >= exp]
+            for k in expired:
+                _EVENT_BRIEF_CACHE.pop(k, None)
+            if len(_EVENT_BRIEF_CACHE) >= EVENT_BRIEF_CACHE_MAX_ENTRIES:
+                oldest = min(_EVENT_BRIEF_CACHE.items(), key=lambda pair: pair[1][0])[0]
+                _EVENT_BRIEF_CACHE.pop(oldest, None)
+        _EVENT_BRIEF_CACHE[cache_key] = (store_ts + EVENT_BRIEF_CACHE_TTL_SECONDS, dict(result))
+    return result
 
 
 def explain_run_date(

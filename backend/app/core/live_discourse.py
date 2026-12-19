@@ -12,7 +12,7 @@ import unicodedata
 from urllib.parse import quote
 import warnings
 
-from app.core.event_analyst import AnalystError, EventAnalystProvider, sanitize_detail
+from app.core.event_analyst import AnalystError, EventAnalystProvider, call_provider_analyze, sanitize_detail
 from app.core.expression_signals import (
     classify_hissiyat_dimensions,
     hissiyat_profile,
@@ -1929,7 +1929,12 @@ def build_collective_discourse_curation(
             "representative_posts": [entry["text"] for entry in candidate_entries],
         }
         try:
-            raw = provider.analyze(_collective_discourse_prompt(lang, topic, max_curated=max_curated), llm_payload)
+            raw = call_provider_analyze(
+                provider,
+                _collective_discourse_prompt(lang, topic, max_curated=max_curated),
+                llm_payload,
+                tier="lightweight",
+            )
             cand_headline = _normalize_punctuation(_trim_clean(_sanitize_monolingual_prose(scrub_pii(str(raw.get("headline") or "")), lang), 150))
             cand_summary = _normalize_punctuation(_trim_clean(_sanitize_monolingual_prose(scrub_pii(str(raw.get("summary") or "")), lang), 720))
             raw_tensions = raw.get("key_tensions") or raw.get("dominant_themes")

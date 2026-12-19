@@ -666,7 +666,7 @@ def test_workspace_explain_date_and_ai_brief_endpoints_with_and_without_gemini_k
     caps = client.get(ROOT + "/capabilities", headers=LOCAL)
     assert caps.status_code == 200
     assert caps.json()["gemini_api_configured"] is False
-    assert caps.json()["gemini_model"] == "gemini-2.5-flash"
+    assert caps.json()["gemini_model"] == event_analyst.DEFAULT_GEMINI_MODEL
 
     # 2. Run a live 2-term Trends comparison
     draft, owner = _create_draft(client, {
@@ -1161,7 +1161,7 @@ def test_gemini_provider_cascade_caps_at_five_and_reports_tried_models_summary(m
         provider.analyze("sys", {})
     err = exc_info.value
     assert err.code == "gemini_rate_limited"
-    assert len(err.tried_models) == 5
+    assert len(err.tried_models) == event_analyst.MAX_CASCADE_MODELS
     assert err.tried_models[0] == "gemini-2.5-flash:404"
     assert "gemini-2.5-flash-lite:429" in err.tried_models
     assert "tried=[gemini-2.5-flash:404" in err.detail

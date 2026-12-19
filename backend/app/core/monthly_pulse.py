@@ -28,7 +28,7 @@ from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
-from app.core.event_analyst import AnalystError, EventAnalystProvider, sanitize_detail
+from app.core.event_analyst import AnalystError, EventAnalystProvider, call_provider_analyze, sanitize_detail
 from app.core.event_context import fetch_google_news_rss
 from app.core.expression_signals import is_pure_emotional_indecision
 from app.core.hybrid_nlp import NlpEngineRequest, release_cuda_cache
@@ -814,7 +814,7 @@ def _translate_summaries_batch(
         'Return ONLY strict JSON matching: {"translations": {"<exact_key>": "<translated sentence>"}}.'
     )
     try:
-        raw = provider.analyze(prompt, {"items": pending})
+        raw = call_provider_analyze(provider, prompt, {"items": pending}, tier="lightweight")
     except Exception:
         return {}
     raw_map = raw.get("translations") if isinstance(raw, dict) else None
@@ -2182,7 +2182,12 @@ def explain_pulse_topic(
         }
         llm_start = time.perf_counter()
         try:
-            raw = provider.analyze(_pulse_explain_prompt(lang, payload.topic, sorted(valid_eids)), llm_input)
+            raw = call_provider_analyze(
+                provider,
+                _pulse_explain_prompt(lang, payload.topic, sorted(valid_eids)),
+                llm_input,
+                tier="synthesis",
+            )
             llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
             why_spiked = _normalize_punctuation(_strip_invalid_citations(
                 _sanitize_monolingual_prose(scrub_pii(str(raw.get("why_spiked") or "")), lang),
@@ -2444,7 +2449,12 @@ def translate_excerpts_batch(
         "The output array MUST have the exact same length and order as the input `items` array."
     )
     try:
-        raw = provider.analyze(prompt, {"items": [{"index": i, "text": t} for i, t in enumerate(scrubbed_inputs)]})
+        raw = call_provider_analyze(
+            provider,
+            prompt,
+            {"items": [{"index": i, "text": t} for i, t in enumerate(scrubbed_inputs)]},
+            tier="lightweight",
+        )
         raw_list = raw.get("translations") if isinstance(raw, dict) else None
         if not isinstance(raw_list, list) or len(raw_list) != len(scrubbed_inputs):
             return {
@@ -2855,7 +2865,8 @@ def generate_annual_pulse_brief(
                 }
                 for t in compact_topics
             ]
-            raw = provider.analyze(
+            raw = call_provider_analyze(
+                provider,
                 _annual_brief_prompt(lang, year, region_label, sorted(valid_eids)),
                 {
                     "year": year,
@@ -2874,6 +2885,7 @@ def generate_annual_pulse_brief(
                         for ev in evidence_cards
                     ],
                 },
+                tier="synthesis",
             )
             llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
             headline = _normalize_punctuation(_trim_clean(_sanitize_monolingual_prose(scrub_pii(str(raw.get("headline") or "")), lang), 150))

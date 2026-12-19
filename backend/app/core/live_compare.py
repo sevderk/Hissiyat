@@ -15,14 +15,23 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import UTC, date, datetime, timedelta
+import hashlib
+import json
 import re
+import threading
 import time
 from typing import Literal
 import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from app.core.event_analyst import AnalystError, EventAnalystProvider, sanitize_detail
+from app.core.event_analyst import (
+    AnalystError,
+    EventAnalystProvider,
+    _provider_cache_tag,
+    call_provider_analyze,
+    sanitize_detail,
+)
 from app.core.hybrid_nlp import NlpEngineRequest, release_cuda_cache
 from app.core.live_discourse import _normalize_punctuation, _sanitize_monolingual_prose, _select_diverse_excerpts
 from app.core.pii_scrub import scrub_pii
@@ -42,6 +51,16 @@ COMPARE_TOTAL_GPU_CAP = 42
 COMPARE_PER_SIDE_CAP_BY_COUNT: dict[int, int] = {2: 20, 3: 14, 4: 10}
 DEFAULT_COMPARE_DEADLINE_SECONDS = 44.0
 DEFAULT_COMPARE_GPU_DEADLINE_SECONDS = 104.0
+COMPARE_BRIEF_CACHE_TTL_SECONDS = 30 * 60
+COMPARE_BRIEF_CACHE_MAX_ENTRIES = 64
+
+_COMPARE_CACHE_LOCK = threading.Lock()
+_COMPARE_BRIEF_CACHE: dict[tuple, tuple[float, dict]] = {}
+
+
+def clear_compare_brief_cache() -> None:
+    with _COMPARE_CACHE_LOCK:
+        _COMPARE_BRIEF_CACHE.clear()
 
 COMPARE_HISSIYAT_ORDER: tuple[str, ...] = (
     "need_question",
@@ -842,9 +861,39 @@ def generate_compare_brief(
         "sample_excerpts_by_slot": sample_excerpts_by_slot,
     }
 
+    payload_sig = hashlib.sha256(
+        json.dumps(
+            {
+                "topics": [t.casefold() for t in topics],
+                "window": llm_input["window"],
+                "geo": llm_input["geo"],
+                "kpi_matrix": llm_input["kpi_matrix"],
+                "hissiyat_diff": llm_input["hissiyat_diff"],
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    cache_key = (
+        tuple(t.casefold() for t in topics),
+        llm_input["window"],
+        str(llm_input["geo"]),
+        lang,
+        payload_sig,
+        _provider_cache_tag(provider),
+    )
+    now = time.monotonic()
+    with _COMPARE_CACHE_LOCK:
+        cached_entry = _COMPARE_BRIEF_CACHE.get(cache_key)
+        if cached_entry is not None and now < cached_entry[0]:
+            cached_out = dict(cached_entry[1])
+            cached_out["cached"] = True
+            cached_out["timing_ms"] = _timing(0)
+            return cached_out
+
     llm_start = time.perf_counter()
     try:
-        raw = provider.analyze(_compare_brief_prompt(lang, topics), llm_input)
+        raw = call_provider_analyze(provider, _compare_brief_prompt(lang, topics), llm_input, tier="synthesis")
         llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
     except AnalystError as error:
         llm_ms = max(0, int(round((time.perf_counter() - llm_start) * 1000)))
@@ -898,7 +947,7 @@ def generate_compare_brief(
         if lang == "tr"
         else "This comparison reflects public open-platform samples and relative attention series; it is not population-representative and does not prove causation."
     )
-    return {
+    result = {
         **base,
         "ai_status": "verified",
         "model_used": provider.model,
@@ -909,5 +958,17 @@ def generate_compare_brief(
             "contrast_bullets": bullets,
             "caveat": caveat or default_caveat,
         },
+        "cached": False,
         "timing_ms": _timing(llm_ms),
     }
+    store_ts = time.monotonic()
+    with _COMPARE_CACHE_LOCK:
+        if len(_COMPARE_BRIEF_CACHE) >= COMPARE_BRIEF_CACHE_MAX_ENTRIES:
+            expired = [k for k, (exp, _) in _COMPARE_BRIEF_CACHE.items() if store_ts >= exp]
+            for k in expired:
+                _COMPARE_BRIEF_CACHE.pop(k, None)
+            if len(_COMPARE_BRIEF_CACHE) >= COMPARE_BRIEF_CACHE_MAX_ENTRIES:
+                oldest = min(_COMPARE_BRIEF_CACHE.items(), key=lambda pair: pair[1][0])[0]
+                _COMPARE_BRIEF_CACHE.pop(oldest, None)
+        _COMPARE_BRIEF_CACHE[cache_key] = (store_ts + COMPARE_BRIEF_CACHE_TTL_SECONDS, dict(result))
+    return result
