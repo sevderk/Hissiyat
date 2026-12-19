@@ -1,262 +1,129 @@
+<div align="center">
+
 # Hissiyat
 
-An AI-supported research platform for exploring human experience and social
-patterns in online data. The research workspace supports local Google Trends
-Explore CSV import, verified historical cases and clearly labeled simulations.
-It prepares evidence packages for a local model and checks the generated
-interpretation against those packages. Live providers remain permission-gated.
+**Comprehensive Attention Research Studio**
 
-## Start the research workspace on Windows
+*Don't just search—go beyond it.*
 
-After installing the local frontend dependencies and backend virtual environment
-below, run from the repository root:
+[![Türkçe README](https://img.shields.io/badge/README-T%C3%BCrk%C3%A7e-0f766e?style=flat-square)](./README.tr.md)
+[![Next.js 16](https://img.shields.io/badge/Frontend-Next.js%2016%20%7C%20React%2019-111827?style=flat-square)](#architecture)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203.12-0369a1?style=flat-square)](#architecture)
+[![PostgreSQL 18.6](https://img.shields.io/badge/Database-PostgreSQL%2018.6-336791?style=flat-square)](#architecture)
+[![Hybrid NLP](https://img.shields.io/badge/Local%20GPU-Qwen2.5--3B%20NF4-4f46e5?style=flat-square)](#three-tier-hybrid-ai-pipeline)
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-workspace.ps1 -WithoutModel -PersistentHistory
-```
+</div>
 
-The canonical workspace opens at <http://127.0.0.1:3086/tr>. The launcher
-verifies the FastAPI workspace and its matching Next research proxy, and reports
-an incompatible listener without silently choosing another port. Use
-`-NoOpenBrowser` to validate startup without opening a window. Keep Qwen disabled
-for this research flow. With `-PersistentHistory`, a migrated local PostgreSQL
-database makes saved results available in the same browser profile. The
-launcher reports when the store is unavailable and research remains usable.
-Add `-RestartBackend` to restart this checkout's managed FastAPI process on
-the same URL. Unsaved results are lost during a backend restart.
+---
 
-Choose **Choose a research question** to see which sources can answer it.
-**Sources** includes the prepared Pol.is and Civil Comments cases and the
-official Google Trends API readiness status. For **Search interest**, select
-**Import CSV**, provide the original export and confirm that it matches the
-Explore link. A saved draft and a finished result can be reopened in the same
-browser session. **Results** lists previous runs, with scope and evidence kept
-in local server memory for up to 24 hours. **Simulation lab** runs fictional
-posts and comments through the same result history and contains the optional
-local text analysis tool. **Methods** holds the model comparisons and detailed
-validation. Select **Interpret with AI** on an eligible result when Qwen is ready.
+**Hissiyat** is a local-first, bilingual (**Turkish & English**) AI-assisted research platform that brings together **Google Trends**, **Wikimedia Pageviews**, **dated open news streams**, and **open public social discourse** inside one cohesive studio. Instead of reducing lived human commentary to a single positive/negative sentiment score or letting LLMs guess over raw charts, Hissiyat enforces strict unit separation, evidence-gated event explanations (`[E1..En]`), four-dimensional semantic discourse profiling, and RAM-only privacy boundaries.
 
-The automatic Trends path supports scope validation and requires a reviewed
-measurement and display profile plus a single-use owner-approved scope.
-Live enablement awaits clarification and authorized acceptance. See
-[B2 workspace behavior and test setup](docs/research-workspace.md).
+Developed as a Computer Engineering graduation project at **Erciyes University**.
 
-For the current discovery-flow browser check, run
-`node scripts/verify-research-entry.mjs` from `frontend` against a standard
-loopback workspace. Set `FRONTEND_BASE_URL` for a different port. The script uses
-a fictional CSV export and checks existing B0 restrictions. Set
-`HISSIYAT_B1_VERIFY_MODEL=1` to include the existing local Qwen in the test.
-See the [B3 route and interaction matrix](docs/research-workspace.md#b3-chrome-acceptance)
-for the expanded stabilization and real-model checks.
+---
 
-The launcher grants no new provider permissions and starts no downloads or
-database services. It reads the verified local database configuration only when
-`-PersistentHistory` is selected. Use `-MiniLmDirectory` only with an existing verified local MiniLM
-directory. Scoped provider runs remain separately configured as documented in
-[topic and event research](docs/topic-event-research.md). The launcher prints the
-location of local startup logs. Re-running it checks and reuses its healthy
-services. Browse to the address it prints for the enabled local tools.
+## Core Capabilities
 
-Phase 2B adds a [controlled synthetic text-import service](docs/controlled-ingestion.md)
-with atomic test-only persistence, provenance and idempotency. It exposes no
-ingestion endpoint and permits only reviewed synthetic fixtures in `hissiyat_test`.
-Real-data ingestion remains disabled. See [Phase 2B validation](docs/validation-phase-2b.md).
+- **360° Topic Analysis:** Aligns canonical MediaWiki/Wikimedia daily pageviews, edit bursts, normalized Google Trends series, `[E1..En]` evidence-gated **AI Event Detective** explanations, **Online Human Discourse**, and a 14-country / 16-language **Global Spread Map** in one workspace.
+- **Monthly & 2026 Annual Pulse Studio (`/pulse`):** Explores trending topics globally or by country (`ALL`, `TR`, `US`, `GB`, `DE`, `FR`) across 30-day, monthly, and full-year horizons with persistence badges (*Persistent*, *Periodic Wave*, *Single-Month Spike*), month-by-month timelines, Wikimedia-verified **Ripple Effect** discovery, and evidence-backed annual briefs.
+- **Live Split-Screen Comparison (2–4 Topics):** Benchmarks multiple topics side-by-side with aligned time-series, shared vs. distinctive TF-IDF theme matrices, four-dimensional discourse deltas, and comparative summaries.
+- **Online Human Discourse (SSOT Pipeline):** Aggregates open-API discussions from **Bluesky, Mastodon, Lemmy, and Hacker News**, strips promos, plain obituaries, compound profanity, PII, and bare shortlinks in RAM, and classifies genuine personal voices into four communicative dimensions (*Experience & Observation*, *Need & Information Seeking*, *Concern & Critique*, *Positive & Support*) plus *Neutral / Informative*.
+- **Text & Document Pattern Lab:** Analyzes user-pasted text or uploaded `.txt`, `.md`, `.csv`, and `.pdf` files locally for segment-level flow, four-dimensional profiles, and TF-IDF themes.
+- **Case Gallery & Persistent History:** Includes 12 verified live case presets across 7 categories, historical validation archives (*Civil Comments*, *Pol.is*), Markdown/JSON/PDF report exports, and browser-scoped 30-day PostgreSQL history.
+- **Bilingual & Dual-Theme UI:** Full `TR` / `EN` localization (including UI-locale-aligned collective discourse summaries and cached 1-click excerpt translation) with persistent **Editorial Light** and **Obsidian Dark** themes.
 
-## Requirements
+---
 
-- Windows with PowerShell.
-- Node.js 24.x; verified locally with Node.js 24.4.1 and npm 11.4.2.
-- Python 3.12; verified locally with Python 3.12.9 and pip 24.3.1.
-- Git; verified locally with Git 2.47.0.windows.1.
+## Visual Tour (English & Turkish UI)
 
-Database readiness and integration tests require an existing working Docker
-Desktop Linux engine and Docker Compose. The landing page, liveness endpoint and
-unit tests work without PostgreSQL. Dependency downloads require network access.
+### Home & Research Studio
 
-## Local database setup
+| English UI | Turkish UI |
+| :---: | :---: |
+| <img width="380" alt="en_home" src="https://github.com/user-attachments/assets/b14a1095-0210-40e6-9c48-a82aa495835c" /> | <img width="380" alt="sekil3_1_anasayfa" src="https://github.com/user-attachments/assets/d2a43bed-53b2-4a10-a216-33cc3db07fd6" /> |
+| **Home Page (`/en`)** — Headline, live 4-layer preview, Pulse entry, 4 engines, and featured case presets. | **Ana Sayfa (`/tr`)** — Ana başlık, 4 katmanlı canlı önizleme, Gündem Nabzı, 4 motor ve Seçili Vakalar. |
+| <img width="380" alt="en_research" src="https://github.com/user-attachments/assets/1d44bf49-30c5-467a-a918-031944e46226" /> | <img width="380" alt="sekil3_2_arastirma_studyosu" src="https://github.com/user-attachments/assets/ed807fef-de9a-4973-9c3d-cb0ca9065d2c" /> |
+| **Research Studio (`/en/research`)** — 4 primary studio cards and collapsible single-source / CSV tools. | **Araştırma Stüdyosu (`/tr/research`)** — 4 birincil modül kartı ve açılır tekil kaynak / CSV araçları. |
 
-From the repository root, create consistent ignored environment files once:
+### 360° Topic Analysis (Overview, AI Event Detective & Global Spread Map)
 
-```powershell
-python -B scripts/configure_local_database.py
-docker compose --project-name hissiyat-dev --file compose.yaml config --quiet
-docker compose --project-name hissiyat-dev --file compose.yaml up -d --wait postgres
-docker compose --project-name hissiyat-dev --file compose.yaml ps
-```
+| English UI | Turkish UI |
+| :---: | :---: |
+| <img width="380" alt="en_graphs" src="https://github.com/user-attachments/assets/58af7f3d-7af9-4c02-8016-0fb22d9eee31" /> | <img width="380" alt="sekil3_3_360_genel" src="https://github.com/user-attachments/assets/12488673-c223-4987-8387-081ba86af3ad" /> |
+| **Overview & Charts** — Aligned Wikimedia views, normalized Google Trends, and Wikipedia edit spikes. | **Genel Bakış & Grafikler** — Hizalı Wikipedia, normalize Google Trends ve düzenleme patlamaları. |
+| <img width="380" alt="en_event" src="https://github.com/user-attachments/assets/ed53b721-2f82-46fa-87fb-495b9934e275" /> | <img width="380" alt="sekil3_4_360_olay" src="https://github.com/user-attachments/assets/a605a358-1e34-4dc8-b26d-87eeebb8c220" /> |
+| **AI Event Detective** — Automated peak detection paired with dated `[E1..En]` news evidence hypotheses. | **AI Olay Dedektifi** — Otomatik zirve tespiti ve tarihli `[E1..En]` haber kanıtlı olay hipotezleri. |
+| <img width="380" alt="en_map" src="https://github.com/user-attachments/assets/004d06e8-fe2c-4e45-b469-cbc5bbb16d6d" /> | <img width="380" alt="sekil3_5_360_harita" src="https://github.com/user-attachments/assets/ab2aa501-324e-44fd-8970-de6446a8f09b" /> |
+| **Global Spread Map** — 14-country Google Trends spread index and 16-language Wikipedia distribution. | **Küresel Harita** — 14 ülke Google Trends yayılım endeksi ve 16 dil sürümü Wikipedia dağılımı. |
 
-The script refuses to overwrite existing configuration and does not print the
-generated local password. The database binds only to `127.0.0.1:55432`. Starting
-Compose creates project-specific Docker resources; an agent must obtain explicit
-user approval before doing so. Stop without deleting data:
+### Pulse Studio (Monthly / 30-Day & 2026 Annual Summary)
 
-```powershell
-docker compose --project-name hissiyat-dev --file compose.yaml stop postgres
-```
+| English UI | Turkish UI |
+| :---: | :---: |
+| <img width="380" alt="en_month" src="https://github.com/user-attachments/assets/e911cb4f-11ee-4ba7-81c4-94f4a6b2d47b" /> | <img width="380" alt="sekil3_6a_gundem_aylik" src="https://github.com/user-attachments/assets/2de80332-f988-4ddf-8448-7c4dd1fd47d5" /> |
+| **Last 30 Days / Monthly Pulse** — Trending cards, *Why did interest surge?*, verified *Ripple Effects*, and live discourse. | **Son 30 Gün / Aylık Gündem Nabzı** — Öne çıkan kartlar, kanıtlı olay açıklaması, *Zincirleme İlgi* ve söylem akışı. |
+| <img width="380" alt="en_year" src="https://github.com/user-attachments/assets/31c6db08-91aa-4cca-af37-564c96e40705" /> | <img width="380" alt="sekil3_6b_gundem_yillik" src="https://github.com/user-attachments/assets/f690632c-83fb-4e95-add3-3ecdffc5cb36" /> |
+| **2026 Annual Summary** — *Month-by-Month 2026* ribbon, `[E1..E10]` annual brief, and persistence-badged top 10 topics. | **2026 Yıllık Gündem Özeti** — *Ay Ay 2026* şeridi, `[E1..E10]` yıllık sentez ve kalıcılık rozetli ilk 10 konu. |
 
-See [local PostgreSQL development](docs/database-development.md) for prerequisites,
-port changes, database health checks and troubleshooting. Do not reuse an
-unrelated PostgreSQL instance or delete its data.
+### Live Comparison Studio & Text Pattern Lab
 
-Starting PostgreSQL or the API does not apply migrations. After installing the
-backend lock, inspect the migration state from `backend/`:
+| English UI | Turkish UI |
+| :---: | :---: |
+| <img width="380" alt="en_compare" src="https://github.com/user-attachments/assets/7abd08df-6f8e-473f-b821-576d5a7c8e19" /> | <img width="380" alt="sekil3_7_karsilastirma" src="https://github.com/user-attachments/assets/4a6845d0-e12a-4bfc-a941-6fb183e4fc0a" /> |
+| **Live Comparison (2–4 Topics)** — Multi-topic chart, performance matrix, 4D discourse deltas, and TF-IDF themes. | **Canlı Karşılaştırma (2–4 Konu)** — Çoklu grafik, performans matrisi, 4 boyutlu söylem farkı ve TF-IDF temaları. |
+| <img width="380" alt="en_textlab" src="https://github.com/user-attachments/assets/62ef1f9b-5715-4d30-a7f8-c774abca2f48" /> | <img width="380" alt="sekil3_8_metin_lab" src="https://github.com/user-attachments/assets/f62ecaf2-d6d1-4732-9d45-38db6810cf95" /> |
+| **Text & Document Pattern Lab** — Local segment flow chart and four-dimensional discourse profile for custom texts/files. | **Metin & Makale Örüntü Laboratuvarı** — Kullanıcı metin ve belgelerinde yerel akış grafiği ve 4 boyutlu profil. |
 
-```powershell
-.\.venv\Scripts\python.exe -B -m alembic heads
-.\.venv\Scripts\python.exe -B -m alembic -x target=test current
-.\.venv\Scripts\python.exe -B -m alembic -x target=development current
-```
+---
 
-See [research schema and migrations](docs/research-schema.md) before applying
-anything. Agents need explicit owner approval before persistent development
-database changes. The new schema tests migrate only `hissiyat_test` inside a
-transaction and roll back their DDL and synthetic rows afterward.
+## Architecture
 
-## Frontend setup and launch
+Hissiyat runs locally on loopback (`127.0.0.1`) with strict separation between the browser, proxy, compute tiers, and storage:
 
-Open a PowerShell terminal at the repository root:
+- **Frontend (`frontend/`, Port `3086`):** Next.js 16 (App Router), React 19, TypeScript, `next-intl`, and a same-origin API proxy (`/api/research/[...workspace]/route.ts`) enforcing the `research-workspace-v17` protocol, instance nonce matching, route allowlists, and payload/timeout limits.
+- **Backend (`backend/`, Port `8066`):** Python 3.12, FastAPI, Pydantic, SQLAlchemy Core, `psycopg`, and a unified Single Source of Truth (SSOT) discourse pipeline (`live_discourse.py`) shared across Pulse, 360°, standalone Online Human Discourse, and Live Comparison.
+- **Persistence (`Docker`, Port `55432`):** PostgreSQL 18.6 managed by Alembic migrations (`0001_text_foundation`, `0002_workspace_history`). Browser-scoped `workspace_saved_runs` stores versioned JSONB summaries only (max 20 runs/browser, 1 MiB/run, 30-day TTL).
 
-```powershell
-Set-Location frontend
-npm ci
-npm run dev
-```
+### Three-Tier Hybrid AI Pipeline
 
-Open <http://127.0.0.1:3000>. The root redirects to `/tr`, including when the
-browser language is English. The language switcher navigates between `/tr` and
-`/en`. The URL controls the locale; browser detection and locale cookies are
-disabled. This lower-level launch is useful for frontend development. Use the
-workspace launcher for interpretations and local research tools.
+| Tier | Runtime / Model | Responsibilities |
+| :--- | :--- | :--- |
+| **1. Local CPU** | Deterministic Python engine + TF-IDF | Time-series alignment, spike/plateau & persistence metrics, Wikimedia ripple verification, `O(N)` ReDoS-safe PII & shortlink scrubbing, pre-LLM promo/obituary/compound-profanity filters, TF-IDF theme extraction, offline fallback classifier. |
+| **2. Local GPU** | RTX 3060 (6 GB VRAM) — `Qwen2.5-3B-Instruct` (4-bit NF4) | Structured semantic classification (`post_type`, single `primary_dimension`, `confidence`) with sarcasm/negation awareness, background warmup, batching, and automatic CPU fallback — keeping raw posts off external clouds. |
+| **3. Cloud LLM (On-Demand)** | Task-tiered Gemini cascade (`3.8-flash` → `3.6-flash` → `4-helium` → `3.5-flash-lite`) | Triggered only by explicit user action; routes synthesis vs. lightweight tasks (`3.5-flash-lite` first), splits RPD (6h) / RPM (65s) cooldowns, falls through `404`/`MAX_TOKENS`, and caches event/comparison briefs & translations for 30 min in RAM. |
 
-## Backend setup and launch
+---
 
-Open a second PowerShell terminal at the repository root:
+## Privacy, Epistemic & Data Boundaries
 
-```powershell
-Set-Location backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.lock.txt
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
+- **RAM-Only Social Posts:** Raw posts from Bluesky, Mastodon, Lemmy, and Hacker News are scrubbed of handles, emails, phones, and bare shortlinks strictly in volatile memory (15-min RAM TTL) and are **never** written to PostgreSQL, Git, or report exports.
+- **Separate Units & Scopes:** Wikipedia pageviews are never summed with Google Trends indices; Wikipedia language editions (e.g., `tr.wikipedia.org`) are explicitly distinguished from geographic country samples.
+- **No Causality Overclaims:** Temporal co-occurrence with dated news headlines is framed as correlation/overlap, never proven causation. When fewer than 2 high-confidence personal voices remain after filtering, Hissiyat abstains honestly instead of padding cards.
+- **Credential Isolation:** API keys stay strictly in local server `.env` files and are never exposed to the browser or committed to Git.
 
-If PowerShell prevents virtual environment activation, use the interpreter
-directly without changing the execution policy:
+---
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements.lock.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
+## Runtime & Access Scope
 
-Run backend commands from `backend/` so the application and optional `.env` file
-resolve consistently. Local addresses:
+Hissiyat is designed as a **local-first academic research station** rather than a public multi-tenant web service. Full end-to-end execution depends on authorized server-side credentials—specifically **Google Trends Research API (`v1beta`)** academic access and optional **Gemini API** keys—as well as an optional CUDA-capable GPU (6 GB+ VRAM) for local 4-bit `Qwen2.5-3B-Instruct` inference and local Docker/PostgreSQL for persistent history. All credentials and restricted datasets are intentionally excluded from this repository in compliance with provider terms and privacy boundaries.
 
-- Health: <http://127.0.0.1:8000/api/v1/health> returns `{"status":"ok"}`.
-- OpenAPI documentation: <http://127.0.0.1:8000/docs>.
+---
 
-The health endpoint reports application liveness only. Database readiness is
-available separately at <http://127.0.0.1:8000/api/v1/health/ready>: HTTP 200 when
-an authenticated `SELECT 1` succeeds, otherwise HTTP 503 with a generic response.
-The localized dashboard requests fictional aggregates through a same-origin
-Next.js route. The local FastAPI service supplies the aggregates without CORS
-configuration or a database connection.
+## Verification & Quality Gates
 
-Configuration defaults allow liveness without a local environment file. The
-database setup script above creates backend settings. For manual setup only:
+| Suite | Result | Scope |
+| :--- | :--- | :--- |
+| Backend unit tests (`pytest -q`) | **801 passed** | Structured NLP calibration, pre-LLM filters, 429 cascade, `ui_locale` alignment, SSOT 4-surface parity, Trends normalization, transient retry & no-negative-caching guards. |
+| PostgreSQL integration (`pytest -q -m integration`) | **97 passed** | Isolated test database rollback, 30-day TTL, browser cookie scoping, 20-run / 1 MiB limits. |
+| Schema check (`alembic -x target=development check`) | **0 drift** | Exact parity between Alembic migrations and SQLAlchemy Core metadata. |
+| Frontend static & unit (`lint`, `typecheck`, `node --test`) | **0 errors, 136/136 passed** | Zero `Intl.DisplayNames`, zero decorative emojis, `v17` proxy allowlist, bilingual copy checks. |
+| Production build & 7-route Chrome CDP audit | **29/29 routes, 0 errors** | Zero console errors, zero hydration warnings, Light/Dark cookie persistence across `/tr/*` and `/en`. |
 
-```powershell
-Copy-Item .env.example .env
-```
+---
 
-Fill the blank password with a generated local-only value before using the
-template. Configuration includes `HISSIYAT_SERVICE_NAME`, `HISSIYAT_ENVIRONMENT`
-and `HISSIYAT_DATABASE_*`; see the database guide. The environment label is not a
-production hardening switch. Do not place secrets in committed files.
+## Academic Context
 
-## Validation
-
-In `frontend/`:
-
-```powershell
-npm ls --depth=0
-npm run typecheck
-npm run lint
-npm run build
-```
-
-To verify the production routes, stop the frontend development server with
-Ctrl+C, start the production build, and run the route check in another terminal
-opened at the repository root:
-
-```powershell
-npm run start
-```
-
-```powershell
-Set-Location frontend
-npm run test:routes
-```
-
-The check verifies the Turkish default, both translated pages, document language,
-language links, localized missing pages, and matching nonempty message keys. It
-requires a running frontend server. For a nondefault port, set
-`$env:FRONTEND_BASE_URL = 'http://127.0.0.1:3001'` in that terminal first.
-
-In `backend/`, without requiring activation:
-
-```powershell
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -c "from app.main import app; print(app.title)"
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m pytest -m integration
-Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/health'
-Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/health/ready'
-```
-
-HTTP commands require a running backend. Endpoint tests use an in-process client.
-Default pytest deselects integration tests. The explicit integration command
-requires the separate local `hissiyat_test` database and `backend/.env.test`;
-missing configuration fails rather than silently skipping tests. Stop local
-application servers with Ctrl+C.
-
-## Dependency reproducibility
-
-Frontend direct dependencies are pinned in `frontend/package.json`; use `npm ci`
-with the repository's `package-lock.json` for the full resolved tree. Backend direct
-dependencies are declared in `requirements.txt` and `requirements-dev.txt`;
-`requirements.lock.txt` pins the complete tested development environment,
-including transitive dependencies. Install the lock file for repeatable setup.
-The Python lock was generated on Windows with Python 3.12; other platforms and
-Python versions need separate verification. Package hashes are not included.
-
-See `docs/environment.md` for versions and `docs/validation.md` for executed
-checks, and `docs/validation-phase-1b.md` for database-phase results. A future intentional dependency update should regenerate the relevant
-lock and rerun validation.
-
-## Repository and current limits
-
-```text
-frontend/   Next.js App Router, TypeScript, Tailwind CSS, next-intl
-backend/    FastAPI, input contracts, SQLAlchemy Core schema, Alembic, pytest
-infrastructure/  PostgreSQL test-database initialization
-scripts/    Local-only environment setup
-compose.yaml  Isolated local PostgreSQL service
-docs/       Architecture, environment and validation notes
-```
-
-Phase 2A defines five research tables and an explicit initial migration. Physical
-trend persistence, authentication, data collection, background processing, NLP,
-dashboards and deployment remain deferred. The approved first
-pilot concerns education, career expectations and future uncertainty, using
-English text; Turkish text is a parallel feasibility investigation. The platform
-and input models remain domain-independent. Stack Exchange text, official Google
-Trends CSV exports and Turkish Bluesky text are candidates only; none has final
-collection or analysis approval. UI localization does not imply NLP support.
-
-See [input contracts](docs/data-contracts.md) for implemented validation,
-provenance metadata, safe error reporting and limitations. Synthetic fixtures are
-test inputs, not research observations. The source proposal remains local,
-unchanged and excluded from Git. The three approved foundation/contract/schema
-commits have been published; Phase 2B changes remain uncommitted for review. See the historical
-[Phase 1D validation](docs/validation-phase-1d.md) and current
-[Phase 2A validation](docs/validation-phase-2a.md). Work beyond Phase 2B requires
-explicit approval.
+- **Author:** Sevde Rumeysa Kaymaz ([@sevderk](https://github.com/sevderk))
+- **Advisor:** Prof. Dr. Bilal Babayiğit
+- **Institution:** Erciyes University, Faculty of Engineering, Department of Computer Engineering
+- **Project:** Graduation Thesis (*Bitirme Ödevi*), 2026–2027
