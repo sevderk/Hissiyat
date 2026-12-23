@@ -100,6 +100,7 @@ Hissiyat, tarayıcı, güvenlik vekili, analiz katmanları ve depolama arasında
 - **Birim ve Kapsam Ayrımı:** Wikipedia sayfa görüntülemeleri ile Google Trends endeksleri toplanmaz; Wikipedia dil sürümleri (`tr.wikipedia.org`) coğrafi ülke örneklemi olarak sunulmaz.
 - **Nedensellik İddiasından Kaçınma:** Tarihli haberlerle zamansal örtüşme, kanıtlanmış nedensellik olarak değil eşzamanlı bağlam olarak aktarılır. Süzme sonrası ikiden az nitelikli kişisel yorum kalırsa sistem zorlama örnek üretmeden sınırlı örneklem uyarısı verir.
 - **Anahtar İzolasyonu:** API anahtarları yalnızca sunucu tarafı `.env` dosyalarında tutulur; tarayıcıya veya sürüm kontrolüne taşınmaz.
+- **Veri Atfı ve Sorumluluk Reddi:** Arama ilgisi verileri Google Trends (Google Trends Research API v1beta ve Google Trends Keşfet) kaynaklıdır. Google Trends'in veri kaynağı olarak gösterilmesi, Google'ın bu projeyi veya sunulan araştırmayı onayladığı ya da önerdiği anlamına gelmez.
 
 ---
 
