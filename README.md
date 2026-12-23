@@ -100,6 +100,7 @@ Hissiyat runs locally on loopback (`127.0.0.1`) with strict separation between t
 - **Separate Units & Scopes:** Wikipedia pageviews are never summed with Google Trends indices; Wikipedia language editions (e.g., `tr.wikipedia.org`) are explicitly distinguished from geographic country samples.
 - **No Causality Overclaims:** Temporal co-occurrence with dated news headlines is framed as correlation/overlap, never proven causation. When fewer than 2 high-confidence personal voices remain after filtering, Hissiyat abstains honestly instead of padding cards.
 - **Credential Isolation:** API keys stay strictly in local server `.env` files and are never exposed to the browser or committed to Git.
+- **Data Attribution:** Search interest data is sourced from Google Trends (Google Trends Research API v1beta and Google Trends Explore). Citing Google Trends as a data source does not imply that Google endorses or recommends this project or the research presented.
 
 ---
 
